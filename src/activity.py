@@ -7,9 +7,11 @@ def utc_now_text():
 
 
 def ensure_activity_schema(database_path):
-    from src.database import Database
+    from contextlib import closing
+    from src.database import Database, ensure_core_schema
 
-    with Database(database_path).connect() as connection:
+    ensure_core_schema(database_path)
+    with closing(Database(database_path).connect()) as connection, connection:
         request_tab_reads_exists = connection.execute(
             """
             SELECT 1

@@ -10,6 +10,20 @@
 - `config/`, `storage/`, and `data/` are application runtime directories for libraries, uploaded workbooks, and the SQLite database. Keep these paths in place when deploying or packaging the application.
 - `packaging/` contains Windows client build files (`packaging/build_launcher.bat`, `packaging/NPI Data Collection.spec`, `packaging/launcher-requirements.txt`), while everyday launchers (`NPI Data Collection.exe`, `run_demo.bat`, `run_lan_http.bat`, `Open_NPI_App.bat`, `server.py`, `launcher.py`) remain at repo root.
 
+## Server deployment
+
+1. Install Python dependencies (Python 3.11+ recommended):
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+2. Prepare data and runtime directories (`config/`, `storage/`, `data/`):
+   - **Fresh empty database:** run `.\.venv\Scripts\python.exe scripts\init_database.py` and then `.\.venv\Scripts\python.exe scripts\create_admin.py` to create the initial `ADMIN` account (or set `NPI_APP_ROOT` to an external runtime folder containing `config/`, `storage/`, and `data/`).
+   - **Existing data:** keep or restore `config/`, `storage/`, and `data/npi_requests.db`.
+3. Configure environment variables and start the Waitress WSGI server (`server.py`):
+   - **Reverse-proxy HTTPS (recommended):** set a persistent `SECRET_KEY`, leave `HOST=127.0.0.1` and `PORT=9172` with `NPI_ALLOW_INSECURE_LAN_HTTP` unset (so session cookies remain `Secure`), and proxy TLS from IIS, Nginx, or Caddy to `http://127.0.0.1:9172`.
+   - **Direct trusted private LAN HTTP:** run `run_lan_http.bat` (or set `SECRET_KEY`, `HOST=<private-lan-ip>`, `PORT=9172`, `NPI_ALLOW_INSECURE_LAN_HTTP=1`) and allow TCP `9172` in the private Windows Firewall profile. Never expose unencrypted HTTP outside a trusted private network.
+
 ## Combined process requests
 
 Owners can create a Combined Request from a product's process view. The request

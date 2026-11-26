@@ -1,9 +1,17 @@
+from contextlib import closing
 import os
+from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import app
+from scripts.init_database import initialize_database
 import server
+from src.account_deletion import ensure_account_deletion_schema
+from src.activity import ensure_activity_schema
+from src.session_management import ensure_session_management_schema
 
 
 class ServerTests(unittest.TestCase):
@@ -114,6 +122,47 @@ class ServerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at least 1"):
             server.run_server()
         serve.assert_not_called()
+
+    def test_fresh_database_bootstrap_creates_all_required_tables(self):
+        expected_tables = {
+            "users",
+            "account_approval_history",
+            "request_status_history",
+            "requests",
+            "request_items",
+            "submissions",
+            "history",
+            "notifications",
+            "notification_reminders",
+            "audit_logs",
+            "request_tickets",
+            "request_ticket_attachments",
+            "request_tab_reads",
+            "request_groups",
+            "request_group_processes",
+            "request_group_operators",
+            "account_change_requests",
+            "account_change_request_reads",
+            "user_sessions",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            init_db = Path(tmpdir) / "init.db"
+            initialize_database(init_db)
+
+            startup_db = Path(tmpdir) / "startup.db"
+            ensure_account_deletion_schema(startup_db)
+            ensure_activity_schema(startup_db)
+            ensure_session_management_schema(startup_db)
+
+            for db_path in (init_db, startup_db):
+                with closing(sqlite3.connect(db_path)) as connection:
+                    tables = {
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        ).fetchall()
+                    }
+                self.assertTrue(expected_tables.issubset(tables))
 
 
 if __name__ == "__main__":

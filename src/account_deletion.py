@@ -1,17 +1,27 @@
+from contextlib import closing
 import json
 import secrets
 from datetime import datetime, timezone
 
 from argon2 import PasswordHasher
 
-from src.database import get_connection
+from src.database import (
+    Database,
+    ensure_core_schema,
+    get_connection,
+)
 
 
 password_hasher = PasswordHasher()
 
 
-def ensure_account_deletion_schema():
-    with get_connection() as connection:
+def ensure_account_deletion_schema(database_path=None):
+    ensure_core_schema(database_path)
+    with closing(
+        Database(database_path).connect()
+        if database_path is not None
+        else get_connection()
+    ) as connection, connection:
         columns = {
             row["name"]
             for row in connection.execute(
