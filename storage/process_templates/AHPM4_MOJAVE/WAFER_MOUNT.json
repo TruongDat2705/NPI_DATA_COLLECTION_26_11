@@ -1,0 +1,44 @@
+{
+  "productCode": "AHPM4_MOJAVE",
+  "processCode": "WAFER_MOUNT",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T02:09:35.943883+00:00",
+  "fileName": "AHPM4_MOJAVE__WAFER_MOUNT.xlsx",
+  "sheets": [
+    {
+      "name": "DATA",
+      "headers": [
+        "LOT_ID",
+        "SAMPLE_NO"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1
+      ]
+    }
+  ],
+  "generatedFrom": "config/active/npi_collection_library.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "configuration": [
+    {
+      "SheetName": "DATA",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "DATA",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 2
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "originalFileName": "B1T_IGBT.xlsx",
+  "systemFileName": "B1T_IGBT.xlsx",
+  "fileSize": 15369,
+  "activatedAtUtc": "2026-11-25T02:58:08.148278+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 19
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 8
+    }
+  ],
+  "source": "ADMIN_UPLOAD"
+}

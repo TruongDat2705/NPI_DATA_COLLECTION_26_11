@@ -1,0 +1,162 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "CLIP_ATTACH",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:58.166427+00:00",
+  "fileName": "AHPM4_SIC__CLIP_ATTACH.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "CLIP_PLACEMENT_AXIS_X",
+        "CLIP_PLACEMENT_AXIS_Y",
+        "CLIP_HEIGHT",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "STRIP_ID",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "CLIP_PLACEMENT_AXIS_X",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "CLIP_PLACEMENT_AXIS_X",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "CLIP_PLACEMENT_AXIS_Y",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "CLIP_PLACEMENT_AXIS_Y",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "CLIP_HEIGHT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "CLIP_HEIGHT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "STRIP_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "STRIP_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 11
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

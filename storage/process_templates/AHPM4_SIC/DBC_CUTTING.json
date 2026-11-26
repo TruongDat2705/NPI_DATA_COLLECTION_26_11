@@ -1,0 +1,162 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "DBC_CUTTING",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:57.876087+00:00",
+  "fileName": "AHPM4_SIC__DBC_CUTTING.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "X_DBC_DIMENSION",
+        "Y_DBC_DIMENSION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "X_DBC_DIMENSION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "X_DBC_DIMENSION",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "Y_DBC_DIMENSION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "Y_DBC_DIMENSION",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 5,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 6,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 11
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

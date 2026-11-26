@@ -1,0 +1,32 @@
+{
+  "originalFileName": "AHPM4_SIC.xlsx",
+  "systemFileName": "AHPM4_SIC.xlsx",
+  "fileSize": 24616,
+  "activatedAtUtc": "2026-11-02T09:09:53.139518+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 19
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 63
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 76
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 73
+    }
+  ],
+  "source": "ADMIN_UPLOAD"
+}

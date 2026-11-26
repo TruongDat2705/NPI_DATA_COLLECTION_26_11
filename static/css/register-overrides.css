@@ -1,0 +1,43 @@
+:root {
+      color-scheme: light;
+      --canvas: var(--npi-canvas);
+      --surface: var(--npi-surface);
+      --text: var(--npi-ink);
+      --muted: var(--npi-muted);
+      --border: var(--npi-line);
+      --brand: var(--npi-brand);
+      --brand-hover: var(--npi-brand-hover);
+      --brand-soft: var(--npi-brand-soft);
+      --success: var(--npi-success);
+      --success-soft: var(--npi-success-soft);
+      --danger: var(--npi-danger);
+      --danger-soft: var(--npi-danger-soft);
+    }
+    body { background: var(--canvas); color: var(--text); }
+    .register-card {
+      border-color: var(--border);
+      border-radius: 14px;
+      box-shadow: 0 14px 38px rgb(16 42 67 / 9%);
+    }
+    .header { border-bottom-color: var(--brand); }
+    h1 { color: var(--npi-ink); }
+    .subtitle, .role-note, .login-section { color: var(--muted); }
+    input, select { border-color: var(--npi-line-strong); border-radius: 8px; }
+    input:focus, select:focus { border-color: var(--brand); box-shadow: var(--npi-focus-shadow); }
+    .show-password { color: var(--brand); }
+    .register-button {
+      border-color: var(--brand);
+      border-radius: 8px;
+      background: var(--brand);
+    }
+    .register-button:hover { background: var(--brand-hover); }
+    .message { border-left-color: var(--brand); border-radius: 0 8px 8px 0; background: var(--brand-soft); }
+    .message.error { border-color: #f2c7c2; border-left-color: var(--danger); background: var(--danger-soft); }
+    .message.success { border-left-color: var(--success); background: var(--success-soft); }
+    .login-section { border-top-color: var(--border); }
+    .login-link { color: var(--brand); }
+    .login-link:hover { color: var(--brand-hover); }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 3px solid var(--npi-focus-ring);
+      outline-offset: 2px;
+    }

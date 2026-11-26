@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  >
+
+  <title>NPI Data Collection | Sign In</title>
+<link rel="stylesheet" href="/static/css/login-base.css">
+<link rel="stylesheet" href="/static/css/app-theme.css">
+<link rel="stylesheet" href="/static/css/login-overrides.css">
+<link rel="stylesheet" href="/static/css/compact-corners.css">
+<link rel="stylesheet" href="/static/css/reference-ui.css">
+<link rel="stylesheet" href="/static/css/product-refresh.css?v=2">
+
+  
+  
+</head>
+
+<body>
+  <main class="page">
+    <section class="login-card">
+      <header class="header">
+        <h1>NPI Data Collection</h1>
+
+      </header>
+
+      <form
+        id="loginForm"
+        autocomplete="on"
+      >
+        <div class="form-group">
+          <label for="username">
+            Username
+          </label>
+
+          <input
+            id="username"
+            name="username"
+            type="text"
+            autocomplete="username"
+            placeholder="Enter your username"
+            maxlength="100"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="password">
+            Password
+          </label>
+
+          <div class="password-row">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter your password"
+              required
+            >
+
+            <button
+              id="showPasswordButton"
+              class="show-password"
+              type="button"
+              aria-label="Show password"
+            >
+              Show
+            </button>
+          </div>
+        </div>
+
+        <button
+          id="signInButton"
+          class="sign-in-button"
+          type="submit"
+        >
+          Sign In
+        </button>
+      </form>
+
+      <div
+        id="message"
+        class="message"
+        role="alert"
+        aria-live="polite"
+      ></div>
+
+        <div class="register-section"><span>
+            No account?</span>
+             <a class="register-link" href="/register">
+                Register
+            </a>
+        </div>
+
+      <div class="footer">
+        FE NPI · Internal Proof of Concept
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/login.js"></script>
+</body>
+</html>

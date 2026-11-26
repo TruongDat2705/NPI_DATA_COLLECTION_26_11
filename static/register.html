@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NPI Data Collection | Register</title>
+<link rel="stylesheet" href="/static/css/register-base.css">
+<link rel="stylesheet" href="/static/css/app-theme.css">
+<link rel="stylesheet" href="/static/css/register-overrides.css">
+<link rel="stylesheet" href="/static/css/compact-corners.css">
+<link rel="stylesheet" href="/static/css/reference-ui.css">
+<link rel="stylesheet" href="/static/css/product-refresh.css?v=2">
+
+  
+  
+</head>
+
+<body>
+  <main class="page">
+    <section class="register-card">
+      <header class="header">
+        <h1>Create Account</h1>
+
+        <div class="subtitle">
+          Register an account for the NPI Data Collection system.
+        </div>
+      </header>
+
+      <form id="registerForm" autocomplete="on" novalidate>
+        <div class="form-group">
+          <label for="displayName">Display Name</label>
+          <input
+            id="displayName"
+            name="displayName"
+            type="text"
+            autocomplete="name"
+            placeholder="Enter your display name"
+            maxlength="150"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="username">Username</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            autocomplete="username"
+            placeholder="Enter your username"
+            maxlength="100"
+            required
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="email">Email</label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            placeholder="Enter your email address"
+            maxlength="320"
+            required
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="password">Password</label>
+          <div class="password-row">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              placeholder="Minimum 10 characters"
+              minlength="10"
+              required
+            >
+
+            <button
+              id="showPasswordButton"
+              class="show-password"
+              type="button"
+              aria-label="Show passwords"
+            >
+              Show
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="confirmPassword">Confirm Password</label>
+          <input
+            id="confirmPassword"
+            name="confirmPassword"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Enter the password again"
+            minlength="10"
+            required
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="requestedRole">Requested Role</label>
+          <select id="requestedRole" name="requestedRole" required>
+            <option value="OPERATOR">Operator</option>
+            <option value="OWNER">Project Owner</option>
+          </select>
+
+        </div>
+
+        <button
+          id="registerButton"
+          class="register-button"
+          type="submit"
+        >
+          Register
+        </button>
+      </form>
+
+      <div
+        id="message"
+        class="message"
+        role="alert"
+        aria-live="polite"
+      ></div>
+
+      <div class="login-section">
+        <span>Already have an account?</span>
+        <a class="login-link" href="/login">Back to Login</a>
+      </div>
+
+      <div class="footer">
+        FE NPI · Internal Proof of Concept
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/register.js"></script>
+</body>
+</html>

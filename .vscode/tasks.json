@@ -1,0 +1,40 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run NPI Server",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-u",
+				"server.py"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Run Python Tests",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"unittest",
+				"discover",
+				"-s",
+				"tests"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Verify Design Refresh",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"tests\\test_design_refresh.js"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		}
+	]
+}

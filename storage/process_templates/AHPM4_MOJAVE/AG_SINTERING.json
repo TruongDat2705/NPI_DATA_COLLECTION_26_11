@@ -1,0 +1,234 @@
+{
+  "productCode": "AHPM4_MOJAVE",
+  "processCode": "AG_SINTERING",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:56.637276+00:00",
+  "fileName": "AHPM4_MOJAVE__AG_SINTERING.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "DIE_SHEAR",
+        "BLT",
+        "FILLET_HEIGHT",
+        "THETA",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "RUN_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "QUENCHING_TEMPERATURE",
+        "QUENCHING_TEST",
+        "BENDING_ANGLE",
+        "BENDING",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_SHEAR",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_SHEAR",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BLT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BLT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "FILLET_HEIGHT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "FILLET_HEIGHT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "THETA",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "THETA",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "RUN_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "RUN_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 5,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 11
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 6,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 12
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "QUENCHING_TEMPERATURE",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "QUENCHING_TEMPERATURE",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 13
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "QUENCHING_TEST",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "QUENCHING_TEST",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 14
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "BENDING_ANGLE",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BENDING_ANGLE",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 15
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "BENDING",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BENDING",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 16
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 17
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

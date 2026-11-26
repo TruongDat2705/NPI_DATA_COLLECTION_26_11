@@ -1,0 +1,244 @@
+{
+  "productCode": "B1T_FORD",
+  "processCode": "WAFER_SAW_WASH",
+  "uploadedBy": "Admin",
+  "uploadedAtUtc": "2026-11-26T06:57:09.199850+00:00",
+  "fileName": "WAFER_SAW_WASH.original.xlsx",
+  "originalFileName": "WAFER_SAW_WASH.original.xlsx",
+  "storedFileName": "WAFER_SAW_WASH.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "WAFER_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "WAFER_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "CHANNEL",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "CHANNEL",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "POSITION_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "POSITION_ID",
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 5,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "KERF",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "KERF",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "TOP_SIDE_CHIPPING",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "TOP_SIDE_CHIPPING",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BACK_SIDE_CHIPPING",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BACK_SIDE_CHIPPING",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SIDEWALL_CHIPPING",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "SIDEWALL_CHIPPING",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SL_REMAIN",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "SL_REMAIN",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "IGNORE",
+      "Level": null,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": null,
+      "TrendOrder": 11
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 12
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "WAFER_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "WAFER_ID",
+      "TrendOrder": 13
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "CHANNEL",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "CHANNEL",
+      "TrendOrder": 14
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "POSITION_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "POSITION_ID",
+      "TrendOrder": 15
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 5,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 16
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 17
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "IGNORE",
+      "Level": null,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": null,
+      "TrendOrder": 18
+    }
+  ],
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "WAFER_ID",
+        "CHANNEL",
+        "POSITION_ID",
+        "UNIT_ID",
+        "KERF",
+        "TOP_SIDE_CHIPPING",
+        "BACK_SIDE_CHIPPING",
+        "SIDEWALL_CHIPPING",
+        "SL_REMAIN",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "WAFER_ID",
+        "CHANNEL",
+        "POSITION_ID",
+        "UNIT_ID",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    }
+  ]
+}

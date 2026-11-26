@@ -1,0 +1,32 @@
+{
+  "originalFileName": "APM16.xlsx",
+  "systemFileName": "APM16.xlsx",
+  "fileSize": 15364,
+  "activatedAtUtc": "2026-11-26T04:44:31.955560+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 12
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 4
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 4
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 4
+    }
+  ],
+  "source": "ADMIN_UPLOAD"
+}

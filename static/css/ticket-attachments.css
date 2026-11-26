@@ -1,0 +1,130 @@
+.ticket-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+}
+.ticket-attachments > b { flex-basis: 100%; }
+.ticket-attachment-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d7e0ea);
+  border-radius: 6px;
+}
+.ticket-attachment-type {
+  display: inline-flex;
+  flex: 0 0 52px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--surface-muted, #f1f5f9);
+  color: var(--muted, #52667a);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ticket-attachment-thumbnail {
+  display: inline-flex;
+  flex: 0 0 84px;
+  width: 84px;
+  height: 54px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-muted, #f1f5f9);
+  color: var(--muted, #52667a);
+  font-size: 11px;
+  text-align: center;
+}
+.ticket-attachment-thumbnail-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ticket-attachment-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.ticket-attachment-open {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 1px solid var(--border, #d7e0ea);
+  border-radius: 4px;
+  font-weight: 600;
+}
+.ticket-attachment-preview-dialog {
+  box-sizing: border-box;
+  display: none;
+  flex-direction: column;
+  width: 50vw;
+  height: 50vh;
+  max-width: 90vw;
+  max-height: 90vh;
+  padding: 0;
+  border: 1px solid var(--border, #d7e0ea);
+  border-radius: 10px;
+  color: var(--text, #1f2937);
+}
+.ticket-attachment-preview-dialog[open] {
+  display: flex;
+}
+.ticket-attachment-preview-dialog::backdrop {
+  background: rgb(15 23 42 / 55%);
+}
+.ticket-attachment-preview-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border, #d7e0ea);
+}
+.ticket-attachment-preview-content {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: white;
+}
+.ticket-attachment-preview-content img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.ticket-attachment-preview-content iframe {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  border: 0;
+  background: white;
+}
+.ticket-attachment-preview-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ticket-attachment-download {
+  flex: 0 0 auto;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border, #d7e0ea);
+  color: inherit;
+  font-weight: 600;
+  text-align: center;
+}
+@media (max-width: 700px) {
+  .ticket-attachment-preview-dialog {
+    width: 90vw;
+    height: 60vh;
+  }
+}

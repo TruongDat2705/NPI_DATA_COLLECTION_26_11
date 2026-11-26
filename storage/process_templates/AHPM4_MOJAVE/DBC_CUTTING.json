@@ -1,0 +1,83 @@
+{
+  "productCode": "AHPM4_MOJAVE",
+  "processCode": "DBC_CUTTING",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:56.709504+00:00",
+  "fileName": "AHPM4_MOJAVE__DBC_CUTTING.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "CERAMIC",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "CERAMIC",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "CERAMIC",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

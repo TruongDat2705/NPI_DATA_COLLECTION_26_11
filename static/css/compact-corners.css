@@ -1,0 +1,80 @@
+:root {
+  --ui-radius-lg: 12px;
+  --ui-radius-md: 8px;
+  --ui-radius-sm: 6px;
+}
+
+button,
+input,
+select,
+textarea,
+.tabs button,
+.sub button,
+.sheet-tabs button,
+.process-template-action a,
+.autocomplete-suggestions button {
+  border-radius: var(--ui-radius-sm);
+}
+
+.page,
+.login-card,
+.register-card {
+  border-radius: var(--ui-radius-lg);
+}
+
+.panel,
+.card,
+.cards .card,
+.accordion article,
+.request-card,
+.wrap,
+.spreadsheet,
+.upload-box,
+.admin-status-panel,
+.dashboard-welcome,
+.analysis-details,
+.preview-analysis-panel,
+.analysis-chart-tabs,
+.analysis-trend,
+.analysis-summary > div,
+.analysis-stats > div,
+.capability-metrics > div,
+.requirement-file-card,
+.requirement-archive-card,
+.form-grid,
+.verification-panel,
+.role-note,
+.autocomplete-suggestions,
+.admin-suggestions,
+.requirement-suggestions,
+.requirement-management-header,
+.admin-content dialog,
+#roleDescription,
+#requestTicketDialog,
+#profileDialog {
+  border-radius: var(--ui-radius-md);
+}
+
+.tabs,
+.admin-layout > .tabs,
+.dashboard-action {
+  border-radius: var(--ui-radius-sm);
+}
+
+.request-meta > div,
+.message,
+.empty,
+.system-message,
+.reject-note,
+.selection-summary,
+.requirement-upload-result {
+  border-radius: 0 var(--ui-radius-sm) var(--ui-radius-sm) 0;
+}
+
+#requirement .controls input {
+  border-radius: var(--ui-radius-sm) 0 0 var(--ui-radius-sm);
+}
+
+#requirement .controls button {
+  border-radius: 0 var(--ui-radius-sm) var(--ui-radius-sm) 0;
+}

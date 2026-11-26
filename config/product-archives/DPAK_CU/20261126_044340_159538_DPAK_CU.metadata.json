@@ -1,0 +1,36 @@
+{
+  "originalFileName": "DPAKCu.xlsx",
+  "systemFileName": "20261126_044340_159538_DPAK_CU.xlsx",
+  "fileSize": 15414,
+  "activatedAtUtc": "2026-11-26T04:40:44.026153+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 12
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 4
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 4
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 4
+    }
+  ],
+  "source": "ADMIN_UPLOAD",
+  "archiveFileName": "20261126_044340_159538_DPAK_CU.xlsx",
+  "archivedAtUtc": "2026-11-26T04:43:40.151439+00:00",
+  "replacedByOriginalFileName": "DPAKCu.xlsx",
+  "replacedByUploadedBy": "Dat Truong Admin"
+}

@@ -1,0 +1,360 @@
+body:has(#mainNavigation) {
+  min-width: 360px;
+  background: #edf0f3;
+  color: #101820;
+  font: 13px "Segoe UI", Arial, sans-serif;
+  line-height: 1.4;
+}
+
+body:has(#mainNavigation) .page {
+  width: 100%;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0 0 24px;
+  border: 0;
+  border-radius: 0;
+  background: #edf0f3;
+}
+
+body:has(#mainNavigation) .top {
+  min-height: 48px;
+  padding: 8px max(24px, calc((100% - 1440px) / 2));
+  border: 0;
+  background: #1976d2;
+  color: #fff;
+}
+
+body:has(#mainNavigation) .top h1,
+body:has(#mainNavigation) .user-information b,
+body:has(#mainNavigation) .user-role {
+  color: #fff;
+}
+
+body:has(#mainNavigation) .top h1 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: 0;
+}
+
+body:has(#mainNavigation) .user-area {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+body:has(#mainNavigation) .user-information {
+  margin-right: 6px;
+  text-align: right;
+}
+
+body:has(#mainNavigation) .user-role {
+  opacity: .8;
+}
+
+body:has(#mainNavigation) .account-menu {
+  position: relative;
+}
+
+body:has(#mainNavigation) .account-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: #fff !important;
+  text-align: right;
+}
+
+body:has(#mainNavigation) .account-menu-trigger:hover,
+body:has(#mainNavigation) .account-menu-trigger:focus-visible {
+  background: rgb(255 255 255 / 12%) !important;
+}
+
+body:has(#mainNavigation) .account-menu-trigger .user-role {
+  display: block;
+}
+
+body:has(#mainNavigation) .account-menu-chevron {
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+body:has(#mainNavigation) .account-menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  width: min(230px, calc(100vw - 24px));
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #d5e5f5;
+  background: #fff;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 20%);
+}
+
+body:has(#mainNavigation) .account-menu-panel .account-menu-action {
+  width: 100%;
+  text-align: left;
+}
+
+body:has(#mainNavigation) .notification-widget {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+body:has(#mainNavigation) .notification-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(380px, 90vw);
+  max-height: 460px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--npi-line);
+  border-radius: 4px;
+  background: var(--npi-surface);
+  box-shadow: var(--npi-shadow);
+  color: #17212b;
+}
+
+body:has(#mainNavigation) .notification-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body:has(#mainNavigation) .top button {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid #d5e5f5;
+  border-radius: 2px;
+  background: #fff;
+  color: #17212b;
+}
+
+body:has(#mainNavigation) #mainNavigation {
+  position: static;
+  min-height: 38px;
+  gap: 2px;
+  margin: 0;
+  padding: 0 max(24px, calc((100% - 1440px) / 2));
+  border: 0;
+  border-radius: 0;
+  background: #1768b5;
+  box-shadow: none;
+}
+
+body:has(#mainNavigation) #mainNavigation button {
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #eaf3fb;
+}
+
+body:has(#mainNavigation) #mainNavigation button:hover,
+body:has(#mainNavigation) #mainNavigation button.on {
+  background: #0e559b;
+  color: #fff;
+}
+
+body:has(#mainNavigation) .page > section {
+  width: min(1440px, calc(100% - 48px));
+  margin: 24px auto;
+}
+
+body:has(#mainNavigation) #dashboard > .panel {
+  margin: 0;
+  padding: 0;
+}
+
+body:has(#mainNavigation) #workflow > .panel,
+body:has(#mainNavigation) #requirement > .panel,
+body:has(#mainNavigation) #dashboard .card,
+body:has(#mainNavigation) #dashboard .dashboard-welcome {
+  border: 1px solid #aeb8c2;
+  border-radius: 2px;
+  background: #f7f8fa;
+  box-shadow: none;
+}
+
+body:has(#mainNavigation) #workflow > .panel,
+body:has(#mainNavigation) #requirement > .panel {
+  padding: 12px;
+}
+
+body:has(#mainNavigation) h1,
+body:has(#mainNavigation) h2,
+body:has(#mainNavigation) h3 {
+  letter-spacing: 0;
+}
+
+body:has(#mainNavigation) button,
+body:has(#mainNavigation) input,
+body:has(#mainNavigation) select,
+body:has(#mainNavigation) textarea {
+  min-height: 30px;
+  border-radius: 2px;
+  font-size: 13px;
+}
+
+body:has(#mainNavigation) button {
+  padding: 5px 10px;
+}
+
+body:has(#mainNavigation) input,
+body:has(#mainNavigation) select,
+body:has(#mainNavigation) textarea {
+  padding: 5px 8px;
+}
+
+body:has(#mainNavigation) .sub {
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #bdc7d0;
+}
+
+body:has(#mainNavigation) .sub button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid #b6c1cb;
+  border-radius: 2px;
+  background: #f5f7f9;
+  color: #17212b;
+}
+
+body:has(#mainNavigation) .sub button.on {
+  border-color: #1976d2;
+  background: #1976d2;
+  color: #fff;
+}
+
+body:has(#mainNavigation) .request-history-search {
+  display: flex;
+  max-width: 380px;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  color: #263746;
+  font-weight: 650;
+}
+
+body:has(#mainNavigation) .request-history-search input {
+  flex: 1;
+}
+
+body:has(#mainNavigation) .request-history-table-wrap {
+  max-height: calc(100vh - 260px);
+  min-height: 280px;
+  border: 1px solid #9ca8b3;
+  border-radius: 0;
+  background: #fff;
+}
+
+body:has(#mainNavigation) .request-history-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  white-space: normal;
+}
+
+body:has(#mainNavigation) .request-history-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  border-right: 1px solid #c7d2dc;
+  border-bottom: 1px solid #9ca8b3;
+  background: #e7edf3;
+  color: #152331;
+  font-size: 12px;
+  text-align: left;
+}
+
+body:has(#mainNavigation) .request-history-table td {
+  padding: 9px 10px;
+  border-right: 1px solid #e3e8ec;
+  border-bottom: 1px solid #dce3e8;
+  background: #fff;
+  vertical-align: middle;
+}
+
+body:has(#mainNavigation) .request-history-table tbody tr:nth-child(even) td {
+  background: #edf7f3;
+}
+
+body:has(#mainNavigation) .request-history-table tbody tr:hover td {
+  background: #dcecf9;
+}
+
+body:has(#mainNavigation) .request-history-table th:last-child,
+body:has(#mainNavigation) .request-history-table td:last-child {
+  border-right: 0;
+}
+
+body:has(#mainNavigation) .request-history-progress {
+  display: block;
+  margin-top: 3px;
+  color: #536575;
+  font-size: 11px;
+}
+
+body:has(#mainNavigation) .request-history-open {
+  min-width: 54px;
+  border-color: #aab8c5;
+  background: #fff;
+}
+
+body:has(#mainNavigation) .tag {
+  border-radius: 2px;
+}
+
+@media (max-width: 760px) {
+  body:has(#mainNavigation) .top {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  body:has(#mainNavigation) .user-area {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  body:has(#mainNavigation) #mainNavigation {
+    overflow-x: auto;
+    padding: 0 8px;
+  }
+
+  body:has(#mainNavigation) .top {
+    padding: 8px 18px;
+  }
+
+  body:has(#mainNavigation) #mainNavigation button {
+    flex: 0 0 auto;
+  }
+
+  body:has(#mainNavigation) .page > section {
+    width: auto;
+    margin: 10px 8px;
+  }
+
+  body:has(#mainNavigation) .request-history-search {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  body:has(#mainNavigation) .request-history-table-wrap {
+    max-height: 70vh;
+  }
+}

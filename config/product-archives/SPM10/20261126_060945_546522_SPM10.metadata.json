@@ -1,0 +1,36 @@
+{
+  "originalFileName": "spm10.xlsx",
+  "systemFileName": "20261126_060945_546522_SPM10.xlsx",
+  "fileSize": 15877,
+  "activatedAtUtc": "2026-11-25T04:00:19.743773+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 12
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 8
+    }
+  ],
+  "source": "ADMIN_UPLOAD",
+  "archiveFileName": "20261126_060945_546522_SPM10.xlsx",
+  "archivedAtUtc": "2026-11-26T06:09:45.538484+00:00",
+  "replacedByOriginalFileName": "spm10.xlsx",
+  "replacedByUploadedBy": "Dat Truong Admin"
+}

@@ -1,0 +1,95 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "X-RAY",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:58.604913+00:00",
+  "fileName": "AHPM4_SIC__X-RAY.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "SAMPLE_NO",
+        "SINGLE_VOID",
+        "TOTAL_VOID",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SINGLE_VOID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "SINGLE_VOID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "TOTAL_VOID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "TOTAL_VOID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

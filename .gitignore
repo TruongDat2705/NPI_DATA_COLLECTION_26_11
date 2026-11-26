@@ -1,0 +1,20 @@
+/NPI_App.zip
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Local application data and uploaded files
+/data/npi_requests.db-shm
+/data/npi_requests.db-wal
+/storage/process_documents/
+/storage/submissions/
+/storage/ticket_attachments/
+/ONSZ ALR data collection form.xlsx
+/Product_Library.xlsx
+/workflow.html
+.venv/
+/node_modules/
+/src-tauri/target/
+/release/
+~$*

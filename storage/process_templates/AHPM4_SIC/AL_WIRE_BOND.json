@@ -1,0 +1,270 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "AL_WIRE_BOND",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:58.736145+00:00",
+  "fileName": "AHPM4_SIC__AL_WIRE_BOND.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "WIRE",
+        "SAMPLE_NO",
+        "WIRE_WIDTH_READING_PAD",
+        "WIRE_WIDTH_READING_POST",
+        "BOND_PULL_TEST_D2L",
+        "BOND_PULL_TEST_DBC2L",
+        "BALL_SHEAR_TEST_LEAD",
+        "BALL_SHEAR_TEST_DIE",
+        "BALL_SHEAR_TEST_DBC",
+        "LOOP_HEIGHT",
+        "AL_REMAIN",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "UNIT_ID",
+        "WIRE",
+        "SAMPLE_NO",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "WIRE",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "WIRE",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "WIRE_WIDTH_READING_PAD",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "WIRE_WIDTH_READING_PAD",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "WIRE_WIDTH_READING_POST",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "WIRE_WIDTH_READING_POST",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BOND_PULL_TEST_D2L",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BOND_PULL_TEST_D2L",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BOND_PULL_TEST_DBC2L",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BOND_PULL_TEST_DBC2L",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BALL_SHEAR_TEST_LEAD",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BALL_SHEAR_TEST_LEAD",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BALL_SHEAR_TEST_DIE",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BALL_SHEAR_TEST_DIE",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BALL_SHEAR_TEST_DBC",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BALL_SHEAR_TEST_DBC",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 11
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOOP_HEIGHT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "LOOP_HEIGHT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 12
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "AL_REMAIN",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "AL_REMAIN",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 13
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 14
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 5,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 15
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 6,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 16
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "WIRE",
+      "Axis": "X",
+      "Level": 7,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "WIRE",
+      "TrendOrder": 17
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 8,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 18
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 19
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 20
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

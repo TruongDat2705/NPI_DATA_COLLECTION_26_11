@@ -1,0 +1,690 @@
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function adminStatusEditor(requestData) {
+  const statuses = [
+    "PENDING_REQUEST",
+    "ASSIGNED",
+    "PENDING_REVIEW",
+    "APPROVED",
+    "REJECTED",
+    "CANCELLED",
+  ];
+  return `<div class="admin-status-panel"><h3>Administrator Status Override</h3><div class="form-grid"><label>Current Status<input value="${escapeHtml(workflowStatusLabel(requestData.status))}" disabled></label><label>New Status<select id="adminNewStatus">${statuses.map(status => `<option value="${status}" ${requestData.status === status ? "selected" : ""}>${escapeHtml(workflowStatusLabel(status))}</option>`).join("")}</select></label></div><div class="muted">This override changes the request status; it does not replace Owner review or the submission approval process.</div><div class="actions"><button class="primary" onclick="adminUpdateRequestStatus()">Update Status</button></div></div>`;
+}
+
+function ownerRequestNoteForm() {
+  if (role !== "owner") return "";
+  return `
+    <section class="panel">
+      <h3>Add Note</h3>
+      <label class="request-note-label" for="ownerRequestNote">
+        Note for this request
+        <textarea id="ownerRequestNote" maxlength="1000" rows="3"
+          placeholder="Add context or an update for the request team"></textarea>
+      </label>
+      <div id="ownerRequestNoteMessage" class="hide"></div>
+      <div class="actions">
+        <button type="button" class="primary" onclick="addOwnerRequestNote()">
+          Add Note
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+function requestNoteSection(note) {
+  const content = String(note || "").trim();
+  return content
+    ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${escapeHtml(content)}</div></section>`
+    : "";
+}
+
+async function addOwnerRequestNote() {
+  if (role !== "owner" || !currentRequest) return;
+  const input = document.getElementById("ownerRequestNote");
+  const feedback = document.getElementById("ownerRequestNoteMessage");
+  const note = input?.value.trim() || "";
+  if (!note) {
+    feedback.textContent = "Enter a note before adding it.";
+    feedback.className = "system-message";
+    input?.focus();
+    return;
+  }
+  try {
+    const result = await fetchJson(
+      `/api/requests/${encodeURIComponent(currentRequest.request_id)}/notes`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({note}),
+      }
+    );
+    await openRequest(currentRequest.request_id);
+    const updatedFeedback = document.getElementById("ownerRequestNoteMessage");
+    if (updatedFeedback) {
+      updatedFeedback.textContent = result.message || "Note added to the request.";
+      updatedFeedback.className = "system-message";
+    }
+  } catch (error) {
+    feedback.textContent = error.message;
+    feedback.className = "system-message";
+  }
+}
+
+function requestTimelineSection(events) {
+  if (!Array.isArray(events) || !events.length) {
+    return '<section class="panel"><h3>Request Timeline</h3><div class="empty">No timeline events.</div></section>';
+  }
+  return `
+    <section class="panel">
+      <h3>Request Timeline</h3>
+      <ol>
+        ${events.map(event => {
+          const statusChanged = event.old_status !== event.new_status;
+          const notePrefix = "Owner note: ";
+          const isOwnerNote = String(event.note || "").startsWith(notePrefix);
+          const title = isOwnerNote
+            ? "Owner note"
+            : statusChanged
+              ? `${event.old_status || "Created"} → ${event.new_status}`
+              : "Request updated";
+          const note = isOwnerNote
+            ? String(event.note).slice(notePrefix.length)
+            : event.note;
+          return `
+            <li style="margin:10px 0">
+              <b>${escapeHtml(title.replaceAll("_", " "))}</b>
+              <small class="muted">${escapeHtml(event.changed_by || "System")} · ${escapeHtml(formatActivityDate(event.changed_at))}</small>
+              ${note ? `<div class="request-timeline-note">${escapeHtml(note)}</div>` : ""}
+            </li>
+          `;
+        }).join("")}
+      </ol>
+    </section>
+  `;
+}
+
+function operatorTransferPanel(requestData) {
+  if (role !== "owner" && role !== "admin") return "";
+  return `
+    <section class="panel">
+      <h3>Transfer Operator</h3>
+      <div class="controls">
+        <select id="requestOperatorSelect" aria-label="Select Operator">
+          <option value="">Loading active Operators...</option>
+        </select>
+        <button type="button" class="primary" onclick="transferRequestOperator()">Transfer Request</button>
+      </div>
+      <div class="muted">The current Operator will be notified and the reassignment will be recorded.</div>
+    </section>
+  `;
+}
+
+async function loadRequestOperators(requestData) {
+  const select = document.getElementById("requestOperatorSelect");
+  if (!select) return;
+  try {
+    const result = await fetchJson("/api/operators", {
+      cache: "no-store",
+    });
+    const operators = result.operators || [];
+    select.innerHTML = operators.length
+      ? operators.map(operator => `
+          <option value="${Number(operator.user_id)}" ${Number(operator.user_id) === Number(requestData.assigned_operator_user_id) ? "selected" : ""}>
+            ${escapeHtml(operator.display_name || operator.username)}
+          </option>
+        `).join("")
+      : '<option value="">No active Operators available</option>';
+  } catch (error) {
+    select.innerHTML = '<option value="">Unable to load Operators</option>';
+    alert(error.message);
+  }
+}
+
+async function transferRequestOperator() {
+  const select = document.getElementById("requestOperatorSelect");
+  if (!select?.value || !currentRequest) {
+    alert("Select an active Operator.");
+    return;
+  }
+  try {
+    const result = await fetchJson(
+      `/api/requests/${encodeURIComponent(currentRequest.request_id)}/assign-operator`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          operatorUserId: Number(select.value),
+          expectedOperatorUserId: currentRequest.assigned_operator_user_id ?? null,
+        }),
+      }
+    );
+    alert(result.message || "Request transferred.");
+    await openRequest(currentRequest.request_id);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function adminUpdateRequestStatus() {
+  if (role !== "admin" || !currentRequest) return;
+  const newStatus = document.getElementById("adminNewStatus").value;
+  const note = "Status updated by Administrator.";
+  try {
+    const result = await fetchJson(`/api/admin/requests/${currentRequest.request_id}/status`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        newStatus,
+        note,
+        expectedStatus: currentRequest.status,
+      }),
+    });
+    alert(result.message || "Request status updated.");
+    await openRequest(currentRequest.request_id);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function combinedRequestSection(group) {
+  return `
+    <section class="panel">
+      <h3>Processes in Combined Request</h3>
+      <div class="muted">
+        ${E(group.group_name)} · ${group.processes.length} process(es)
+      </div>
+      <div class="accordion">
+        ${group.processes.map(process => `
+          <article>
+            <div class="process-head">
+              <span class="name">
+                ${process.process_order}. ${E(process.process_name)}
+              </span>
+              ${
+                process.request_id
+                  ? `<button type="button" onclick="openRequest(${J(process.request_id)}, 'request-list')">
+                       Open request
+                     </button>`
+                  : ""
+              }
+            </div>
+            <div class="body">
+              ${dataTable(process.items)}
+            </div>
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+async function openRequest(
+  requestId,
+  source = null
+) {
+  if (typeof resetPreviewState === "function") resetPreviewState();
+  if (source) {
+    navigationState.source = source;
+  }
+
+  navigationState.requestId =
+    requestId;
+
+  const work = document.getElementById(
+    "work"
+  );
+
+  try {
+    const requestData =
+      await fetchJson(
+        "/api/requests/"
+        + requestId
+      );
+
+    currentRequest = requestData;
+
+    const latestSubmission = (
+      requestData.submissions?.[0]
+    );
+    const processSettings = requestData.request_group?.processes?.find(
+      process => process.request_id === requestData.request_id
+    );
+    const excelRequired = processSettings
+      ? processSettings.requires_excel !== 0
+      : true;
+
+    const requestedItems = (
+      requestData.items || []
+    ).map(item => ({
+      DataCode: item.data_code,
+      DataName: item.data_name,
+      DataType: item.data_type,
+      SampleLevel:
+        item.sample_level,
+      SampleSize:
+        item.sample_size,
+      LSL: item.lsl,
+      Target: item.target,
+      USL: item.usl,
+      ExpectedValue:
+        item.expected_value,
+      StandardUnit:
+        item.standard_unit,
+    }));
+
+    const readySubmissionId = (
+      latestSubmission?.status === "UPLOADED"
+        ? latestSubmission.submission_id
+        : ""
+    );
+
+    const operatorUploadArea = (
+      role === "operator"
+      && excelRequired
+      && (
+        requestData.status
+          === "PENDING_REQUEST"
+        || requestData.status
+          === "REJECTED"
+      )
+        ? uploadArea(
+            requestData.request_id,
+            "",
+            false,
+            Boolean(latestSubmission),
+            readySubmissionId
+          )
+        : ""
+    );
+    const processTemplateArea = (
+      excelRequired
+      && requestData.product_code
+      && requestData.process_code
+      && typeof processTemplateDownloadArea === "function"
+    )
+      ? processTemplateDownloadArea(
+          requestData.request_id,
+          requestData.product_code,
+          requestData.process_code
+        )
+      : "";
+
+    const showStoredSubmissionActions = (
+      (role !== "admin"
+        && (role !== "owner" || latestSubmission?.status === "SUBMITTED"))
+      && latestSubmission
+    );
+
+    const submissionActions = `
+      ${showStoredSubmissionActions
+        ? `
+          <div id="${submissionActionsId(requestData.request_id)}" class="actions">
+            ${submissionActionButtons(latestSubmission.submission_id)}
+          </div>
+        `
+        : ""}
+      ${latestSubmission
+        && (role !== "owner" || latestSubmission.status === "SUBMITTED") ? `
+        <div class="submission-trace">
+          File: ${E(latestSubmission.original_name || "-")} · Version ${E(latestSubmission.version ?? "-")} ·
+          Uploaded by ${E(latestSubmission.uploaded_by || "-")} ·
+          ${E(formatSubmissionTimestamp(latestSubmission.uploaded_at))}
+        </div>
+      ` : ""}
+    `;
+
+    const rejectNoteSection = (
+      requestData.status === "REJECTED"
+      && String(requestData.review_note || "").trim()
+        ? `<section class="panel reject-note rejection-notice-panel">
+             <h3>Rejection Reason</h3>
+             <div class="request-note-content">${escapeHtml(requestData.review_note.trim())}</div>
+             ${requestData.reviewed_by ? `<small class="muted">Reviewed by ${escapeHtml(requestData.reviewed_by)}${requestData.reviewed_at ? ` · ${escapeHtml(formatSubmissionTimestamp(requestData.reviewed_at))}` : ""}</small>` : ""}
+           </section>`
+        : ""
+    );
+
+    const adminStatusSection = role === "admin"
+      ? adminStatusEditor(requestData)
+      : "";
+    const notificationNavigation = (
+      navigationState.source === "notification"
+    );
+    const operatorTransferSection = (
+      role === "owner" && notificationNavigation
+        ? ""
+        : operatorTransferPanel(requestData)
+    );
+
+    const submissionRequiredNotice = (
+      role === "owner"
+      && excelRequired
+      && requestData.status === "PENDING_REVIEW"
+      && !latestSubmission
+        ? `<div class="system-message"><b>Excel file required.</b><br>A submitted workbook is required before the Owner can approve or reject this Request.</div>`
+        : ""
+    );
+    const completeWithoutExcelArea = (
+      role === "operator"
+      && !excelRequired
+      && ["PENDING_REQUEST", "REJECTED"].includes(requestData.status)
+        ? `<button type="button" class="primary"
+             onclick="completeRequestWithoutExcel(${J(requestData.request_id)}, ${J(requestData.request_group.group_id)})">
+             Complete Without Excel
+           </button>`
+        : ""
+    );
+
+    const ownerReviewActions = (
+      role === "owner"
+      && !notificationNavigation
+      && requestData.status
+        === "PENDING_REVIEW"
+      && latestSubmission
+        ? `
+          <section class="panel">
+            <h3>Review Request</h3>
+            <label class="request-note-label" for="singleRequestReviewNote">
+              Review Comment / Rejection Reason
+              <textarea id="singleRequestReviewNote" maxlength="1000" rows="3"
+                placeholder="Required when rejecting a request"></textarea>
+            </label>
+            <div class="actions">
+              <button
+                type="button"
+                onclick="review('reject')"
+              >
+                Reject
+              </button>
+
+              <button
+                type="button"
+                class="primary"
+                onclick="review('approve')"
+              >
+                Approve
+              </button>
+            </div>
+          </section>
+        `
+        : ""
+    );
+
+    work.innerHTML = `
+      <button
+        type="button"
+        onclick="goBackFromRequest()"
+      >
+        Back
+      </button>
+
+      <div class="cards">
+        <div class="card">
+          Request
+
+          <b>
+            ${E(requestData.request_id)}
+          </b>
+        </div>
+
+        <div class="card">
+          Product
+
+          <b>
+            ${
+              requestData.product_name
+              || requestData.product_code
+            }
+          </b>
+        </div>
+
+        <div class="card">
+          Process
+
+          <b>
+            ${requestData.process_name}
+          </b>
+        </div>
+
+        <div class="card">
+          Status
+
+          <b style="font-size:14px">
+            ${
+              requestData.status
+                ? escapeHtml(workflowStatusLabel(requestData.status))
+                : "Unknown"
+            }
+          </b>
+        </div>
+        ${
+          requestData.build
+            ? `<div class="card">Build<b>${E(requestData.build)}</b></div>`
+            : ""
+        }
+        ${
+          requestData.priority
+            ? `<div class="card">Priority<b>${E(requestData.priority)}</b></div>`
+            : ""
+        }
+        ${
+          requestData.request_group
+            ? `<div class="card">
+                 Combined Group
+                 <b style="font-size:14px">${E(requestData.request_group.group_id)}</b>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="workflow-next-step">
+        <b>Next step:</b>
+        ${escapeHtml(workflowNextStep(requestData.status, role))}
+      </div>
+
+      ${requestNoteSection(requestData.note)}
+
+      <div class="request-meta">
+        <div>
+          Lot ID:
+          <b>${E(requestData.lot_id)}</b>
+        </div>
+
+        <div>
+          Quantity:
+          <b>${E(requestData.quantity)}</b>
+        </div>
+
+        <div>
+          Due Date:
+          <b>${E(requestData.due_date)}</b>
+        </div>
+        <div>
+          Assigned Operator:
+          <b>${E(requestData.assigned_operator_name)}</b>
+        </div>
+      </div>
+
+      ${rejectNoteSection}
+
+      ${operatorTransferSection}
+
+      <h3>Requested Data</h3>
+
+      ${dataTable(requestedItems)}
+
+      ${
+        requestData.request_group
+          ? combinedRequestSection(requestData.request_group)
+          : ""
+      }
+
+      ${processTemplateArea}
+      ${operatorUploadArea}
+      ${completeWithoutExcelArea}
+      ${submissionActions}
+      ${submissionRequiredNotice}
+      ${adminStatusSection}
+      ${ownerRequestNoteForm()}
+      ${requestTimelineSection(requestData.timeline)}
+      ${ownerReviewActions}
+    `;
+    checkProcessTemplateAvailability();
+    await loadRequestOperators(requestData);
+  } catch (error) {
+    work.innerHTML = `
+      <button
+        type="button"
+        onclick="goBackFromRequest()"
+      >
+        Back
+      </button>
+
+      <div class="system-message">
+        ${E(error.message)}
+      </div>
+    `;
+  }
+}
+
+function formatSubmissionTimestamp(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+
+function uploadArea(
+  requestId,
+  controlKey = "",
+  isCombined = false,
+  hasExistingSubmission = false,
+  existingSubmissionId = ""
+) {
+  const suffix = controlKey
+    ? `-${controlKey.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`
+    : "";
+  const fileId = `excelFile${suffix}`;
+  const resultId = `uploadResult${suffix}`;
+  const canSubmitExisting = Boolean(!isCombined && existingSubmissionId);
+  return `
+    <h3>Import File</h3>
+    ${hasExistingSubmission ? '<p class="muted">You can upload a replacement file until this request is submitted. The new upload becomes the active version.</p>' : ""}
+
+    <div class="upload-box">
+      <input
+        id="${fileId}"
+        type="file"
+        accept=".xlsx,.xlsm"
+      >
+
+      <button
+        type="button"
+        onclick="
+          uploadExcel(
+            '${requestId}',
+            '${fileId}',
+            '${resultId}',
+            ${isCombined ? "true" : "false"}
+          )
+        "
+      >
+        ${hasExistingSubmission ? "Replace File" : "Upload Excel"}
+      </button>
+    </div>
+
+    <div id="${resultId}"></div>
+    ${
+      isCombined
+        ? ""
+        : `<div class="actions">
+             <button
+               id="${resultId}-submit-button"
+               class="primary"
+               type="button"
+               ${canSubmitExisting ? `data-submission-id="${escapeHtml(existingSubmissionId)}"` : "disabled"}
+               onclick="submitSingleRequest('${resultId}-submit-button')"
+             >
+               Submit for Review
+             </button>
+           </div>`
+    }
+  `;
+}
+
+function processTemplateDownloadArea(requestId, productCode, processCode) {
+  const downloadUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/download?requestId=${encodeURIComponent(requestId)}`;
+  const availabilityUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/availability`;
+  return `
+    <section class="process-template-download panel"
+      data-template-availability="${E(availabilityUrl)}"
+      data-template-download="${E(downloadUrl)}"
+      data-template-product="${E(productCode)}"
+      data-template-process="${E(processCode)}"
+      data-template-request-id="${E(requestId)}">
+      <div>
+        <h3>Process Template</h3>
+        <p class="process-template-download-status" role="status" aria-live="polite">
+          Checking template availability...
+        </p>
+      </div>
+      <div class="process-template-download-actions">
+        <button class="process-template-preview-button" type="button" disabled
+          onclick="return openProcessTemplatePreviewFromControl(this)">
+          Preview Template
+        </button>
+        <button class="process-template-download-button" type="button" disabled
+          onclick="return downloadProcessTemplate(this.dataset.downloadUrl, event)">
+          Download Process Template
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+function openProcessTemplatePreviewFromControl(button) {
+  const control = button?.closest?.("[data-template-availability]");
+  if (!control || typeof openProcessTemplatePreview !== "function") return false;
+  openProcessTemplatePreview({
+    productCode: control.dataset.templateProduct || "",
+    processCode: control.dataset.templateProcess || "",
+    requestId: control.dataset.templateRequestId || "",
+    downloadUrl: control.dataset.templateDownload || "",
+  });
+  return false;
+}
+
+async function checkProcessTemplateAvailability() {
+  const controls = document.querySelectorAll("[data-template-availability]");
+  await Promise.all([...controls].map(async control => {
+    const status = control.querySelector(".process-template-download-status");
+    const button = control.querySelector(".process-template-download-button");
+    const previewButton = control.querySelector(".process-template-preview-button");
+    try {
+      const result = await fetchJson(control.dataset.templateAvailability, {
+        cache: "no-store",
+      });
+      if (result.available) {
+        status.textContent = result.fileName
+          ? `A template is available for this process (${result.fileName}).`
+          : "A template is available for this process.";
+        button.disabled = false;
+        button.dataset.downloadUrl = control.dataset.templateDownload;
+        if (previewButton) previewButton.disabled = false;
+      } else {
+        status.textContent = "No template is uploaded for this process. Ask an Administrator or Owner to upload one.";
+        if (previewButton) previewButton.disabled = true;
+      }
+    } catch (error) {
+      status.textContent = `Unable to check template availability: ${error.message}`;
+    }
+  }));
+}

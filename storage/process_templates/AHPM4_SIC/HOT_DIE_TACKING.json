@@ -1,0 +1,282 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "HOT_DIE_TACKING",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:57.586481+00:00",
+  "fileName": "AHPM4_SIC__HOT_DIE_TACKING.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "RUN_ID",
+        "UNIT_ID",
+        "POSITION_ID",
+        "SAMPLE_NO",
+        "BOND_FORCE",
+        "BLT",
+        "BOND_POWER",
+        "BOND_TABLE_TEMPERATURE",
+        "DIE_PLACEMENT_X",
+        "DIE_PLACEMENT_Y",
+        "DIE_PLACEMENT_D",
+        "THETA",
+        "DIE_TILT",
+        "FILLET_HEIGHT",
+        "DIE_SHEAR",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "STRIP_ID",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "RUN_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "RUN_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "POSITION_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "POSITION_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 3,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BOND_FORCE",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BOND_FORCE",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BLT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BLT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BOND_POWER",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BOND_POWER",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "BOND_TABLE_TEMPERATURE",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "BOND_TABLE_TEMPERATURE",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 9
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_PLACEMENT_X",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_PLACEMENT_X",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 10
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_PLACEMENT_Y",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_PLACEMENT_Y",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 11
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_PLACEMENT_D",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_PLACEMENT_D",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 12
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "THETA",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "THETA",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 13
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_TILT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_TILT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 14
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "FILLET_HEIGHT",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "FILLET_HEIGHT",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 15
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "DIE_SHEAR",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "DIE_SHEAR",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 16
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 17
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 4,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 18
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "STRIP_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "STRIP_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 19
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 20
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 21
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

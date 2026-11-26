@@ -1,0 +1,44 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "WB_AOI",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T02:09:37.553325+00:00",
+  "fileName": "AHPM4_SIC__WB_AOI.xlsx",
+  "sheets": [
+    {
+      "name": "DATA",
+      "headers": [
+        "LOT_ID",
+        "SAMPLE_NO"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1
+      ]
+    }
+  ],
+  "generatedFrom": "config/active/npi_collection_library.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "configuration": [
+    {
+      "SheetName": "DATA",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "DATA",
+      "ColumnName": "SAMPLE_NO",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "SAMPLE_NO",
+      "TrendOrder": 2
+    }
+  ]
+}

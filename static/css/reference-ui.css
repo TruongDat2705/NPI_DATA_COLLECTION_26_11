@@ -1,0 +1,195 @@
+:root {
+  --npi-canvas: #ffffff;
+  --npi-brand: #087f9b;
+  --npi-brand-hover: #06677e;
+  --npi-brand-soft: #e8f6f8;
+  --npi-brand-line: #b9dce2;
+  --npi-teal: #087f9b;
+  --canvas: var(--npi-canvas);
+  --brand: var(--npi-brand);
+  --brand-hover: var(--npi-brand-hover);
+  --brand-soft: var(--npi-brand-soft);
+  --brand-line: var(--npi-brand-line);
+  --teal: var(--npi-teal);
+}
+
+body {
+  background: #fff;
+}
+
+body:has(#mainNavigation) .page {
+  width: 100%;
+  margin: 0;
+  padding: 0 0 36px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body:has(#mainNavigation) .top,
+body:has(#mainNavigation) #mainNavigation {
+  width: 100%;
+  padding-right: max(16px, calc((100% - 1120px) / 2));
+  padding-left: max(16px, calc((100% - 1120px) / 2));
+  background: var(--npi-surface);
+}
+
+body:has(#mainNavigation) .top {
+  min-height: 68px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  border: 0;
+}
+
+body:has(#mainNavigation) .top h1 {
+  color: var(--npi-ink);
+}
+
+body:has(#mainNavigation) #mainNavigation {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  gap: 8px;
+  margin: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border: 0;
+  border-bottom: 1px solid var(--npi-line);
+  border-radius: 0;
+  box-shadow: 0 3px 12px rgb(15 40 55 / 8%);
+}
+
+body:has(#mainNavigation) #mainNavigation button {
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--npi-muted);
+}
+
+body:has(#mainNavigation) #mainNavigation button:hover {
+  background: var(--npi-brand-soft);
+  color: var(--npi-brand);
+}
+
+body:has(#mainNavigation) #mainNavigation button.on {
+  border-bottom-color: var(--npi-brand);
+  background: transparent;
+  color: var(--npi-brand);
+}
+
+body:has(#mainNavigation) .page > section {
+  width: min(1120px, calc(100% - 32px));
+  margin: 24px auto;
+}
+
+body:has(#mainNavigation) #dashboard > .panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body:has(#mainNavigation) .dashboard-welcome,
+body:has(#mainNavigation) .dashboard-split > .card,
+body:has(#mainNavigation) .dashboard-split > section,
+body:has(#mainNavigation) .dashboard-welcome + .controls {
+  background: var(--npi-surface);
+}
+
+body:has(#mainNavigation) .dashboard-welcome {
+  border-color: transparent;
+  box-shadow: 0 4px 16px rgb(10 32 44 / 12%);
+}
+
+body:has(#mainNavigation) .dashboard-action {
+  border-color: var(--npi-line);
+  background: var(--npi-surface);
+}
+
+body:has(#mainNavigation) .dashboard-action-primary {
+  border-color: var(--npi-brand);
+  background: var(--npi-brand);
+}
+
+body:has(#mainNavigation) .dashboard-action-primary:hover {
+  border-color: var(--npi-brand-hover);
+  background: var(--npi-brand-hover);
+}
+
+body:has(#mainNavigation) #requirement > .panel,
+body:has(#mainNavigation) #workflow > .panel {
+  border-color: transparent;
+  box-shadow: 0 4px 18px rgb(10 32 44 / 12%);
+}
+
+body:has(.admin-layout) .page {
+  border-color: transparent;
+  box-shadow: 0 12px 36px rgb(10 32 44 / 24%);
+}
+
+body:has(.admin-layout) {
+  background: #fff;
+}
+
+body:has(.admin-layout) .top {
+  background: var(--npi-surface);
+  color: var(--npi-ink);
+}
+
+body:has(.admin-layout) .top h1,
+body:has(.admin-layout) .top .muted {
+  color: var(--npi-ink);
+}
+
+body:has(.admin-layout) .top .muted {
+  opacity: .75;
+}
+
+body:has(.admin-layout) .top button {
+  border-color: var(--npi-line-strong);
+  color: var(--npi-ink);
+}
+
+body:has(.admin-layout) .top button:hover {
+  border-color: var(--npi-brand);
+  background: var(--npi-brand-soft);
+  color: var(--npi-brand);
+}
+
+body:has(.admin-layout) .admin-layout > .tabs {
+  background: var(--npi-surface);
+}
+
+body:has(.admin-layout) .admin-content {
+  background: #f3f7f9;
+}
+
+body:has(.admin-layout) .panel,
+body:has(.admin-layout) .card {
+  box-shadow: 0 2px 8px rgb(16 42 67 / 5%);
+}
+
+@media (max-width: 760px) {
+  body:has(#mainNavigation) .top {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  body:has(#mainNavigation) .user-area {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  body:has(#mainNavigation) #mainNavigation {
+    overflow-x: auto;
+  }
+
+  body:has(#mainNavigation) #mainNavigation button {
+    flex: 0 0 auto;
+  }
+}

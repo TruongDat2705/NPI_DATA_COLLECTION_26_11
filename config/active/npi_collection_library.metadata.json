@@ -1,0 +1,40 @@
+{
+  "originalFileName": "npi_collection_library_legacy.xlsx",
+  "systemFileName": "npi_collection_library.xlsx",
+  "fileSize": 32026,
+  "activatedAtUtc": "2026-10-07T03:14:41.495660+00:00",
+  "uploadedBy": "Admin1",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "PackageLibrary",
+      "dataRowCount": 3
+    },
+    {
+      "sheetName": "ProductLibrary",
+      "dataRowCount": 7
+    },
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 50
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 65
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 121
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 103
+    }
+  ],
+  "source": "ADMIN_UPLOAD"
+}

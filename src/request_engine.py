@@ -1,0 +1,406 @@
+
+from datetime import datetime
+from contextlib import nullcontext
+import uuid
+import json
+
+
+class RequestConflictError(Exception):
+    pass
+
+
+class RequestEngine:
+    def __init__(self, db):
+        self.db = db
+    def create(self, payload, connection=None):
+        owns_connection = connection is None
+        connection_context = (
+            self.db.connect()
+            if owns_connection
+            else nullcontext(connection)
+        )
+        now = datetime.now().isoformat(
+            timespec="seconds"
+        )
+
+        request_id = (
+            "REQ-"
+            + datetime.now().strftime("%Y%m%d")
+            + "-"
+            + uuid.uuid4().hex[:6].upper()
+        )
+
+        with connection_context as connection:
+            connection.execute(
+                """
+                INSERT INTO requests
+                (
+                    request_id,
+                    package_code,
+                    product_code,
+                    product_name,
+                    process_code,
+                    process_name,
+                    lot_id,
+                    quantity,
+                    due_date,
+                    note,
+                    status,
+                    created_by,
+                    created_by_user_id,
+                    created_at,
+                    assigned_operator_user_id,
+                    assigned_operator_name,
+                    build,
+                    priority
+                )
+                VALUES
+                (
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    'PENDING_REQUEST',
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?
+                )
+                """,
+                (
+                    request_id,
+                    payload["packageCode"],
+                    payload["productCode"],
+                    payload.get(
+                        "productName",
+                        "",
+                    ),
+                    payload["processCode"],
+                    payload.get(
+                        "processName",
+                        payload["processCode"],
+                    ),
+                    payload.get(
+                        "lotId",
+                        "",
+                    ),
+                    payload.get(
+                        "quantity",
+                        "",
+                    ),
+                    payload.get(
+                        "dueDate",
+                        "",
+                    ),
+                    payload.get(
+                        "note",
+                        "",
+                    ),
+                    payload.get(
+                        "createdBy",
+                        "Project Owner",
+                    ),
+                    payload.get("createdByUserId"),
+                    now,
+                    payload.get(
+                        "assignedOperatorUserId"
+                    ),
+                    payload.get(
+                        "assignedOperatorName",
+                        "",
+                    ),
+                    payload.get("build"),
+                    payload.get("priority"),
+                ),
+            )
+
+            for item in payload.get(
+                "items",
+                [],
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO request_items
+                    (
+                        request_id,
+                        data_code,
+                        data_name,
+                        data_type,
+                        sample_level,
+                        sample_size,
+                        lsl,
+                        target,
+                        usl,
+                        expected_value,
+                        standard_unit,
+                        spec_revision
+                    )
+                    VALUES
+                    (
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?,
+                        ?
+                    )
+                    """,
+                    (
+                        request_id,
+                        item.get("DataCode"),
+                        item.get("DataName"),
+                        item.get("DataType"),
+                        item.get("SampleLevel"),
+                        str(
+                            item.get("SampleSize")
+                            or ""
+                        ),
+                        item.get("LSL"),
+                        item.get("Target"),
+                        item.get("USL"),
+                        item.get(
+                            "ExpectedValue"
+                        ),
+                        item.get(
+                            "StandardUnit"
+                        ),
+                        item.get("Revision"),
+                    ),
+                )
+
+            connection.execute(
+                """
+                INSERT INTO history
+                (
+                    request_id,
+                    old_status,
+                    new_status,
+                    changed_by,
+                    changed_at,
+                    note
+                )
+                VALUES
+                (
+                    ?,
+                    '',
+                    'PENDING_REQUEST',
+                    ?,
+                    ?,
+                    ?
+                )
+                """,
+                (
+                    request_id,
+                    payload.get(
+                        "createdBy",
+                        "Project Owner",
+                    ),
+                    now,
+                    (
+                        "Assigned to Operator: "
+                        + payload.get(
+                            "assignedOperatorName",
+                            "",
+                        )
+                    ),
+                ),
+            )
+
+            if owns_connection:
+                connection.commit()
+
+        return (
+            self.get(request_id)
+            if owns_connection
+            else {"request_id": request_id}
+        )
+    def list(
+        self,
+        product="",
+        status="",
+    ):
+        sql = "SELECT * FROM requests WHERE 1=1"
+        args = []
+        if product:
+            sql += " AND (UPPER(product_code)=UPPER(?) OR UPPER(product_name) LIKE UPPER(?))"
+            args += [product, "%" + product + "%"]
+        if status:
+            statuses = [item.strip().upper() for item in status.split(",") if item.strip()]
+            if len(statuses) == 1:
+                sql += " AND status=?"
+                args.append(statuses[0])
+            elif statuses:
+                sql += f" AND status IN ({','.join('?' for _ in statuses)})"
+                args.extend(statuses)
+        sql += " ORDER BY created_at DESC, id DESC"
+        with self.db.connect() as c:
+            return [dict(r) for r in c.execute(sql, args)]
+
+    def get(self, rid):
+        with self.db.connect() as c:
+            r = c.execute(
+                "SELECT * FROM requests WHERE request_id=?",
+                (rid,),
+            ).fetchone()
+            if not r:
+                return None
+            o = dict(r)
+            o["items"] = [
+                dict(x)
+                for x in c.execute(
+                    "SELECT * FROM request_items WHERE request_id=? ORDER BY id",
+                    (rid,),
+                )
+            ]
+            o["submissions"] = [
+                dict(x)
+                for x in c.execute(
+                    "SELECT * FROM submissions WHERE request_id=? ORDER BY version DESC",
+                    (rid,),
+                )
+            ]
+            o["timeline"] = [
+                dict(x)
+                for x in c.execute(
+                    "SELECT id,old_status,new_status,changed_by,changed_at,note "
+                    "FROM history WHERE request_id=? ORDER BY changed_at,id",
+                    (rid,),
+                )
+            ]
+            group_id = o.get("request_group_id")
+            o["request_group"] = None
+            if group_id:
+                group = c.execute(
+                    "SELECT * FROM request_groups WHERE group_id=?",
+                    (group_id,),
+                ).fetchone()
+                if group:
+                    group_data = dict(group)
+                    group_data["processes"] = []
+                    for process in c.execute(
+                        """
+                        SELECT process_order, process_code, process_name,
+                               request_id, items_json, requires_excel
+                        FROM request_group_processes
+                        WHERE group_id=?
+                        ORDER BY process_order
+                        """,
+                        (group_id,),
+                    ).fetchall():
+                        process_data = dict(process)
+                        process_data["items"] = json.loads(
+                            process_data.pop("items_json")
+                        )
+                        group_data["processes"].append(process_data)
+                    o["request_group"] = group_data
+            return o
+    def status(
+        self,
+        rid,
+        new_status,
+        user,
+        note="",
+        expected_status=None,
+    ):
+        now = datetime.now().isoformat(
+            timespec="seconds"
+        )
+
+        with self.db.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            request_row = connection.execute(
+                """
+                SELECT status
+                FROM requests
+                WHERE request_id = ?
+                """,
+                (rid,),
+            ).fetchone()
+
+            if request_row is None:
+                return None
+
+            old_status = request_row["status"]
+            if (
+                expected_status is not None
+                and old_status != expected_status
+            ):
+                raise RequestConflictError(
+                    "This Request was updated by someone else. "
+                    "Refresh it before trying again."
+                )
+
+            cursor = connection.execute(
+                """
+                UPDATE requests
+                SET
+                    status = ?,
+                    reviewed_by = ?,
+                    reviewed_at = ?,
+                    review_note = ?
+                WHERE request_id = ?
+                  AND status = ?
+                """,
+                (
+                    new_status,
+                    user,
+                    now,
+                    note,
+                    rid,
+                    old_status,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise RequestConflictError(
+                    "This Request was updated by someone else. "
+                    "Refresh it before trying again."
+                )
+
+            connection.execute(
+                """
+                INSERT INTO history
+                (
+                    request_id,
+                    old_status,
+                    new_status,
+                    changed_by,
+                    changed_at,
+                    note
+                )
+                VALUES
+                (
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?
+                )
+                """,
+                (
+                    rid,
+                    old_status,
+                    new_status,
+                    user,
+                    now,
+                    note,
+                ),
+            )
+            connection.commit()
+
+        return self.get(rid)

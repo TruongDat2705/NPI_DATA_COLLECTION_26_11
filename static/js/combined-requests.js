@@ -1,0 +1,1229 @@
+if (typeof loadActiveOperators !== "function") {
+  globalThis.loadActiveOperators = async function loadActiveOperators() {
+    const result = await fetchJson("/api/operators", {cache: "no-store"});
+    activeOperators = result.operators || [];
+    return activeOperators;
+  };
+}
+
+async function openCombinedRequestBuilder() {
+  if (!productData?.processes?.length) {
+    alert("No processes are available for this Product.");
+    return;
+  }
+  try {
+    await loadActiveOperators();
+  } catch (error) {
+    alert("Unable to load Operator accounts: " + error.message);
+    return;
+  }
+  document.getElementById("work").innerHTML = `
+    <button type="button" onclick="returnToProcessList()">Back</button>
+    <h3>Create Request</h3>
+    ${productData.processes.map((process, processIndex) => `
+      <section class="panel combined-process-panel">
+        <div class="process-head combined-process-head"
+          onclick="handleCombinedProcessHeaderClick(event, ${processIndex})">
+          <input
+            type="checkbox"
+            class="combined-process-check"
+            aria-label="Select all data for ${E(process.ProcessName)}"
+            data-process-index="${processIndex}"
+            onchange="toggleCombinedProcessItems(${processIndex}, this.checked); expandCombinedProcess(${processIndex})"
+          >
+          <button type="button" class="combined-process-toggle"
+            aria-expanded="false"
+            aria-controls="combined-process-body-${processIndex}">
+            ${processIndex + 1}. ${E(process.ProcessName)}
+          </button>
+        </div>
+        <div id="combined-process-body-${processIndex}" class="body hide">
+          <div class="combined-process-toolbar">
+            <label class="process-excel-option">
+              <input type="checkbox" class="combined-excel-required"
+                data-process-index="${processIndex}" checked>
+              Excel file required
+            </label>
+            <div class="combined-template-actions">
+              <span class="combined-template-status muted" data-process-index="${processIndex}"></span>
+              <button type="button" class="combined-template-preview-button"
+                data-process-index="${processIndex}"
+                onclick="previewCombinedProcessTemplate(${processIndex})"
+                disabled>
+                Preview Template
+              </button>
+            </div>
+          </div>
+          <div class="wrap"><table class="combined-data-table">
+            <colgroup>
+              <col class="col-include"><col class="col-code"><col class="col-name"><col class="col-sample">
+              <col class="col-spec"><col class="col-spec"><col class="col-spec"><col class="col-expected">
+              <col class="col-unit"><col class="col-actions">
+            </colgroup>
+            <thead><tr><th>Include</th><th>Data Code</th><th>Data Name</th><th>Sample Size</th><th>LSL</th><th>Target</th><th>USL</th><th>Expected Value</th><th>Unit</th><th></th></tr></thead>
+            <tbody id="combined-data-${processIndex}">${
+              process.DataCollection.map((item, itemIndex) =>
+                combinedDataRow(item, processIndex, itemIndex)
+              ).join("")
+            }</tbody>
+          </table></div>
+          <button type="button" onclick="addCombinedCustomItem(${processIndex})">Add custom Data</button>
+        </div>
+      </section>
+    `).join("")}
+    <div class="form-grid">
+      <label>Request Name<input id="combinedGroupName"></label>
+      <fieldset class="operator-checkbox-field">
+        <legend>Assigned Operators</legend>
+        <div id="combinedOperatorList" class="operator-checkbox-list">
+          ${activeOperators.map(operator => `
+            <label>
+              <input type="checkbox" class="combined-operator-check"
+                value="${Number(operator.user_id)}">
+              <span>${E(operator.display_name) || E(operator.username)}</span>
+            </label>
+          `).join("")}
+        </div>
+      </fieldset>
+      <label>Lot ID<input id="combinedLot"></label>
+      <label>Quantity<input id="combinedQty"></label>
+      <label>Build<select id="combinedBuild" onchange="toggleCombinedOtherBuild(this.value)">
+        <option value="">Select a Build</option>
+        <option>Qual</option><option>LAR</option><option>PcZ</option>
+        <option>Engineering Build</option><option>DOE</option><option>Other</option>
+      </select></label>
+      <label id="combinedOtherBuildLabel" class="hide">Other Build<input id="combinedOtherBuild" maxlength="80"></label>
+      <label>Priority<select id="combinedPriority">
+        <option value="">Select a Priority</option>
+        <option>High</option><option>Medium</option><option>Low</option>
+      </select></label>
+      <label>Completed Date<input id="combinedDate" type="date"></label>
+      <label>Note<textarea id="combinedNote"></textarea></label>
+    </div>
+    <div class="actions"><button class="primary" type="button" onclick="submitCombinedRequest()">Submit Request</button></div>
+    <div id="combinedRequestMessage"></div>
+  `;
+  document.querySelectorAll("#work .combined-process-panel").forEach((panel, processIndex) => {
+    panel.querySelectorAll(".combined-item-check").forEach(input =>
+      input.addEventListener("change", () =>
+        syncCombinedProcessSelection(processIndex)
+      )
+    );
+  });
+  void loadCombinedTemplateAvailability();
+}
+
+function resizeCombinedDataField(field) {
+  if (!field) return;
+  field.title = field.value;
+  if (globalThis.CSS?.supports?.("field-sizing", "content")) return;
+  field.style.height = "auto";
+  if (field.scrollHeight > 0) {
+    const border = (field.offsetHeight || 0) - (field.clientHeight || 0);
+    field.style.height = `${field.scrollHeight + Math.max(0, border)}px`;
+  }
+}
+
+function resizeCombinedDataFields(container) {
+  container?.querySelectorAll?.(".combined-data-field").forEach(resizeCombinedDataField);
+}
+
+function combinedDataRow(item, processIndex, itemIndex, custom = false) {
+  const field = (name, value) => {
+    const editable = custom || !["DataCode", "DataName"].includes(name);
+    const text = String(value ?? "");
+    return `<textarea rows="1" class="combined-data-field" data-field="${name}"${editable ? " data-editable" : ""} maxlength="200" title="${E(text)}" oninput="resizeCombinedDataField(this)" onkeydown="if(event.key==='Enter')event.preventDefault()"${custom ? "" : " readonly"}>${E(text)}</textarea>`;
+  };
+  return `<tr class="combined-data-row" data-process-index="${processIndex}" data-index="${itemIndex}" data-custom="${custom}">
+    <td><input type="checkbox" class="combined-item-check" data-process-index="${processIndex}" data-index="${itemIndex}"${custom ? " checked" : ""}></td>
+    <td>${field("DataCode", item.DataCode)}</td><td>${field("DataName", item.DataName)}</td>
+    <td>${field("SampleSize", item.SampleSize)}</td><td>${field("LSL", item.LSL)}</td>
+    <td>${field("Target", item.Target)}</td><td>${field("USL", item.USL)}</td>
+    <td>${field("ExpectedValue", item.ExpectedValue)}</td><td>${field("StandardUnit", item.StandardUnit)}</td>
+    <td class="combined-data-actions">
+      <button type="button" onclick="toggleCombinedDataEdit(this)">${custom ? "Done" : "Edit"}</button>
+      ${custom ? `<button type="button" onclick="this.closest('tr').remove();syncCombinedProcessSelection(${processIndex})">Remove</button>` : ""}
+    </td>
+  </tr>`;
+}
+
+function toggleCombinedDataEdit(button, action = "toggle") {
+  const row = button.closest(".combined-data-row");
+  if (!row) return;
+  const fields = [...row.querySelectorAll("[data-editable]")];
+  const custom = row.dataset.custom === "true";
+  const cancelButton = row.querySelector(".combined-data-cancel");
+  const isEditing = fields.some(field => !field.readOnly);
+
+  if (action === "cancel") {
+    fields.forEach(field => {
+      field.value = field.dataset.originalValue ?? field.value;
+      field.readOnly = true;
+      delete field.dataset.originalValue;
+      resizeCombinedDataField(field);
+    });
+    cancelButton?.remove();
+    button.textContent = "Edit";
+    return;
+  }
+  if (isEditing) {
+    fields.forEach(field => {
+      field.readOnly = true;
+      delete field.dataset.originalValue;
+    });
+    cancelButton?.remove();
+    button.textContent = "Edit";
+    return;
+  }
+
+  fields.forEach(field => {
+    field.dataset.originalValue = field.value;
+    field.readOnly = false;
+  });
+  button.textContent = "Save";
+  if (!custom && !cancelButton) {
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "combined-data-cancel";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () =>
+      toggleCombinedDataEdit(button, "cancel")
+    );
+    button.after(cancel);
+  }
+}
+
+function addCombinedCustomItem(processIndex) {
+  const body = document.getElementById(`combined-data-${processIndex}`);
+  if (!body) return;
+  body.insertAdjacentHTML("beforeend", combinedDataRow({
+    DataCode: "", DataName: "", SampleSize: "",
+    LSL: "", Target: "", USL: "", ExpectedValue: "", StandardUnit: "",
+  }, processIndex, -1, true));
+  resizeCombinedDataFields(body.lastElementChild);
+  const checkbox = body.lastElementChild.querySelector(".combined-item-check");
+  checkbox.addEventListener("change", () =>
+    syncCombinedProcessSelection(processIndex)
+  );
+  syncCombinedProcessSelection(processIndex);
+}
+
+function syncCombinedProcessSelection(processIndex) {
+  const selected = document.querySelectorAll(
+    `.combined-item-check[data-process-index="${processIndex}"]:checked`
+  ).length;
+  const processCheck = document.querySelector(
+    `.combined-process-check[data-process-index="${processIndex}"]`
+  );
+  if (processCheck) processCheck.checked = selected > 0;
+}
+
+function toggleCombinedOtherBuild(value) {
+  document.getElementById("combinedOtherBuildLabel")
+    ?.classList.toggle("hide", value !== "Other");
+}
+
+function toggleCombinedProcess(processIndex) {
+  const body = document.getElementById(
+    `combined-process-body-${processIndex}`
+  );
+  if (!body) return;
+  const isExpanded = body.classList.toggle("hide") === false;
+  if (isExpanded) resizeCombinedDataFields(body);
+  const button = document.querySelector(
+    `.combined-process-toggle[aria-controls="combined-process-body-${processIndex}"]`
+  );
+  button?.setAttribute("aria-expanded", String(isExpanded));
+}
+
+function handleCombinedProcessHeaderClick(event, processIndex) {
+  if (event.target.closest(".combined-process-check")) return;
+  toggleCombinedProcess(processIndex);
+}
+
+function expandCombinedProcess(processIndex) {
+  const body = document.getElementById(
+    `combined-process-body-${processIndex}`
+  );
+  if (!body) return;
+  body.classList.remove("hide");
+  resizeCombinedDataFields(body);
+  document.querySelector(
+    `.combined-process-toggle[aria-controls="combined-process-body-${processIndex}"]`
+  )?.setAttribute("aria-expanded", "true");
+}
+
+function toggleCombinedProcessItems(processIndex, checked) {
+  document.querySelectorAll(
+    `.combined-item-check[data-process-index="${processIndex}"]`
+  ).forEach(input => {
+    input.checked = checked;
+  });
+  const processCheck = document.querySelector(
+    `.combined-process-check[data-process-index="${processIndex}"]`
+  );
+  if (processCheck) {
+    processCheck.checked = checked;
+  }
+}
+
+function showRequestCreatedDialog(groupId) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "request-created-dialog";
+
+  const heading = document.createElement("h2");
+  heading.textContent = "Request created successfully";
+  const message = document.createElement("p");
+  message.textContent = `Request ID: ${groupId}`;
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.className = "primary";
+  closeButton.textContent = "Done";
+
+  closeButton.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    ownerCreate(findOwnerCreateButton());
+  });
+  dialog.append(heading, message, closeButton);
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+function collectCombinedProcessItems(processIndex) {
+  const process = productData?.processes?.[processIndex];
+  if (!process) return [];
+  return [...document.querySelectorAll(
+    `.combined-item-check[data-process-index="${processIndex}"]:checked`
+  )].map(input => {
+    const row = input.closest(".combined-data-row");
+    const custom = row.dataset.custom === "true";
+    const item = custom
+      ? {DataType: "Custom", SampleLevel: "", Revision: ""}
+      : {...process.DataCollection[Number(row.dataset.index)]};
+    row.querySelectorAll("[data-field]").forEach(field => {
+      item[field.dataset.field] = field.value.trim();
+    });
+    return item;
+  });
+}
+
+async function loadCombinedTemplateAvailability() {
+  if (typeof fetchJson !== "function" || !productData?.product?.ProductCode) return;
+  const productCode = String(productData.product.ProductCode).trim().toLowerCase();
+  try {
+    const data = await fetchJson("/api/admin/process-templates", {cache: "no-store"});
+    const templates = Array.isArray(data?.templates) ? data.templates : [];
+    const byProcess = new Map(
+      templates
+        .filter(item => String(item.productCode || "").trim().toLowerCase() === productCode)
+        .map(item => [String(item.processCode || "").trim().toLowerCase(), item])
+    );
+    (productData.processes || []).forEach((process, processIndex) => {
+      const processCode = String(process.ProcessCode || "").trim().toLowerCase();
+      const match = byProcess.get(processCode);
+      const previewButton = document.querySelector(
+        `.combined-template-preview-button[data-process-index="${processIndex}"]`
+      );
+      const status = document.querySelector(
+        `.combined-template-status[data-process-index="${processIndex}"]`
+      );
+      if (previewButton) previewButton.disabled = !match;
+      if (status) {
+        status.textContent = match
+          ? `Template: ${match.fileName || "Uploaded"}`
+          : "No template uploaded";
+      }
+    });
+  } catch (error) {
+    console.error("Unable to load process template availability.", error);
+  }
+}
+
+function previewCombinedProcessTemplate(processIndex) {
+  const process = productData?.processes?.[processIndex];
+  const productCode = productData?.product?.ProductCode;
+  if (!process || !productCode || typeof openProcessTemplatePreview !== "function") return;
+  openProcessTemplatePreview({
+    productCode,
+    processCode: process.ProcessCode,
+    processName: process.ProcessName,
+    draftItems: collectCombinedProcessItems(processIndex),
+  });
+}
+
+async function submitCombinedRequest() {
+  const submitButton = document.querySelector(
+    '#work button[onclick="submitCombinedRequest()"]'
+  );
+  if (submitButton?.disabled) return;
+  const operatorIds = [...document.querySelectorAll(
+    ".combined-operator-check:checked"
+  )]
+    .map(input => Number(input.value))
+    .filter(Number.isInteger);
+  const selectedBuild = document.getElementById("combinedBuild")?.value;
+  const build = selectedBuild === "Other"
+    ? document.getElementById("combinedOtherBuild")?.value.trim()
+    : selectedBuild;
+  const processes = productData.processes.map((process, processIndex) => {
+    const processCheck = document.querySelector(
+      `.combined-process-check[data-process-index="${processIndex}"]`
+    );
+    const items = collectCombinedProcessItems(processIndex);
+    if (!processCheck?.checked || !items.length) return null;
+    return {
+      processCode: process.ProcessCode,
+      processName: process.ProcessName,
+      requiresExcel: document.querySelector(
+        `.combined-excel-required[data-process-index="${processIndex}"]`
+      )?.checked !== false,
+      items,
+    };
+  }).filter(Boolean);
+  if (!operatorIds.length || !build || !document.getElementById("combinedPriority")?.value || !processes.length) {
+    alert("Select a Build, Priority, at least one Operator, and one process with Data.");
+    return;
+  }
+  if (processes.some(process => process.items.some(item => !item.DataCode || !item.DataName))) {
+    alert("Every selected Data item needs a Data Code and Data Name.");
+    return;
+  }
+  if (submitButton) {
+    submitButton.disabled = true;
+    submitButton.textContent = "Submitting...";
+  }
+  try {
+    const result = await fetchJson("/api/request-groups", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        packageCode: productData.package.PackageCode,
+        productCode: productData.product.ProductCode,
+        productName: productData.product.ProductName,
+        groupName: document.getElementById("combinedGroupName")?.value.trim(),
+        build,
+        priority: document.getElementById("combinedPriority")?.value,
+        assignedOperatorUserIds: operatorIds,
+        lotId: document.getElementById("combinedLot")?.value.trim(),
+        quantity: document.getElementById("combinedQty")?.value.trim(),
+        dueDate: document.getElementById("combinedDate")?.value,
+        note: document.getElementById("combinedNote")?.value.trim(),
+        processes,
+      }),
+    });
+    document.getElementById("combinedRequestMessage").innerHTML = "";
+    if (submitButton) submitButton.textContent = "Request Submitted";
+    showRequestCreatedDialog(result.groupId);
+  } catch (error) {
+    document.getElementById("combinedRequestMessage").innerHTML =
+      `<div class="system-message">${E(error.message)}</div>`;
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = "Submit Request";
+    }
+  }
+}
+
+async function listRequestGroups(
+  status = "",
+  button = null,
+  dismissBadge = false,
+  selectedGroupId = null
+) {
+  if (typeof resetPreviewState === "function") resetPreviewState();
+  navigationState.source = "request-list";
+  navigationState.listStatus = status || "";
+  requestHistorySelectedId = selectedGroupId;
+  if (selectedGroupId) requestHistoryFilters[status || ""] = {};
+  navOn(button, dismissBadge);
+  const work = document.getElementById("work");
+  work.innerHTML = '<div class="empty">Loading combined requests...</div>';
+  try {
+    const query = status
+      ? `?status=${encodeURIComponent(status)}`
+      : "";
+    const groups = await fetchJson(
+      `/api/request-groups${query}`,
+      {cache: "no-store"}
+    );
+    const savedFilters = requestHistoryFilters[status || ""] || {};
+    const productOptions = [...new Map(
+      groups
+        .filter(group => group.product_code || group.product_name)
+        .map(group => {
+          const value = String(group.product_code || group.product_name).trim();
+          const label = group.product_name && group.product_code && group.product_name !== group.product_code
+            ? `${group.product_name} (${group.product_code})`
+            : value;
+          return [value.toLowerCase(), {value, label}];
+        })
+    ).values()].sort((a, b) => a.value.localeCompare(b.value));
+    const operatorOptions = [...new Set(
+      groups.flatMap(group =>
+        String(group.assigned_operators || group.assigned_operator_name || "")
+          .split(",")
+          .map(name => name.trim())
+          .filter(Boolean)
+      )
+    )].sort((a, b) => a.localeCompare(b));
+    work.innerHTML = `
+      <div class="request-history-layout" id="requestHistoryLayout">
+        <section class="request-history-browser" aria-label="Request history">
+          <div class="request-history-filters">
+        <label>
+          Search request ID or name
+          <input id="requestHistorySearch" type="search"
+            value="${E(savedFilters.search || "")}"
+            placeholder="Enter request ID or request name" autocomplete="off">
+        </label>
+        <label>
+          Product
+          <input id="requestHistoryProduct" type="search"
+            list="requestHistoryProductOptions"
+            value="${E(savedFilters.product || "")}"
+            placeholder="Product code or name" autocomplete="off">
+          <datalist id="requestHistoryProductOptions">
+            ${productOptions.map(option => `<option value="${E(option.value)}">${E(option.label)}</option>`).join("")}
+          </datalist>
+        </label>
+        <label>
+          Due from
+          <input id="requestHistoryDueFrom" type="date"
+            value="${E(savedFilters.dueFrom || "")}">
+        </label>
+        <label>
+          Due to
+          <input id="requestHistoryDueTo" type="date"
+            value="${E(savedFilters.dueTo || "")}">
+        </label>
+        <label>
+          Assigned Operator
+          <input id="requestHistoryOperator" type="search"
+            list="requestHistoryOperatorOptions"
+            value="${E(savedFilters.operator || "")}"
+            placeholder="Operator name" autocomplete="off">
+          <datalist id="requestHistoryOperatorOptions">
+            ${operatorOptions.map(name => `<option value="${E(name)}"></option>`).join("")}
+          </datalist>
+        </label>
+        <label class="request-history-overdue-filter">
+          <input id="requestHistoryOverdueOnly" type="checkbox"${savedFilters.overdueOnly ? " checked" : ""}>
+          Overdue only
+        </label>
+          </div>
+          <div class="request-history-list-heading">
+            <p id="requestHistorySummary" aria-live="polite"></p>
+            <button id="requestHistoryClear" type="button">Clear filters</button>
+          </div>
+          <div id="requestHistoryResults"></div>
+        </section>
+        <section id="requestHistoryDetail" class="request-history-detail"
+          aria-label="Request details" aria-live="polite">
+          <div class="empty">Select a request to view its details.</div>
+        </section>
+      </div>
+    `;
+    const results = document.getElementById("requestHistoryResults");
+    const summary = document.getElementById("requestHistorySummary");
+    const clearButton = document.getElementById("requestHistoryClear");
+    const adminColumns = role === "admin";
+    const filterInputs = [
+      "requestHistorySearch",
+      "requestHistoryProduct",
+      "requestHistoryDueFrom",
+      "requestHistoryDueTo",
+      "requestHistoryOperator",
+    ].map(id => document.getElementById(id));
+    const overdueOnlyInput = document.getElementById("requestHistoryOverdueOnly");
+    let lastFilteredGroups = groups;
+    const renderGroups = () => {
+      const [
+        searchInput,
+        productInput,
+        dueFromInput,
+        dueToInput,
+        operatorInput,
+      ] = filterInputs;
+      const normalizedSearch = searchInput.value.trim().toLowerCase();
+      const normalizedProduct = productInput.value.trim().toLowerCase();
+      const normalizedOperator = operatorInput.value.trim().toLowerCase();
+      const dueFrom = dueFromInput.value;
+      const dueTo = dueToInput.value;
+      const overdueOnly = Boolean(overdueOnlyInput?.checked);
+      const filteredGroups = groups.filter(group => {
+        const searchableIds = [
+          group.group_id,
+          group.request_id,
+          ...(group.processes || []).map(process => process.request_id),
+        ];
+        const searchableNames = [
+          group.group_name,
+          ...(group.processes || []).map(process => process.process_name),
+        ];
+        const matchesSearch = !normalizedSearch
+          || [...searchableIds, ...searchableNames].some(value =>
+            String(value || "").toLowerCase().includes(normalizedSearch)
+          );
+        const product = `${group.product_code || ""} ${group.product_name || ""}`.toLowerCase();
+        const matchesProduct = !normalizedProduct || product.includes(normalizedProduct);
+        const dueDate = group.due_date || "";
+        const matchesDueDate = (!dueFrom && !dueTo)
+          || (dueDate && (!dueFrom || dueDate >= dueFrom) && (!dueTo || dueDate <= dueTo));
+        const operators = (group.assigned_operators || group.assigned_operator_name || "").toLowerCase();
+        const matchesOperator = !normalizedOperator || operators.includes(normalizedOperator);
+        const matchesOverdue = !overdueOnly
+          || requestOverdueDays(group.due_date, group.status) > 0;
+        return matchesSearch && matchesProduct && matchesDueDate && matchesOperator && matchesOverdue;
+      });
+      lastFilteredGroups = filteredGroups;
+      requestHistoryFilters[status || ""] = Object.fromEntries([
+        ["search", searchInput.value],
+        ["product", productInput.value],
+        ["dueFrom", dueFrom],
+        ["dueTo", dueTo],
+        ["operator", operatorInput.value],
+        ["overdueOnly", overdueOnly],
+      ]);
+      summary.textContent = `Showing ${filteredGroups.length} of ${groups.length} requests`;
+      results.innerHTML = filteredGroups.length
+        ? `<ul class="request-history-list" aria-label="Requests">
+            ${filteredGroups.map(group => {
+              const overdueDays = requestOverdueDays(group.due_date, group.status);
+              return `
+              <li>
+                <button type="button" class="request-history-row"
+                  data-group-id="${E(group.group_id)}"
+                  aria-pressed="${String(String(requestHistorySelectedId) === String(group.group_id))}"
+                  onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
+                  <span class="request-history-row-heading">
+                    <strong>${E(group.group_name || group.group_id)}</strong>
+                    <span class="tag">${E(workflowStatusLabel(group.status))}</span>
+                    ${overdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${overdueDays}d</span>` : ""}
+                  </span>
+                  <span class="request-history-row-id">${E(group.group_id)}</span>
+                  <span class="request-history-row-meta">
+                    ${E(group.product_name || group.product_code || "-")}
+                    · Due ${E(group.due_date || "No date")}
+                  </span>
+                  <span class="request-history-row-meta">
+                    Lot ${E(group.lot_id || "-")} · Build ${E(group.build || "-")}
+                    · ${E(group.priority || "-")} priority
+                  </span>
+                  <span class="request-history-row-meta">
+                    ${Number(group.process_count || 0)} process(es)
+                    ${group.is_single_request || role === "owner" ? "" : ` · Files ${Number(group.uploaded_process_count || 0)}/${Number(group.process_count || 0)}`}
+                    ${adminColumns
+                      ? ` · Owner ${E(group.created_by || "-")} · Operators ${E(group.assigned_operators || group.assigned_operator_name || "-")}`
+                      : ""}
+                  </span>
+                </button>
+              </li>
+            `;
+            }).join("")}
+          </ul>`
+        : `<div class="empty">No requests match these filters.</div>`;
+    };
+    filterInputs.forEach(input => input.addEventListener("input", renderGroups));
+    overdueOnlyInput?.addEventListener("change", renderGroups);
+    clearButton.addEventListener("click", () => {
+      filterInputs.forEach(input => { input.value = ""; });
+      if (overdueOnlyInput) overdueOnlyInput.checked = false;
+      renderGroups();
+      filterInputs[0].focus();
+    });
+    renderGroups();
+    const initialGroupId = selectedGroupId || (lastFilteredGroups[0]?.group_id ?? null);
+    if (initialGroupId) {
+      await openRequestGroup(initialGroupId, "requestHistoryDetail");
+    }
+  } catch (error) {
+    work.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+async function openRequestGroup(groupId, targetId = null) {
+  if (typeof resetPreviewState === "function") resetPreviewState();
+  const splitLayout = document.getElementById("requestHistoryLayout");
+  const detail = document.getElementById("requestHistoryDetail");
+  const workflow = document.getElementById("workflow");
+  const splitView = Boolean(
+    splitLayout
+    && detail
+    && (
+      targetId === "requestHistoryDetail"
+      || (!targetId && workflow && !workflow.classList.contains("hide"))
+    )
+  );
+  const work = splitView ? detail : document.getElementById("work");
+  if (!work) return;
+  work.innerHTML = '<div class="empty">Loading request details...</div>';
+  try {
+    const group = await fetchJson(`/api/request-groups/${encodeURIComponent(groupId)}`, {cache: "no-store"});
+    group.processes = group.processes.map(process => ({
+      ...process,
+      requires_excel: process.requires_excel !== false
+        && process.requires_excel !== 0,
+    }));
+    const isCombinedRequest = !group.is_single_request;
+    currentCombinedGroupId = isCombinedRequest ? group.group_id : null;
+    currentCombinedSubmissionIds = {};
+    currentCombinedRequestIds = group.processes
+      .filter(process => process.requires_excel
+        && ["PENDING_REQUEST", "REJECTED"].includes(process.status))
+      .map(process => process.request_id);
+    group.processes.forEach(process => {
+      if (
+        role !== "admin"
+        && process.submission_id
+        && (
+          process.submission_status === "UPLOADED"
+          || (
+            process.submission_status === "SUBMITTED"
+            && !["PENDING_REQUEST", "REJECTED"].includes(process.status)
+          )
+        )
+      ) {
+        currentCombinedSubmissionIds[process.request_id] =
+          process.submission_id;
+      }
+    });
+    if (splitView) {
+      requestHistorySelectedId = group.group_id;
+      document.querySelectorAll(".request-history-row").forEach(button => {
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.groupId === String(group.group_id))
+        );
+      });
+    }
+    const detailOverdueDays = requestOverdueDays(group.due_date, group.status);
+    work.innerHTML = `
+      ${splitView ? "" : `<button type="button" onclick="listRequestGroups(${J(navigationState.listStatus)})">Back</button>`}
+      <h3>${E(group.group_id)} — ${E(group.group_name)}</h3>
+      <div class="workflow-next-step">
+        <b>Request status:</b> ${E(workflowStatusLabel(group.status))}
+        ${isCombinedRequest
+          ? ""
+          : `<br>${E(workflowNextStep(group.status, role))}`}
+      </div>
+      ${groupRejectionNotice(group)}
+      ${role === "admin" ? `
+        <div class="request-meta">
+          <div>Owner: <b>${E(group.created_by || "-")}</b></div>
+        </div>
+      ` : ""}
+      <div class="request-meta">
+        <div>Operators: <b>${E(group.assigned_operators || group.assigned_operator_name || "-")}</b></div>
+        <div>Build: <b>${E(group.build || "-")}</b></div>
+        <div>Priority: <b>${E(group.priority || "-")}</b></div>
+        <div>Completed Date: <b>${E(group.due_date || "-")}</b> ${detailOverdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${detailOverdueDays}d</span>` : ""}</div>
+      </div>
+      ${group.note?.trim()
+        ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${E(group.note.trim())}</div></section>`
+        : ""}
+      ${!isCombinedRequest || role === "owner" ? "" : `
+        <div class="combined-progress">
+          Workbooks uploaded: ${group.processes.filter(process =>
+            process.requires_excel && process.submission_id
+          ).length}/${group.processes.filter(process => process.requires_excel).length}
+          ${role === "operator" ? `
+            <button type="button" class="combined-refresh-button"
+              onclick="openRequestGroup(${J(group.group_id)})">
+              Refresh
+            </button>
+          ` : ""}
+        </div>
+      `}
+      ${
+        role === "admin"
+          ? adminGroupStatusEditor(group)
+          : ""
+      }
+      ${group.processes.map(process => `
+        <section class="panel">
+          <h3>${process.process_order}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status))}</span></h3>
+          <div class="workflow-next-step">
+            <b>Next step:</b> ${E(workflowNextStep(process.status, role))}
+          </div>
+          ${dataTable(process.items)}
+          ${process.requires_excel && process.submission_id ? `
+            ${role !== "owner" || process.submission_status === "SUBMITTED"
+              ? `<div class="submission-trace">
+                  File: ${E(process.submission_original_name || "-")} · Version ${E(process.submission_version ?? "-")} ·
+                  Uploaded by ${E(process.submission_uploaded_by || "-")} ·
+                  ${E(formatSubmissionTimestamp(process.submission_uploaded_at))}
+                </div>`
+              : ""}
+          ` : process.requires_excel
+            ? '<div class="submission-trace">No workbook uploaded yet.</div>'
+            : '<div class="submission-trace">Excel file not required for this process.</div>'}
+          ${
+            process.requires_excel
+            &&
+            (role === "operator" || role === "admin"
+              || process.submission_status === "SUBMITTED")
+            && process.submission_id
+              ? `
+                <div id="${submissionActionsId(process.request_id)}" class="actions">
+                  ${submissionActionButtons(process.submission_id)}
+                </div>
+              `
+              : ""
+          }
+          ${
+            process.requires_excel
+            && group.product_code
+            && process.process_code
+            && typeof processTemplateDownloadArea === "function"
+              ? processTemplateDownloadArea(
+                  process.request_id,
+                  group.product_code,
+                  process.process_code
+                )
+              : ""
+          }
+          ${
+            role === "operator"
+            && process.requires_excel
+            && (
+              process.status === "REJECTED"
+              || process.status === "PENDING_REQUEST"
+            )
+              ? uploadArea(
+                  process.request_id,
+                  `group-${process.request_id}`,
+                  isCombinedRequest,
+                  Boolean(process.submission_id),
+                  process.submission_status === "UPLOADED"
+                    ? process.submission_id
+                    : ""
+                )
+              : ""
+          }
+          ${
+            role === "operator"
+            && !process.requires_excel
+            && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+                ? `<button type="button" class="primary"
+                     onclick="completeRequestWithoutExcel(${J(process.request_id)}, ${J(group.group_id)})">
+                     Complete Without Excel
+                   </button>`
+                : ""
+          }
+        </section>
+      `).join("")}
+      ${ownerRequestReviewActions(group)}
+      ${ownerRequestManageActions(group)}
+      ${groupTimelineSection(group.timeline)}
+      ${
+        role === "operator"
+        && currentCombinedGroupId
+        && group.processes.some(process =>
+          process.requires_excel
+          && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+        )
+          ? `<section id="combined-submit-panel" class="panel">
+               <h3>Submit Request</h3>
+               <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)})">
+                 Submit Request
+               </button>
+             </section>`
+          : ""
+      }
+    `;
+    checkProcessTemplateAvailability();
+    updateCombinedSubmitButton();
+  } catch (error) {
+    work.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+function groupRejectionNotice(group) {
+  const processes = group.processes || [];
+  const rejectedProcess = processes.find(
+    process => process.status === "REJECTED" && String(process.review_note || "").trim()
+  );
+  const isRejected = group.status === "REJECTED"
+    || processes.some(process => process.status === "REJECTED");
+  const note = String(group.review_note || rejectedProcess?.review_note || "").trim();
+  if (!isRejected || !note) return "";
+  const reviewer = group.reviewed_by || rejectedProcess?.reviewed_by || "";
+  const reviewedAt = group.reviewed_at || rejectedProcess?.reviewed_at || "";
+  const formattedTime = reviewedAt
+    ? (typeof formatSubmissionTimestamp === "function"
+      ? formatSubmissionTimestamp(reviewedAt)
+      : String(reviewedAt))
+    : "";
+  return `
+    <section class="panel reject-note rejection-notice-panel">
+      <h3>Rejection Reason</h3>
+      <div class="request-note-content">${E(note)}</div>
+      ${reviewer ? `<small class="muted">Reviewed by ${E(reviewer)}${formattedTime ? ` · ${E(formattedTime)}` : ""}</small>` : ""}
+    </section>
+  `;
+}
+
+function groupTimelineSection(events) {
+  if (!Array.isArray(events) || !events.length) return "";
+  const formatDate = value => (
+    typeof formatActivityDate === "function"
+      ? formatActivityDate(value)
+      : typeof formatSubmissionTimestamp === "function"
+        ? formatSubmissionTimestamp(value)
+        : String(value || "-")
+  );
+  return `
+    <section class="panel">
+      <h3>Request Timeline</h3>
+      <ol>
+        ${events.map(event => {
+          const statusChanged = event.old_status !== event.new_status;
+          const notePrefix = "Owner note: ";
+          const isOwnerNote = String(event.note || "").startsWith(notePrefix);
+          const title = isOwnerNote
+            ? "Owner note"
+            : statusChanged
+              ? `${event.old_status || "Created"} → ${event.new_status}`
+              : "Request updated";
+          const note = isOwnerNote
+            ? String(event.note).slice(notePrefix.length)
+            : event.note;
+          return `
+            <li style="margin:10px 0">
+              <b>${E(title.replaceAll("_", " "))}</b>
+              <small class="muted">${E(event.changed_by || "System")} · ${E(formatDate(event.changed_at))}</small>
+              ${note ? `<div class="request-timeline-note">${E(note)}</div>` : ""}
+            </li>
+          `;
+        }).join("")}
+      </ol>
+    </section>
+  `;
+}
+
+function requestOverdueDays(dueDate, status = "") {
+  if (["APPROVED", "CANCELLED"].includes(String(status || "").toUpperCase())) {
+    return 0;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dueDate || "").trim());
+  if (!match) return 0;
+  const due = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return due < today ? Math.floor((today - due) / 86400000) : 0;
+}
+
+function ownerRequestManageActions(group) {
+  if (role !== "owner") return "";
+  const processes = group.processes || [];
+  const hasOpenWork = processes.length
+    ? processes.some(process => !["APPROVED", "CANCELLED"].includes(process.status))
+    : !["APPROVED", "CANCELLED"].includes(group.status);
+  if (!hasOpenWork) return "";
+  return `
+    <section class="panel">
+      <h3>Manage Request Schedule / Status</h3>
+      <div class="form-grid">
+        <label>New Completed Date
+          <input id="ownerDueDateInput" type="date" value="${E(group.due_date || "")}">
+        </label>
+        <label>Schedule Change Reason (optional)
+          <input id="ownerDueDateNote" type="text" maxlength="500"
+            placeholder="Optional reason for extending due date">
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" onclick="updateRequestGroupDueDate(${J(group.group_id)})">Update Due Date</button>
+      </div>
+      <hr>
+      <label class="request-note-label" for="ownerCancelNote">
+        Cancellation Reason
+        <input id="ownerCancelNote" type="text" maxlength="1000"
+          placeholder="Required when cancelling this request">
+      </label>
+      <div class="actions">
+        <button type="button" onclick="cancelRequestGroup(${J(group.group_id)})">Cancel Request</button>
+      </div>
+    </section>
+  `;
+}
+
+async function refreshRequestAfterManage(groupId) {
+  if (typeof refreshWorkflowTabCounts === "function") {
+    refreshWorkflowTabCounts();
+  }
+  if (document.getElementById("requestHistoryLayout")) {
+    const status = navigationState?.listStatus || "";
+    const listButton = typeof findRequestListButton === "function"
+      ? findRequestListButton(status)
+      : null;
+    await listRequestGroups(status, listButton, false, groupId);
+    return;
+  }
+  await openRequestGroup(groupId);
+}
+
+async function updateRequestGroupDueDate(groupId) {
+  if (role !== "owner") return;
+  const dateInput = document.getElementById("ownerDueDateInput");
+  const noteInput = document.getElementById("ownerDueDateNote");
+  const dueDate = dateInput?.value?.trim() || "";
+  const note = noteInput?.value?.trim() || "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    alert("Choose a valid Completed Date.");
+    dateInput?.focus();
+    return;
+  }
+  if (!confirmWorkflowAction(`Update Completed Date for ${groupId} to ${dueDate}?`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/due-date`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({dueDate, note}),
+      }
+    );
+    alert("Completed Date updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function cancelRequestGroup(groupId) {
+  if (role !== "owner") return;
+  const noteInput = document.getElementById("ownerCancelNote");
+  const note = noteInput?.value?.trim() || "";
+  if (!note) {
+    alert("A cancellation reason is required.");
+    noteInput?.focus();
+    return;
+  }
+  if (!confirmWorkflowAction(`Cancel request ${groupId}? This marks open work as Cancelled.`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/cancel`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({note}),
+      }
+    );
+    alert("Request cancelled.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function confirmWorkflowAction(message) {
+  if (typeof window !== "undefined" && typeof window.confirm === "function") {
+    return window.confirm(message);
+  }
+  if (typeof confirm === "function") {
+    return confirm(message);
+  }
+  return true;
+}
+
+function ownerRequestReviewActions(group) {
+  const processes = group.processes || [];
+  const pendingReviewProcesses = processes.filter(
+    process => process.status === "PENDING_REVIEW"
+  );
+  if (
+    role !== "owner"
+    || !processes.length
+    || !pendingReviewProcesses.length
+    || !pendingReviewProcesses.every(process =>
+      !process.requires_excel
+      || (process.submission_id && process.submission_status === "SUBMITTED")
+    )
+    || processes.some(process =>
+      !["PENDING_REQUEST", "PENDING_REVIEW", "APPROVED", "REJECTED"].includes(process.status)
+    )
+  ) {
+    return "";
+  }
+  return `
+    <section class="panel">
+      <h3>Review ${group.is_single_request ? "Request" : "Combined Request"}</h3>
+      <label class="request-note-label" for="ownerReviewNote">
+        Review Comment / Rejection Reason
+        <textarea id="ownerReviewNote" maxlength="1000" rows="3"
+          placeholder="Required when rejecting a request"></textarea>
+      </label>
+      <div class="actions">
+        <button type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'REJECTED')">Reject</button>
+        <button class="primary" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'APPROVED')">Approve</button>
+      </div>
+    </section>
+  `;
+}
+
+async function reviewRequestGroup(groupId, decision) {
+  if (role !== "owner" || !["APPROVED", "REJECTED"].includes(decision)) return;
+  const noteInput = document.getElementById("ownerReviewNote");
+  let note = noteInput?.value?.trim() || "";
+  if (decision === "REJECTED" && !note) {
+    if (noteInput) {
+      alert("A rejection reason is required.");
+      noteInput.focus();
+      return;
+    }
+    const promptValue = typeof window !== "undefined" && typeof window.prompt === "function"
+      ? window.prompt("Enter a reason for rejecting this request:")
+      : "";
+    if (promptValue === null) return;
+    note = promptValue.trim();
+    if (!note) {
+      alert("A rejection reason is required.");
+      return;
+    }
+  }
+  if (!confirmWorkflowAction(
+    decision === "APPROVED"
+      ? `Approve request ${groupId}?`
+      : `Reject request ${groupId}?`
+  )) {
+    return;
+  }
+
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/review`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({decision, note}),
+      }
+    );
+    alert(
+      decision === "APPROVED"
+        ? "Request approved."
+        : "Request rejected."
+    );
+    await openRequestGroup(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function updateCombinedSubmitButton() {
+  const button = document.getElementById("combined-submit-button");
+  if (!button || !currentCombinedRequestIds.length) return;
+  const readyCount = currentCombinedRequestIds.filter(
+    requestId => currentCombinedSubmissionIds[requestId]
+  ).length;
+  button.disabled = readyCount === 0;
+  button.textContent = readyCount === currentCombinedRequestIds.length
+    ? "Submit Request"
+    : `Submit Request (${readyCount}/${currentCombinedRequestIds.length} files ready)`;
+}
+
+async function submitCombinedRequestFiles(groupId) {
+  const readyCount = currentCombinedRequestIds.filter(
+    requestId => currentCombinedSubmissionIds[requestId]
+  ).length;
+  if (readyCount === 0) {
+    alert("Upload a file for at least one process before submitting.");
+    return;
+  }
+
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
+      {method: "POST"}
+    );
+    alert("Workbook submissions were sent for review.");
+    currentCombinedSubmissionIds = {};
+    await listRequestGroups(
+      "PENDING_REVIEW",
+      findRequestListButton("PENDING_REVIEW")
+    );
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function completeRequestWithoutExcel(requestId, groupId) {
+  if (!confirmWorkflowAction(`Mark ${requestId} complete without uploading an Excel file?`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/requests/${encodeURIComponent(requestId)}/complete-without-excel`,
+      {method: "POST"}
+    );
+    await openRequestGroup(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function adminGroupStatusEditor(group) {
+  const statuses = [
+    "PENDING_REQUEST",
+    "ASSIGNED",
+    "PENDING_REVIEW",
+    "APPROVED",
+    "REJECTED",
+    "CANCELLED",
+  ];
+  return `
+    <section class="admin-status-panel">
+      <h3>Request Status</h3>
+      <div class="form-grid">
+        <label>Current Status
+          <input value="${escapeHtml(group.status)}" disabled>
+        </label>
+        <label>New Status
+          <select id="adminGroupNewStatus">
+            ${statuses.map(status => `
+              <option value="${status}" ${group.status === status ? "selected" : ""}>
+                ${E(workflowStatusLabel(status))}
+              </option>
+            `).join("")}
+          </select>
+        </label>
+        <label class="full">Change Note
+          <input id="adminGroupStatusNote" value="Status updated by Administrator.">
+        </label>
+      </div>
+      <div class="actions">
+        <button class="primary" type="button" onclick="adminUpdateRequestGroupStatus(${J(group.group_id)}, ${J(group.status)})">
+          Update Status
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+async function adminUpdateRequestGroupStatus(groupId, expectedStatus) {
+  const newStatus = document.getElementById("adminGroupNewStatus")?.value;
+  const note = document.getElementById("adminGroupStatusNote")?.value.trim();
+  if (!newStatus || !note) {
+    alert("Select a status and enter a change note.");
+    return;
+  }
+  try {
+    const result = await fetchJson(
+      `/api/admin/request-groups/${encodeURIComponent(groupId)}/status`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({newStatus, note, expectedStatus}),
+      }
+    );
+    alert(result.message || "Request status updated.");
+    await openRequestGroup(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}

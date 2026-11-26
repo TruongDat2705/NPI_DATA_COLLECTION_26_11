@@ -1,0 +1,36 @@
+{
+  "originalFileName": "B1T_MOJAVE.xlsx",
+  "systemFileName": "20261125_023246_946787_B1T_SIC_MOJAVE.xlsx",
+  "fileSize": 16084,
+  "activatedAtUtc": "2026-11-25T02:27:27.460915+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 19
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 8
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 8
+    }
+  ],
+  "source": "ADMIN_UPLOAD",
+  "archiveFileName": "20261125_023246_946787_B1T_SIC_MOJAVE.xlsx",
+  "archivedAtUtc": "2026-11-25T02:32:46.933979+00:00",
+  "replacedByOriginalFileName": "B1T_MOJAVE.xlsx",
+  "replacedByUploadedBy": "Dat Truong Admin"
+}

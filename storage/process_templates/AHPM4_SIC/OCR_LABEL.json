@@ -1,0 +1,95 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "OCR_LABEL",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:56.924469+00:00",
+  "fileName": "AHPM4_SIC__OCR_LABEL.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "PROCESS_TEST",
+      "headers": [
+        "LOT_ID",
+        "WAFER_ID",
+        "POSITION_ID",
+        "UNIT_ID",
+        "VISUAL_INSPECTION",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "WAFER_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "WAFER_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "POSITION_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "POSITION_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "UNIT_ID",
+      "Axis": "X",
+      "Level": 2,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "UNIT_ID",
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "VISUAL_INSPECTION",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "VISUAL_INSPECTION",
+      "DataType": "PASS_FAIL",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "PROCESS_TEST",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}

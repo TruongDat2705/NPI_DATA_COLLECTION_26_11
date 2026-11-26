@@ -1,0 +1,36 @@
+{
+  "originalFileName": "B1T_CO2_IGBT.xlsx",
+  "systemFileName": "20261103_083206_665993_B1T_CO2_IGBT.xlsx",
+  "fileSize": 24690,
+  "activatedAtUtc": "2026-11-03T08:30:44.040554+00:00",
+  "uploadedBy": "Dat Truong Admin",
+  "validationStatus": "VALID",
+  "warningCount": 0,
+  "worksheets": [
+    {
+      "sheetName": "ProcessLibrary",
+      "dataRowCount": 21
+    },
+    {
+      "sheetName": "ProductProcessMap",
+      "dataRowCount": 19
+    },
+    {
+      "sheetName": "DataCollectionLibrary",
+      "dataRowCount": 64
+    },
+    {
+      "sheetName": "ProcessDataMap",
+      "dataRowCount": 77
+    },
+    {
+      "sheetName": "SpecificationLibrary",
+      "dataRowCount": 74
+    }
+  ],
+  "source": "ADMIN_UPLOAD",
+  "archiveFileName": "20261103_083206_665993_B1T_CO2_IGBT.xlsx",
+  "archivedAtUtc": "2026-11-03T08:32:06.655666+00:00",
+  "replacedByOriginalFileName": "B1T_CO2_IGBT.xlsx",
+  "replacedByUploadedBy": "Dat Truong Admin"
+}

@@ -1,0 +1,1057 @@
+import base64
+from io import BytesIO
+from pathlib import Path
+
+from flask import (
+    Blueprint,
+    jsonify,
+    request,
+    send_file,
+)
+from flask_login import (
+    current_user,
+    login_required,
+)
+
+from app.decorators import require_role
+from src.database import Database
+from src.activity import (
+    notify_request_participants,
+    operator_assigned_to_group,
+    operator_assigned_to_request,
+    record_audit,
+    utc_now_text,
+)
+from src.submission_engine import (
+    SubmissionEngine,
+)
+from openpyxl import load_workbook
+from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+DATABASE_PATH = (
+    PROJECT_ROOT
+    / "data"
+    / "npi_requests.db"
+)
+
+STORAGE_PATH = (
+    PROJECT_ROOT
+    / "storage"
+    / "submissions"
+)
+
+
+STORAGE_PATH.mkdir(
+    parents=True,
+    exist_ok=True,
+)
+
+
+database = Database(
+    DATABASE_PATH
+)
+
+submission_engine = (
+    SubmissionEngine(
+        database,
+        STORAGE_PATH,
+    )
+)
+
+
+submission_blueprint = Blueprint(
+    "submissions",
+    __name__,
+)
+
+
+def get_authorized_submission_request(submission):
+    if (
+        current_user.approved_role == "OWNER"
+        and submission.get("status") != "SUBMITTED"
+    ):
+        return None, (jsonify({
+            "status": "FORBIDDEN",
+            "message": (
+                "The Operator must submit this workbook before the Owner "
+                "can view it."
+            ),
+        }), 403)
+
+    with database.connect() as connection:
+        request_row = connection.execute(
+            "SELECT * FROM requests WHERE request_id = ?",
+            (submission["request_id"],),
+        ).fetchone()
+        authorized = (
+            request_row is not None
+            and (
+                current_user.approved_role != "OPERATOR"
+                or operator_assigned_to_request(
+                    connection,
+                    dict(request_row),
+                    current_user.user_id,
+                )
+            )
+        )
+
+    if request_row is None:
+        return None, (jsonify({
+            "status": "NOT_FOUND",
+            "message": "The related request was not found.",
+        }), 404)
+
+    if not authorized:
+        return None, (jsonify({
+            "status": "FORBIDDEN",
+            "message": "This submission is not assigned to your account.",
+        }), 403)
+
+    return request_row, None
+
+
+@submission_blueprint.get("/api/submissions/<string:submission_id>/analysis")
+@require_role("OWNER", "OPERATOR", "ADMIN")
+def analyze_submission(submission_id):
+    submission = submission_engine.get(submission_id)
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    request_row, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+    with database.connect() as connection:
+        item_rows = connection.execute(
+            """
+            SELECT data_code, data_name, lsl, target, usl,
+                   expected_value, standard_unit
+            FROM request_items
+            WHERE request_id = ?
+            ORDER BY id
+            """,
+            (submission["request_id"],),
+        ).fetchall()
+    item_by_header = {}
+    for row in item_rows:
+        item = dict(row)
+        for key in (item["data_code"], item["data_name"]):
+            if key:
+                item_by_header[str(key).strip().upper()] = item
+    workbook = load_workbook(
+        submission["stored_path"],
+        data_only=True,
+        read_only=True,
+    )
+    sheets = []
+    warnings = []
+    try:
+        template_config = {}
+        config_sheet_name = CONFIG_SHEET_NAME
+        if config_sheet_name not in workbook.sheetnames:
+            config_sheet_name = "_TemplateConfig"
+        if config_sheet_name in workbook.sheetnames:
+            config_rows = workbook[config_sheet_name].iter_rows(
+                values_only=True
+            )
+            config_headers = list(next(config_rows, ()))
+            for row in config_rows:
+                config = dict(zip(config_headers, row))
+                sheet_name = str(config.get("SheetName") or "")
+                column_name = str(config.get("ColumnName") or "").upper()
+                if sheet_name and column_name:
+                    if "Axis" in config:
+                        axis = str(
+                            config.get("Axis") or "Y"
+                        ).upper()
+                        config["Role"] = {
+                            "X": "X_AXIS",
+                            "IGNORE": "IGNORE",
+                        }.get(axis, "Y_AXIS")
+                    template_config[(sheet_name, column_name)] = config
+        if config_sheet_name == CONFIG_SHEET_NAME:
+            configured_levels = {}
+            valid_axes = {"X", "Y", "IGNORE"}
+            for key, config in template_config.items():
+                axis = str(config.get("Axis") or "").upper()
+                if axis not in valid_axes:
+                    warnings.append(
+                        f"{key[0]}.{key[1]} has invalid Axis '{axis}'."
+                    )
+                if axis == "X":
+                    level = config.get("Level")
+                    try:
+                        level = int(level)
+                    except (TypeError, ValueError):
+                        level = None
+                    if level is None or level < 1:
+                        warnings.append(
+                            f"{key[0]}.{key[1]} must have a positive X Level."
+                        )
+                    else:
+                        configured_levels.setdefault(key[0], []).append(level)
+            for sheet_name, levels in configured_levels.items():
+                duplicates = sorted({
+                    level for level in levels if levels.count(level) > 1
+                })
+                if duplicates:
+                    warnings.append(
+                        f"{sheet_name} has duplicate X levels: "
+                        + ", ".join(str(level) for level in duplicates)
+                        + "."
+                    )
+        for worksheet in workbook.worksheets:
+            if worksheet.title.startswith("_") or is_image_sheet(worksheet.title):
+                continue
+            rows = list(worksheet.iter_rows(values_only=True))
+            if not rows:
+                continue
+            headers = [
+                str(value).strip() if value is not None else ""
+                for value in rows[0]
+            ]
+            columns = []
+            for column_index, header in enumerate(headers):
+                values = [
+                    row[column_index]
+                    for row in rows[1:]
+                    if column_index < len(row)
+                    and row[column_index] not in (None, "")
+                ]
+                if not values:
+                    continue
+                config = template_config.get(
+                    (worksheet.title, header.upper()),
+                    {},
+                )
+                configured_role = config.get("Role") or "Y_AXIS"
+                if configured_role in {"X_AXIS", "IGNORE"}:
+                    continue
+                item = item_by_header.get(header.upper(), {})
+                numeric_values = []
+                x_values = []
+                x_hierarchy_values = []
+                x_axis_columns = sorted(
+                    (
+                        (
+                            str(
+                                template_config.get(
+                                    (
+                                        worksheet.title,
+                                        configured_header.upper(),
+                                    ),
+                                    {},
+                                ).get("Level")
+                                or "999"
+                            ).isdigit()
+                            and int(
+                                template_config.get(
+                                    (
+                                        worksheet.title,
+                                        configured_header.upper(),
+                                    ),
+                                    {},
+                                ).get("Level")
+                                or 999
+                            )
+                            or 999,
+                            index,
+                            configured_header,
+                        )
+                        for index, configured_header in enumerate(headers)
+                        if template_config.get(
+                            (worksheet.title, configured_header.upper()),
+                            {},
+                        ).get("Role") == "X_AXIS"
+                    ),
+                    key=lambda item: (item[0], item[1]),
+                )
+                for row in rows[1:]:
+                    if column_index >= len(row) or row[column_index] in (None, ""):
+                        continue
+                    try:
+                        numeric_values.append(float(row[column_index]))
+                    except (TypeError, ValueError):
+                        continue
+                x_axis_values = []
+                if x_axis_columns:
+                    for row in rows[1:]:
+                        if (
+                            column_index >= len(row)
+                            or row[column_index] in (None, "")
+                        ):
+                            continue
+                        try:
+                            float(row[column_index])
+                        except (TypeError, ValueError):
+                            continue
+                        hierarchy_values = [
+                            row[x_index]
+                            if x_index < len(row)
+                            else None
+                            for _, x_index, _ in x_axis_columns
+                        ]
+                        x_values.append(
+                            hierarchy_values[0]
+                            if hierarchy_values
+                            else None
+                        )
+                        x_hierarchy_values.append(hierarchy_values)
+                        x_axis_values = [
+                            {
+                                "column": x_header,
+                                "level": level,
+                            }
+                            for level, _, x_header in x_axis_columns
+                        ]
+                lsl = item.get("lsl")
+                usl = item.get("usl")
+                try:
+                    lsl = float(lsl) if lsl not in (None, "") else None
+                except (TypeError, ValueError):
+                    lsl = None
+                try:
+                    usl = float(usl) if usl not in (None, "") else None
+                except (TypeError, ValueError):
+                    usl = None
+                out_of_spec = sum(
+                    (lsl is not None and value < lsl)
+                    or (usl is not None and value > usl)
+                    for value in numeric_values
+                )
+                columns.append({
+                    "header": header or f"Column {column_index + 1}",
+                    "dataCode": item.get("data_code"),
+                    "dataName": item.get("data_name"),
+                    "unit": item.get("standard_unit"),
+                    "lsl": lsl,
+                    "target": item.get("target"),
+                    "usl": usl,
+                    "values": numeric_values,
+                    "xValues": x_values,
+                    "xHierarchyValues": x_hierarchy_values,
+                    "xAxes": x_axis_values,
+                    "role": config.get("Role") or "Y_AXIS",
+                    "groupBy": config.get("GroupBy"),
+                    "trendOrder": config.get("TrendOrder"),
+                    "outOfSpec": out_of_spec,
+                })
+            if columns:
+                sheets.append({
+                    "name": worksheet.title,
+                    "columns": columns,
+                })
+    finally:
+        workbook.close()
+    return jsonify({
+        "status": "COMPLETED",
+        "submissionId": submission_id,
+        "requestId": submission["request_id"],
+        "submission": {
+            "version": submission["version"],
+            "fileName": submission["original_name"],
+            "uploadedBy": submission["uploaded_by"],
+            "uploadedAt": submission["uploaded_at"],
+            "status": submission["status"],
+        },
+        "request": {
+            "productCode": request_row["product_code"],
+            "productName": request_row["product_name"],
+            "processCode": request_row["process_code"],
+            "processName": request_row["process_name"],
+        },
+        "sheets": sheets,
+        "warnings": warnings,
+    })
+
+@submission_blueprint.post(
+    "/api/requests/"
+    "<string:request_id>/upload"
+)
+@require_role(
+    "OPERATOR",
+    "ADMIN",
+)
+def upload_submission(request_id):
+    with database.connect() as connection:
+        request_row = connection.execute(
+            "SELECT * FROM requests WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()
+        authorized = (
+            request_row is not None
+            and (
+                current_user.approved_role != "OPERATOR"
+                or operator_assigned_to_request(
+                    connection,
+                    dict(request_row),
+                    current_user.user_id,
+                )
+            )
+        )
+
+    if request_row is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Request was not found.",
+        }), 404
+
+    if current_user.approved_role == "OPERATOR":
+        if not authorized:
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "You can only upload files to requests assigned to you.",
+            }), 403
+
+    if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+        return jsonify({
+            "status": "UPLOAD_NOT_ALLOWED",
+            "message": "A file can only be uploaded before the request is submitted for review.",
+        }), 409
+
+    uploaded_file = request.files.get(
+        "file"
+    )
+
+    if uploaded_file is None:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": (
+                "An Excel file is required."
+            ),
+        }), 400
+
+    original_file_name = (
+        uploaded_file.filename or ""
+    ).strip()
+
+    if not original_file_name:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": (
+                "The uploaded file does not "
+                "have a valid filename."
+            ),
+        }), 400
+
+    file_extension = (
+        Path(original_file_name)
+        .suffix
+        .lower()
+    )
+
+    if file_extension not in (
+        ".xlsx",
+        ".xlsm",
+    ):
+        return jsonify({
+            "status": "INVALID_FILE_TYPE",
+            "message": (
+                "Only .xlsx and .xlsm "
+                "files are supported."
+            ),
+        }), 400
+
+    file_bytes = uploaded_file.read()
+
+    if not file_bytes:
+        return jsonify({
+            "status": "EMPTY_FILE",
+            "message": (
+                "The uploaded file is empty."
+            ),
+        }), 400
+
+    maximum_file_size = (
+        50 * 1024 * 1024
+    )
+
+    if len(file_bytes) > maximum_file_size:
+        return jsonify({
+            "status": "FILE_TOO_LARGE",
+            "message": (
+                "The uploaded file exceeds "
+                "the 50 MB limit."
+            ),
+        }), 413
+
+    mime_type = (
+        uploaded_file.mimetype
+        or (
+            "application/vnd.openxmlformats-"
+            "officedocument.spreadsheetml.sheet"
+        )
+    )
+
+    encoded_file = base64.b64encode(
+        file_bytes
+    ).decode("ascii")
+
+    data_url = (
+        f"data:{mime_type};base64,"
+        f"{encoded_file}"
+    )
+
+    try:
+        result = submission_engine.upload(
+            request_id,
+            original_file_name,
+            data_url,
+            current_user.display_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "UPLOAD_NOT_ALLOWED",
+            "message": str(error),
+        }), 409
+
+    now = utc_now_text()
+    with database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "SUBMISSION_UPLOADED",
+            "REQUEST",
+            request_id,
+            {
+                "submissionId": result["submissionId"],
+                "fileName": original_file_name,
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify(result), 201
+@submission_blueprint.post(
+    "/api/submissions/"
+    "<string:submission_id>/submit"
+)
+@require_role(
+    "OPERATOR",
+    "ADMIN",
+)
+def submit_submission(
+    submission_id,
+):
+    submission = (
+        submission_engine.get(
+            submission_id
+        )
+    )
+
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": (
+                "Submission was not found."
+            ),
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+
+    try:
+        result = submission_engine.submit(
+            submission_id,
+            current_user.display_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "SUBMIT_NOT_ALLOWED",
+            "message": str(error),
+        }), 409
+
+    if result is None:
+        return jsonify({
+            "status": "SUBMIT_FAILED",
+            "message": (
+                "Unable to submit the "
+                "Excel file for review."
+            ),
+        }), 409
+
+    now = utc_now_text()
+    with database.connect() as connection:
+        request_row = connection.execute(
+            "SELECT * FROM requests WHERE request_id = ?",
+            (submission["request_id"],),
+        ).fetchone()
+        if request_row is not None:
+            request_data = dict(request_row)
+            record_audit(
+                connection,
+                current_user.user_id,
+                "SUBMISSION_SENT_FOR_REVIEW",
+                "REQUEST",
+                submission["request_id"],
+                {"submissionId": submission_id},
+                now,
+            )
+            notify_request_participants(
+                connection,
+                request_data,
+                "PENDING_REVIEW",
+                "Request ready for review",
+                f"{submission['request_id']} has a new submission pending review.",
+                exclude_user_id=current_user.user_id,
+                created_at=now,
+            )
+            connection.commit()
+
+    return jsonify(result), 200
+
+
+@submission_blueprint.post(
+    "/api/request-groups/"
+    "<string:group_id>/submit"
+)
+@require_role(
+    "OPERATOR",
+    "ADMIN",
+)
+def submit_request_group(group_id):
+    with database.connect() as connection:
+        group = connection.execute(
+            "SELECT * FROM request_groups WHERE group_id=?",
+            (group_id,),
+        ).fetchone()
+        if group is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Combined request was not found.",
+            }), 404
+        if (
+            current_user.approved_role == "OPERATOR"
+            and not operator_assigned_to_group(
+                connection,
+                group_id,
+                current_user.user_id,
+            )
+        ):
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "This combined request is assigned to another Operator.",
+            }), 403
+        processes = connection.execute(
+            """
+            SELECT p.process_order, p.request_id, p.process_name,
+                   p.requires_excel, r.status
+            FROM request_group_processes AS p
+            JOIN requests AS r ON r.request_id = p.request_id
+            WHERE p.group_id=?
+            ORDER BY p.process_order
+            """,
+            (group_id,),
+        ).fetchall()
+        eligible_processes = [
+            process
+            for process in processes
+            if process["requires_excel"]
+            and process["status"] in ("PENDING_REQUEST", "REJECTED")
+        ]
+        if not eligible_processes:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "There are no processes requiring a workbook submission.",
+            }), 400
+        submission_rows = []
+        for process in eligible_processes:
+            submission = connection.execute(
+                """
+                SELECT submission_id, request_id, status
+                FROM submissions
+                WHERE request_id=?
+                ORDER BY version DESC
+                LIMIT 1
+                """,
+                (process["request_id"],),
+            ).fetchone()
+            if submission is not None and submission["status"] == "UPLOADED":
+                submission_rows.append(submission)
+        if not submission_rows:
+            return jsonify({
+                "status": "FILES_REQUIRED",
+                "message": "Upload a file for at least one process before submitting.",
+            }), 400
+
+    try:
+        submitted = submission_engine.submit_many(
+            [submission["submission_id"] for submission in submission_rows],
+            current_user.display_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "SUBMIT_NOT_ALLOWED",
+            "message": str(error),
+        }), 409
+    if submitted is None:
+        return jsonify({
+            "status": "SUBMIT_FAILED",
+            "message": "Unable to submit all process files for review.",
+        }), 409
+
+    now = utc_now_text()
+    with database.connect() as connection:
+        group = connection.execute(
+            "SELECT * FROM request_groups WHERE group_id=?",
+            (group_id,),
+        ).fetchone()
+        remaining = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM request_group_processes AS p
+            JOIN requests AS r ON r.request_id=p.request_id
+            WHERE p.group_id=?
+              AND r.status NOT IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED')
+            """,
+            (group_id,),
+        ).fetchone()[0]
+        if group is not None:
+            connection.execute(
+                """
+                UPDATE request_groups
+                SET status='PENDING_REVIEW'
+                WHERE group_id=?
+                """,
+                (group_id,),
+            )
+            ready_message = (
+                f"Request {group_id} has all processes ready for review."
+                if remaining == 0
+                else (
+                    f"Request {group_id} has {len(submitted)} process file(s) "
+                    "submitted for review."
+                )
+            )
+            notify_request_participants(
+                connection,
+                {
+                    "request_id": group_id,
+                    "request_group_id": group_id,
+                    "created_by_user_id": group["created_by_user_id"],
+                    "assigned_operator_user_id": group["assigned_operator_user_id"],
+                },
+                "REQUEST_GROUP_PENDING_REVIEW",
+                "Request ready for review",
+                ready_message,
+                exclude_user_id=current_user.user_id,
+                created_at=now,
+            )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_GROUP_SUBMITTED",
+            "REQUEST_GROUP",
+            group_id,
+            {"submissionCount": len(submitted)},
+            now,
+        )
+        connection.commit()
+    return jsonify({
+        "status": "PENDING_REVIEW",
+        "groupId": group_id,
+        "submissionCount": len(submitted),
+    }), 200
+
+
+@submission_blueprint.get(
+    "/api/submissions/"
+    "<string:submission_id>/preview"
+)
+@login_required
+def preview_submission(
+    submission_id,
+):
+    submission = (
+        submission_engine.get(
+            submission_id
+        )
+    )
+
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": (
+                "Submission was not found."
+            ),
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+
+    sheet_name = request.args.get(
+        "sheet",
+        "",
+    ).strip()
+
+    start_row_text = request.args.get(
+        "start",
+        "1",
+    )
+
+    end_row_text = request.args.get(
+        "end",
+        "200",
+    )
+
+    try:
+        start_row = max(
+            int(start_row_text),
+            1,
+        )
+
+        end_row = min(
+            max(
+                int(end_row_text),
+                start_row,
+            ),
+            start_row + 499,
+        )
+    except ValueError:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": (
+                "Preview row numbers "
+                "must be integers."
+            ),
+        }), 400
+
+    try:
+        result = (
+            submission_engine.preview(
+                submission_id,
+                sheet=(
+                    sheet_name
+                    if sheet_name
+                    else None
+                ),
+                start=start_row,
+                end=end_row,
+            )
+        )
+    except FileNotFoundError:
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": (
+                "The Excel submission file "
+                "was not found on the server."
+            ),
+        }), 404
+    except Exception as error:
+        return jsonify({
+            "status": "PREVIEW_FAILED",
+            "message": (
+                "Unable to preview the "
+                "Excel workbook: "
+                + str(error)
+            ),
+        }), 422
+
+    if result is None:
+        return jsonify({
+            "status": "PREVIEW_FAILED",
+            "message": (
+                "Unable to generate "
+                "the Excel preview."
+            ),
+        }), 422
+
+    return jsonify(result), 200
+
+
+@submission_blueprint.get(
+    "/api/submissions/<string:submission_id>/preview/images/<int:image_index>"
+)
+@login_required
+def preview_submission_image(submission_id, image_index):
+    submission = submission_engine.get(submission_id)
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+
+    sheet_name = request.args.get("sheet", "").strip()
+    if not sheet_name:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A worksheet name is required.",
+        }), 400
+    try:
+        image = submission_engine.preview_image(
+            submission_id,
+            sheet_name,
+            image_index,
+        )
+    except KeyError:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The worksheet was not found.",
+        }), 404
+    except IndexError:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The embedded image was not found.",
+        }), 404
+    except FileNotFoundError:
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": "The Excel submission file was not found on the server.",
+        }), 404
+    except Exception as error:
+        return jsonify({
+            "status": "IMAGE_PREVIEW_FAILED",
+            "message": f"Unable to preview the embedded image: {error}",
+        }), 422
+    if image is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    return send_file(
+        BytesIO(image["data"]),
+        mimetype=image["mimetype"],
+        max_age=0,
+    )
+
+
+def resolve_submission_file(
+    submission,
+):
+    possible_path_fields = (
+        "stored_path",
+        "stored_file_path",
+        "storage_path",
+        "file_path",
+        "path",
+    )
+
+    stored_value = None
+
+    for field_name in possible_path_fields:
+        if (
+            field_name in submission
+            and submission[field_name]
+        ):
+            stored_value = submission[
+                field_name
+            ]
+
+            break
+
+    if not stored_value:
+        return None
+
+    file_path = Path(
+        stored_value
+    )
+
+    if not file_path.is_absolute():
+        possible_project_path = (
+            PROJECT_ROOT
+            / file_path
+        )
+
+        possible_storage_path = (
+            STORAGE_PATH
+            / file_path
+        )
+
+        if possible_project_path.exists():
+            file_path = (
+                possible_project_path
+            )
+        elif possible_storage_path.exists():
+            file_path = (
+                possible_storage_path
+            )
+        else:
+            file_path = (
+                possible_project_path
+            )
+
+    return file_path.resolve()
+
+
+def get_original_file_name(
+    submission,
+    file_path,
+):
+    possible_name_fields = (
+        "original_name",
+        "original_file_name",
+        "file_name",
+        "filename",
+    )
+
+    for field_name in possible_name_fields:
+        if (
+            field_name in submission
+            and submission[field_name]
+        ):
+            return submission[
+                field_name
+            ]
+
+    return file_path.name
+
+
+@submission_blueprint.get(
+    "/api/submissions/"
+    "<string:submission_id>/download"
+)
+@login_required
+def download_submission(
+    submission_id,
+):
+    submission = (
+        submission_engine.get(
+            submission_id
+        )
+    )
+
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": (
+                "Submission was not found."
+            ),
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+
+    file_path = resolve_submission_file(
+        submission
+    )
+
+    if (
+        file_path is None
+        or not file_path.exists()
+        or not file_path.is_file()
+    ):
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": (
+                "The Excel submission file "
+                "was not found on the server."
+            ),
+        }), 404
+
+    return send_file(
+        file_path,
+        as_attachment=True,
+        download_name=(
+            get_original_file_name(
+                submission,
+                file_path,
+            )
+        ),
+    )

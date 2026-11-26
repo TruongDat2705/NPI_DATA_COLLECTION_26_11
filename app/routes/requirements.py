@@ -1,0 +1,621 @@
+from datetime import datetime, timezone
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+from urllib.parse import quote
+
+from flask import (
+    Blueprint,
+    jsonify,
+    request,
+    send_file,
+)
+from flask_login import current_user, login_required
+from werkzeug.utils import secure_filename
+
+from app.decorators import require_role
+from src.requirement_engine import (
+    RequirementEngine,
+)
+from src.requirement_file_manager import (
+    ACTIVE_FILE_PATH,
+    PRODUCT_ACTIVE_DIRECTORY,
+    product_requirement_paths,
+    read_product_catalog,
+)
+requirement_blueprint = Blueprint(
+    "requirement",
+    __name__,
+)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROCESS_DOCUMENT_DIRECTORY = PROJECT_ROOT / "storage" / "process_documents"
+_PROCESS_DOCUMENT_LOCK = threading.Lock()
+_DOCUMENT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+
+
+def _process_document_directory(product_code, process_code):
+    # Compact 24-hex hash avoids Windows MAX_PATH failures from nested 64-char folders.
+    key = hashlib.sha256(
+        f"{product_code}\0{process_code}".encode("utf-8")
+    ).hexdigest()[:24]
+    return PROCESS_DOCUMENT_DIRECTORY / key
+
+
+def _legacy_process_document_directory(product_code, process_code):
+    product_key = hashlib.sha256(
+        product_code.encode("utf-8")
+    ).hexdigest()
+    process_key = hashlib.sha256(
+        process_code.encode("utf-8")
+    ).hexdigest()
+    return PROCESS_DOCUMENT_DIRECTORY / product_key / process_key
+
+
+def _write_process_documents_metadata(directory, documents):
+    temporary_metadata_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=directory,
+            prefix=".m-",
+            suffix=".tmp",
+            delete=False,
+        ) as metadata_file:
+            temporary_metadata_path = Path(metadata_file.name)
+            json.dump({"documents": documents}, metadata_file)
+        os.replace(temporary_metadata_path, directory / "meta.json")
+    except OSError:
+        if temporary_metadata_path and temporary_metadata_path.exists():
+            temporary_metadata_path.unlink()
+        raise
+
+
+def _migrate_legacy_process_document(product_code, process_code, directory):
+    if (directory / "meta.json").is_file():
+        return
+    try:
+        legacy_dir = _legacy_process_document_directory(
+            product_code,
+            process_code,
+        )
+        legacy_meta_path = legacy_dir / "metadata.json"
+        if not legacy_meta_path.is_file():
+            return
+        legacy_meta = json.loads(legacy_meta_path.read_text(encoding="utf-8"))
+        if not isinstance(legacy_meta, dict):
+            return
+        stored_name = legacy_meta.get("storedName", "")
+        file_name = legacy_meta.get("fileName")
+        if (
+            stored_name != "process-document"
+            or not isinstance(file_name, str)
+            or not file_name
+            or secure_filename(file_name) != file_name
+        ):
+            return
+        legacy_file = legacy_dir / stored_name
+        if not legacy_file.is_file():
+            return
+        directory.mkdir(parents=True, exist_ok=True)
+        doc_id = uuid.uuid4().hex[:12]
+        target_name = f"{doc_id}.bin"
+        target_path = directory / target_name
+        shutil.copy2(legacy_file, target_path)
+        file_stat = target_path.stat()
+        entry = {
+            "documentId": doc_id,
+            "fileName": file_name,
+            "storedName": target_name,
+            "fileSize": file_stat.st_size,
+            "uploadedBy": "",
+            "uploadedAtUtc": datetime.fromtimestamp(
+                file_stat.st_mtime,
+                timezone.utc,
+            ).isoformat(),
+        }
+        _write_process_documents_metadata(directory, [entry])
+    except (OSError, ValueError, TypeError):
+        return
+    for stale_path in (legacy_meta_path, legacy_file):
+        try:
+            stale_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _read_documents_unlocked(product_code, process_code):
+    directory = _process_document_directory(product_code, process_code)
+    _migrate_legacy_process_document(product_code, process_code, directory)
+    metadata_path = directory / "meta.json"
+    if not metadata_path.is_file():
+        return directory, []
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return directory, []
+    raw_documents = (
+        metadata.get("documents", [])
+        if isinstance(metadata, dict)
+        else []
+    )
+    if not isinstance(raw_documents, list):
+        return directory, []
+    valid_documents = []
+    for item in raw_documents:
+        if not isinstance(item, dict):
+            continue
+        doc_id = item.get("documentId", "")
+        stored_name = item.get("storedName", "")
+        file_name = item.get("fileName")
+        if (
+            not isinstance(doc_id, str)
+            or not _DOCUMENT_ID_RE.fullmatch(doc_id)
+            or stored_name != f"{doc_id}.bin"
+            or not isinstance(file_name, str)
+            or not file_name
+            or secure_filename(file_name) != file_name
+        ):
+            continue
+        document_path = directory / stored_name
+        if not document_path.is_file():
+            continue
+        file_size = item.get("fileSize")
+        if not isinstance(file_size, int) or file_size < 0:
+            try:
+                file_size = document_path.stat().st_size
+            except OSError:
+                continue
+        valid_documents.append({
+            "documentId": doc_id,
+            "fileName": file_name,
+            "storedName": stored_name,
+            "fileSize": file_size,
+            "uploadedBy": str(item.get("uploadedBy") or ""),
+            "uploadedAtUtc": str(item.get("uploadedAtUtc") or ""),
+        })
+    return directory, valid_documents
+
+
+def _read_process_documents(product_code, process_code):
+    with _PROCESS_DOCUMENT_LOCK:
+        return _read_documents_unlocked(product_code, process_code)
+
+
+def _serialize_process_document(product_code, process_code, entry):
+    encoded_product = quote(product_code, safe="")
+    encoded_process = quote(process_code, safe="")
+    doc_id = entry["documentId"]
+    return {
+        "documentId": doc_id,
+        "fileName": entry["fileName"],
+        "fileSize": entry["fileSize"],
+        "uploadedBy": entry.get("uploadedBy") or "",
+        "uploadedAtUtc": entry.get("uploadedAtUtc") or "",
+        "downloadUrl": (
+            f"/api/process-documents/{encoded_product}/"
+            f"{encoded_process}/{doc_id}/download"
+        ),
+    }
+
+
+def _send_process_document(directory, entry):
+    document_path = (directory / entry["storedName"]).resolve()
+    try:
+        document_path.relative_to(directory.resolve())
+    except ValueError:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested Process Document was not found.",
+        }), 404
+    return send_file(
+        document_path,
+        as_attachment=True,
+        download_name=entry["fileName"],
+        mimetype=(
+            mimetypes.guess_type(entry["fileName"])[0]
+            or "application/octet-stream"
+        ),
+    )
+
+
+@requirement_blueprint.get(
+    "/api/process-documents/<string:product_code>/<string:process_code>"
+)
+@require_role("OWNER", "OPERATOR")
+def process_document_information(product_code, process_code):
+    _, documents = _read_process_documents(product_code, process_code)
+    serialized = [
+        _serialize_process_document(product_code, process_code, doc)
+        for doc in documents
+    ]
+    return jsonify({
+        "status": "COMPLETED",
+        "available": bool(serialized),
+        "count": len(serialized),
+        "fileName": serialized[-1]["fileName"] if serialized else None,
+        "documents": serialized,
+    }), 200
+
+
+@requirement_blueprint.post(
+    "/api/process-documents/<string:product_code>/<string:process_code>"
+)
+@require_role("OWNER")
+def upload_process_document(product_code, process_code):
+    uploaded_file = request.files.get("file")
+    original_name = secure_filename(uploaded_file.filename or "") if uploaded_file else ""
+    if not original_name:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Choose a file to upload.",
+        }), 400
+
+    directory = _process_document_directory(product_code, process_code)
+    doc_id = uuid.uuid4().hex[:12]
+    stored_name = f"{doc_id}.bin"
+    document_path = directory / stored_name
+
+    temporary_path = None
+    metadata_written = False
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=directory,
+            prefix=".d-",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+        uploaded_file.save(temporary_path)
+        os.replace(temporary_path, document_path)
+        temporary_path = None
+        entry = {
+            "documentId": doc_id,
+            "fileName": original_name,
+            "storedName": stored_name,
+            "fileSize": document_path.stat().st_size,
+            "uploadedBy": (
+                getattr(current_user, "display_name", None)
+                or getattr(current_user, "username", None)
+                or ""
+            ),
+            "uploadedAtUtc": datetime.now(timezone.utc).isoformat(),
+        }
+        with _PROCESS_DOCUMENT_LOCK:
+            _, existing = _read_documents_unlocked(product_code, process_code)
+            updated = [*existing, entry]
+            _write_process_documents_metadata(directory, updated)
+            metadata_written = True
+    except OSError as error:
+        if temporary_path and temporary_path.exists():
+            temporary_path.unlink(missing_ok=True)
+        if not metadata_written and document_path.exists():
+            document_path.unlink(missing_ok=True)
+        return jsonify({
+            "status": "PROCESS_DOCUMENT_ERROR",
+            "message": f"Unable to save the Process Document: {error}",
+        }), 500
+
+    serialized = [
+        _serialize_process_document(product_code, process_code, doc)
+        for doc in updated
+    ]
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "Process Document uploaded successfully.",
+        "fileName": original_name,
+        "document": serialized[-1],
+        "documents": serialized,
+        "count": len(serialized),
+    }), 201
+
+
+@requirement_blueprint.get(
+    "/api/process-documents/<string:product_code>/<string:process_code>/"
+    "<string:document_id>/download"
+)
+@require_role("OWNER", "OPERATOR")
+def download_specific_process_document(product_code, process_code, document_id):
+    if not _DOCUMENT_ID_RE.fullmatch(document_id):
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested Process Document was not found.",
+        }), 404
+    directory, documents = _read_process_documents(product_code, process_code)
+    entry = next(
+        (doc for doc in documents if doc["documentId"] == document_id),
+        None,
+    )
+    if entry is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested Process Document was not found.",
+        }), 404
+    return _send_process_document(directory, entry)
+
+
+@requirement_blueprint.get(
+    "/api/process-documents/<string:product_code>/<string:process_code>/download"
+)
+@require_role("OWNER", "OPERATOR")
+def download_process_document(product_code, process_code):
+    directory, documents = _read_process_documents(product_code, process_code)
+    if not documents:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "No Process Document is available for this process.",
+        }), 404
+    return _send_process_document(directory, documents[-1])
+
+
+@requirement_blueprint.delete(
+    "/api/process-documents/<string:product_code>/<string:process_code>/<string:document_id>"
+)
+@require_role("OWNER")
+def delete_process_document(product_code, process_code, document_id):
+    if not _DOCUMENT_ID_RE.fullmatch(document_id):
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested Process Document was not found.",
+        }), 404
+    with _PROCESS_DOCUMENT_LOCK:
+        directory, documents = _read_documents_unlocked(product_code, process_code)
+        target = next(
+            (doc for doc in documents if doc["documentId"] == document_id),
+            None,
+        )
+        if target is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The requested Process Document was not found.",
+            }), 404
+        remaining = [
+            doc for doc in documents if doc["documentId"] != document_id
+        ]
+        try:
+            _write_process_documents_metadata(directory, remaining)
+        except OSError as error:
+            return jsonify({
+                "status": "PROCESS_DOCUMENT_ERROR",
+                "message": f"Unable to delete the Process Document: {error}",
+            }), 500
+        target_path = (directory / target["storedName"]).resolve()
+        try:
+            target_path.relative_to(directory.resolve())
+            target_path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+    serialized = [
+        _serialize_process_document(product_code, process_code, doc)
+        for doc in remaining
+    ]
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "Process Document deleted.",
+        "deletedDocumentId": document_id,
+        "available": bool(serialized),
+        "count": len(serialized),
+        "fileName": serialized[-1]["fileName"] if serialized else None,
+        "documents": serialized,
+    }), 200
+
+
+@requirement_blueprint.get(
+    "/api/requirement/products"
+)
+@login_required
+def search_requirement_products():
+    query = request.args.get("q", "").strip().casefold()
+    package_code = request.args.get("packageCode", "").strip().casefold()
+    products = [
+        {
+            "productCode": item["productCode"],
+            "productName": item.get("productName", ""),
+            "packageCode": item.get("packageCode", ""),
+        }
+        for item in read_product_catalog()
+        if item.get("status", "").casefold() == "active"
+    ]
+    if not products and PRODUCT_ACTIVE_DIRECTORY.exists():
+        products = [
+            {
+                "productCode": path.stem,
+                "productName": "",
+            }
+            for path in PRODUCT_ACTIVE_DIRECTORY.glob("*.xlsx")
+            if path.is_file()
+        ]
+    products = sorted(
+        products,
+        key=lambda item: item["productCode"].casefold(),
+    )
+
+    if query:
+        products.sort(
+            key=lambda product: (
+                not product["productCode"].casefold().startswith(query),
+                product["productCode"].casefold().find(query),
+                product["productCode"].casefold(),
+            )
+        )
+        products = [
+            product for product in products
+            if (
+                query in product["productCode"].casefold()
+                or query in product["productName"].casefold()
+            )
+        ]
+    if package_code:
+        products = [
+            product for product in products
+            if product["packageCode"].casefold() == package_code
+        ]
+
+    return jsonify({
+        "status": "COMPLETED",
+        "products": products[:20],
+    }), 200
+
+
+@requirement_blueprint.get("/api/requirement/packages")
+@login_required
+def list_requirement_packages():
+    packages = {}
+    for product in read_product_catalog():
+        if product.get("status", "").casefold() != "active":
+            continue
+        code = str(product.get("packageCode") or "").strip()
+        if code:
+            packages[code.casefold()] = {
+                "packageCode": code,
+                "packageName": str(product.get("packageName") or code).strip(),
+            }
+    return jsonify({
+        "status": "COMPLETED",
+        "packages": sorted(
+            packages.values(),
+            key=lambda item: item["packageCode"].casefold(),
+        ),
+    }), 200
+
+
+def create_requirement_engine():
+    """
+    Create a fresh RequirementEngine using
+    the currently active Excel library.
+
+    A new engine is created for each search so
+    a newly activated workbook can be used
+    without restarting the Flask server.
+    """
+
+    if not ACTIVE_FILE_PATH.exists():
+        raise FileNotFoundError(
+            "The active Data Requirement Excel "
+            "file was not found at: "
+            f"{ACTIVE_FILE_PATH}"
+        )
+
+    if not ACTIVE_FILE_PATH.is_file():
+        raise FileNotFoundError(
+            "The active Data Requirement path "
+            "is not a file: "
+            f"{ACTIVE_FILE_PATH}"
+        )
+
+    return RequirementEngine(
+        ACTIVE_FILE_PATH,
+    )
+
+
+def create_product_requirement_engine(product_code):
+    active_file_path, _, _ = product_requirement_paths(
+        product_code
+    )
+    if not active_file_path.exists():
+        raise FileNotFoundError(
+            "No active Data Requirement library exists "
+            f"for product {product_code}."
+        )
+    if not active_file_path.is_file():
+        raise FileNotFoundError(
+            "The product Data Requirement path is not "
+            f"a file: {active_file_path}"
+        )
+    return RequirementEngine(
+        active_file_path,
+        product_code=product_code,
+    )
+
+
+@requirement_blueprint.get(
+    "/api/requirement"
+)
+@login_required
+def search_requirement():
+    query = request.args.get(
+        "q",
+        "",
+    ).strip()
+    product_code = request.args.get(
+        "productCode",
+        query,
+    ).strip()
+
+    if not query:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": (
+                "Package or Product is required."
+            ),
+        }), 400
+
+    try:
+        requirement_engine = create_product_requirement_engine(
+            product_code
+        )
+
+        result = requirement_engine.search(
+            query
+        )
+        if result.get("entityType") == "PRODUCT":
+            catalog_product = next(
+                (
+                    item
+                    for item in read_product_catalog()
+                    if item.get("productCode", "").casefold()
+                    == product_code.casefold()
+                ),
+                None,
+            )
+            if catalog_product:
+                result["product"]["ProductName"] = (
+                    catalog_product.get("productName")
+                    or result["product"].get("ProductName")
+                )
+                result["product"]["PackageCode"] = (
+                    catalog_product.get("packageCode", "")
+                )
+                result["package"] = {
+                    "PackageCode": catalog_product.get(
+                        "packageCode",
+                        "",
+                    ),
+                    "PackageName": catalog_product.get(
+                        "packageName",
+                    )
+                    or catalog_product.get("packageCode", ""),
+                }
+    except FileNotFoundError as error:
+        return jsonify({
+            "status": "CONFIGURATION_MISSING",
+            "message": str(error),
+        }), 503
+    except ValueError as error:
+        return jsonify({
+            "status":
+                "INVALID_REQUIREMENT_LIBRARY",
+
+            "message": str(error),
+        }), 422
+    except Exception as error:
+        return jsonify({
+            "status": "REQUIREMENT_ERROR",
+            "message": (
+                "Unable to read the active "
+                "Data Requirement library: "
+                f"{error}"
+            ),
+        }), 500
+
+    return jsonify(
+        result
+    ), 200

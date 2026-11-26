@@ -1,0 +1,131 @@
+{
+  "productCode": "AHPM4_SIC",
+  "processCode": "PLASMA",
+  "uploadedBy": "System Generated",
+  "uploadedAtUtc": "2026-10-13T08:53:58.858085+00:00",
+  "fileName": "AHPM4_SIC__PLASMA.xlsx",
+  "configSheet": "_AnalysisConfig",
+  "instructionsSheet": "_Instructions",
+  "rowModel": "One row per applicable sample hierarchy record",
+  "sheets": [
+    {
+      "name": "MEASUREMENT",
+      "headers": [
+        "LOT_ID",
+        "RUN_ID",
+        "PLASMA_POWER_L",
+        "PLASMA_TIME_L",
+        "PLASMA_GAS_L",
+        "PLASMA_POWER_H",
+        "PLASMA_TIME_H",
+        "PLASMA_GAS_H",
+        "REMARKS"
+      ],
+      "nonEmptyColumns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "LOT_ID",
+      "Axis": "X",
+      "Level": 1,
+      "DataCode": null,
+      "DataType": "TEXT",
+      "GroupBy": "LOT_ID",
+      "TrendOrder": 1
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "RUN_ID",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "RUN_ID",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 2
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_POWER_L",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_POWER_L",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 3
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_TIME_L",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_TIME_L",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 4
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_GAS_L",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_GAS_L",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 5
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_POWER_H",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_POWER_H",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 6
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_TIME_H",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_TIME_H",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 7
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "PLASMA_GAS_H",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "PLASMA_GAS_H",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 8
+    },
+    {
+      "SheetName": "MEASUREMENT",
+      "ColumnName": "REMARKS",
+      "Axis": "Y",
+      "Level": null,
+      "DataCode": "REMARKS",
+      "DataType": "NUMBER",
+      "GroupBy": null,
+      "TrendOrder": 9
+    }
+  ],
+  "referenceWorkbook": "ONSZ ALR data collection form.xlsx",
+  "generatedFrom": "config/active/npi_collection_library.xlsx"
+}
