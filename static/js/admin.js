@@ -105,6 +105,8 @@ async function showTab(id, button, dismissBadge = false) {
     loadTickets();
   } else if (id === "requirements") {
     loadRequirementManagement();
+  } else if (id === "updates") {
+    AdminUpdates.open();
   }
 }
 

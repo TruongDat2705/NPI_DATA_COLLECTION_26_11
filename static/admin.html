@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/static/css/compact-corners.css">
 <link rel="stylesheet" href="/static/css/reference-ui.css">
 <link rel="stylesheet" href="/static/css/ticket-attachments.css">
+<link rel="stylesheet" href="/static/css/admin-updates.css">
 <link rel="stylesheet" href="/static/css/product-refresh.css?v=2">
 
 
@@ -20,8 +21,38 @@
 <main class="page">
 <header class="top"><div><h1>NPI Administration</h1><div class="muted">Manage users, support requests, requirements, templates, and audit history</div></div><div><button type="button" onclick="location.href='/'">Back to Application</button><button id="logoutButton" type="button" onclick="signOut()">Log Out</button></div></header>
 <div class="admin-layout">
-<div class="tabs" role="navigation" aria-label="Administration sections"><span class="admin-nav-group" role="heading" aria-level="2">People &amp; Support</span><button class="on" type="button" aria-current="page" onclick="showTab('users',this,true)">User Management <span id="usersTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('accountChanges',this,true)">Account Change Requests <span id="accountChangesTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('tickets',this,true)">Request Tickets <span id="ticketsTabCount" class="count-badge" hidden>0</span></button><span class="admin-nav-group" role="heading" aria-level="2">System &amp; Data</span><button type="button" onclick="showTab('audit',this)">Audit History</button><button type="button" onclick="showTab('requirements',this)">Data Requirement Management</button><button type="button" onclick="showTab('templates',this);loadProcessTemplates()">Process Templates</button></div>
+<div class="tabs" role="navigation" aria-label="Administration sections"><span class="admin-nav-group" role="heading" aria-level="2">People &amp; Support</span><button class="on" type="button" aria-current="page" onclick="showTab('users',this,true)">User Management <span id="usersTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('accountChanges',this,true)">Account Change Requests <span id="accountChangesTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('tickets',this,true)">Request Tickets <span id="ticketsTabCount" class="count-badge" hidden>0</span></button><span class="admin-nav-group" role="heading" aria-level="2">System &amp; Data</span><button type="button" onclick="showTab('audit',this)">Audit History</button><button type="button" onclick="showTab('requirements',this)">Data Requirement Management</button><button type="button" onclick="showTab('templates',this);loadProcessTemplates()">Process Templates</button><button type="button" onclick="showTab('updates',this)">Updates</button></div>
 <div class="admin-content">
+<section id="updates" class="admin-view hide">
+  <div class="panel updates-console">
+    <div class="toolbar"><div><h2>Updates</h2><p class="muted">Choose a specific UI or Backend package.</p></div><button id="updatesCheck" type="button" disabled>Check updates</button></div>
+    <p id="updatesMessage" role="status" aria-live="polite">Open Updates to load status.</p>
+    <a id="updatesSignIn" href="/login" hidden>Sign in</a>
+    <button id="updatesResolve" type="button" hidden>Retry uncertain submission</button>
+    <dl class="updates-summary">
+      <div><dt>Active</dt><dd id="updatesActive">Unknown</dd></div>
+      <div><dt>Previous</dt><dd id="updatesPrevious">Unknown</dd></div>
+      <div><dt>Job</dt><dd id="updatesJob">None</dd></div>
+    </dl>
+    <label class="updates-selector" for="updatesPackage">Package and version
+      <select id="updatesPackage" disabled><option value="">Check for packages first</option></select>
+    </label>
+    <p id="updatesDetails" class="updates-details">Select a package to view its notes and compatibility.</p>
+    <button id="updatesApply" class="primary" type="button" disabled>Review update</button>
+    <p class="muted">Updates briefly interrupt the application. If startup fails, the supervisor attempts to restore the previous compatible version; the database is not automatically restored.</p>
+  </div>
+  <dialog id="updatesDialog" class="updates-dialog" aria-labelledby="updatesDialogTitle" aria-describedby="updatesConfirmText">
+    <h2 id="updatesDialogTitle">Confirm update</h2>
+    <p id="updatesConfirmText"></p>
+    <p>The application will briefly be unavailable. Continue?</p>
+    <div class="actions"><button id="updatesCancel" type="button">Cancel</button><button id="updatesConfirm" class="primary" type="button">Confirm update</button></div>
+  </dialog>
+  <dialog id="updatesResolveDialog" class="updates-dialog" aria-labelledby="updatesResolveTitle">
+    <h2 id="updatesResolveTitle">Retry uncertain submission</h2>
+    <p>The server did not confirm the job ID. Review the current and last job above first. This retry uses the original request identity to avoid creating a duplicate job.</p>
+    <div class="actions"><button id="updatesResolveCancel" type="button">Cancel</button><button id="updatesResolveConfirm" class="primary" type="button">Confirm retry</button></div>
+  </dialog>
+</section>
 <section id="users" class="admin-view"><div class="panel"><div class="toolbar"><div><b>Pending Accounts</b><div id="pendingSummary" class="muted">Loading...</div></div><button type="button" onclick="loadPendingUsers()">Refresh</button></div><div id="messageArea"></div><div id="userList"></div></div><div class="panel"><div class="toolbar"><div><b>All Accounts</b><div id="accountSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAllUsers()">Refresh</button></div><div id="allUserList"></div></div></section>
 <section id="accountChanges" class="admin-view hide"><div class="panel"><div class="toolbar"><div><b>Pending Account Changes</b><div id="accountChangeSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAccountChangeRequests()">Refresh</button></div><div id="accountChangeList"></div></div></section>
 <section id="audit" class="admin-view hide"><div class="panel"><div class="toolbar"><div><b>System Audit History</b><div id="auditSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAuditHistory()">Refresh</button></div><div id="auditList"></div></div></section>
@@ -33,6 +64,7 @@
 </main>
 <script src="/static/js/ticket-attachments.js"></script>
 <script src="/static/js/template-download.js?v=2"></script>
+<script src="/static/js/admin-updates.js"></script>
 <script src="/static/js/admin.js?v=5"></script>
 </body>
 </html>

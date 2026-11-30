@@ -1,0 +1,14 @@
+.updates-console h2 { margin: 0; font-size: 1.1rem; }
+.updates-console .toolbar p { margin: .25rem 0 0; }
+.updates-console p, .updates-console dd { overflow-wrap: anywhere; }
+.updates-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin: 1rem 0; }
+.updates-summary div { min-width: 0; padding: .75rem; border: 1px solid var(--border); background: var(--surface-soft); }
+.updates-summary dt { color: var(--muted); font-weight: 700; }
+.updates-summary dd { margin: .25rem 0 0; white-space: pre-wrap; }
+.updates-selector { display: grid; gap: .5rem; max-width: 32rem; font-weight: 700; }
+.updates-selector select { min-width: 0; width: 100%; }
+.updates-details { white-space: pre-wrap; }
+.updates-dialog { width: min(32rem, calc(100% - 2rem)); max-width: 100%; border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; color: var(--text); background: var(--surface); overflow-wrap: anywhere; }
+.updates-dialog::backdrop { background: rgb(16 42 67 / 55%); }
+.updates-dialog .actions { flex-wrap: wrap; }
+.updates-console [hidden] { display: none; }
