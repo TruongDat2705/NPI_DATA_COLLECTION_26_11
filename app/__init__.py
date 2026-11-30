@@ -7,7 +7,7 @@ from flask import (
     redirect,
     send_from_directory,
 )
-from flask import session
+from flask import request, session
 from flask_login import current_user
 
 from app.routes.admin import (
@@ -54,6 +54,8 @@ STATIC_DIRECTORY = (
 
 
 def create_app():
+    from src.supervised_runtime import validate_supervised_schema
+    validate_supervised_schema(DATABASE_PATH)
     ensure_account_deletion_schema()
     ensure_activity_schema(DATABASE_PATH)
     ensure_session_management_schema(DATABASE_PATH)
@@ -116,9 +118,18 @@ def create_app():
     app.register_blueprint(
         ticket_blueprint
     )
+    from app.routes.updates import updates_blueprint
+    app.register_blueprint(updates_blueprint)
+    from src.supervised_runtime import attach_supervised_runtime
+    attach_supervised_runtime(app, DATABASE_PATH, STATIC_DIRECTORY)
 
     @login_manager.user_loader
     def load_user(user_id):
+        if os.environ.get("NPI_CONTROL_PIPE"):
+            from src.update_maintenance import is_read_only_control
+            if is_read_only_control(request.path, request.method):
+                from src.supervised_runtime import read_control_user
+                return read_control_user(DATABASE_PATH, user_id, session)
         user = User.get_by_id(user_id)
         if user is None:
             return None
