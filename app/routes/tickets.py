@@ -7,11 +7,10 @@ from werkzeug.utils import secure_filename
 
 from app.decorators import require_role
 from src.activity import notify_user, record_audit, utc_now_text
-from src.database import get_connection
+from src.database import PROJECT_ROOT, get_connection
 
 
 ticket_blueprint = Blueprint("tickets", __name__)
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TICKET_ATTACHMENT_DIRECTORY = PROJECT_ROOT / "storage" / "ticket_attachments"
 ALLOWED_ATTACHMENT_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp",

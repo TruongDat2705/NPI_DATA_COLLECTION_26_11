@@ -13,7 +13,9 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from src.database import PROJECT_ROOT
+from src.requirement_file_manager import CONFIG_ROOT
+
 PROCESS_TEMPLATE_DIRECTORY = PROJECT_ROOT / "storage" / "process_templates"
 PROCESS_TEMPLATE_DIRECTORY.mkdir(parents=True, exist_ok=True)
 CONFIG_SHEET_NAME = "_AnalysisConfig"
@@ -29,9 +31,9 @@ CONFIG_HEADERS = (
     "TrendOrder",
 )
 ACTIVE_REQUIREMENT_PATH = (
-    PROJECT_ROOT / "config" / "active" / "npi_collection_library.xlsx"
+    CONFIG_ROOT / "active" / "npi_collection_library.xlsx"
 )
-PRODUCT_REQUIREMENT_DIRECTORY = PROJECT_ROOT / "config" / "products"
+PRODUCT_REQUIREMENT_DIRECTORY = CONFIG_ROOT / "products"
 X_AXIS_HEADERS = frozenset({
     "LOT_ID",
     "RUN_ID",

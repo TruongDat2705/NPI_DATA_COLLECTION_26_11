@@ -14,7 +14,7 @@ from flask_login import (
 )
 
 from app.decorators import require_role
-from src.database import Database
+from src.database import DATABASE_PATH, PROJECT_ROOT, Database
 from src.activity import (
     notify_request_participants,
     operator_assigned_to_group,
@@ -28,14 +28,6 @@ from src.submission_engine import (
 from openpyxl import load_workbook
 from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-DATABASE_PATH = (
-    PROJECT_ROOT
-    / "data"
-    / "npi_requests.db"
-)
 
 STORAGE_PATH = (
     PROJECT_ROOT

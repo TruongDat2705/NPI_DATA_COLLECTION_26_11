@@ -19,6 +19,10 @@ __pycache__/
 /node_modules/
 /src-tauri/target/
 /release/
+/releases/
+/backups/
+/.npi-host.lock
+/.npi-supervisor/
 ~$*
 /python_portable/
 /get-pip.py

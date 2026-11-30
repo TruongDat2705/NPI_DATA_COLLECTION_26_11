@@ -10,7 +10,7 @@ from uuid import uuid4
 from openpyxl import load_workbook
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from src.database import PROJECT_ROOT
 
 CONFIG_ROOT = Path(
     os.getenv(

@@ -21,6 +21,7 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 from app.decorators import require_role
+from src.database import PROJECT_ROOT
 from src.requirement_engine import (
     RequirementEngine,
 )
@@ -34,7 +35,6 @@ requirement_blueprint = Blueprint(
     "requirement",
     __name__,
 )
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESS_DOCUMENT_DIRECTORY = PROJECT_ROOT / "storage" / "process_documents"
 _PROCESS_DOCUMENT_LOCK = threading.Lock()
 _DOCUMENT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
