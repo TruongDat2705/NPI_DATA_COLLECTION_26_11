@@ -54,7 +54,7 @@ const context = {
   ownerRequestReviewActions() { return ""; },
   document: {
     getElementById(id) {
-      if (id === "work") return {set innerHTML(value) { renderedHtml = value; }};
+      if (id === "work") return {isConnected: true, set innerHTML(value) { renderedHtml = value; }};
       if (id === "combined-submit-button") return submitButton;
       return null;
     },
@@ -62,6 +62,7 @@ const context = {
 };
 
 vm.createContext(context);
+vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
 vm.runInContext(
   fs.readFileSync("static/js/combined-requests.js", "utf8"),
   context,

@@ -1,0 +1,55 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const test = require("node:test");
+const context = {
+  E: value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"),
+  J: value => JSON.stringify(value),
+  workflowStatusLabel: value => value,
+  requestOverdueDays: (due, status) => due === "2000-01-01" && !["APPROVED", "CANCELLED"].includes(status) ? 1 : 0,
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
+const groups = [
+  {group_id: "A", group_name: "Alpha", lot_id: "LOT-9", status: "PENDING_REQUEST", due_date: "2000-01-01", priority: "Low", process_count: 2, approved_process_count: 1},
+  {group_id: "B", group_name: "Beta", status: "PENDING_REQUEST", pending_review_process_count: 1, priority: "High", product_code: "P2", assigned_operators: "Alex", processes: [{request_id: "CHILD", process_name: "Assembly"}]},
+  {group_id: "C", group_name: "<script>", status: "APPROVED", due_date: "2000-01-01", process_count: 1, approved_process_count: 1},
+  {group_id: "D", status: "CANCELLED", due_date: "2000-01-01"},
+];
+const ids = filtered => Array.from(filtered, row => row.group_id);
+test("KPI counts distinguish terminal, overdue and process-level review states", () => {
+  assert.equal(JSON.stringify(context.workspaceCounts(groups)), JSON.stringify({active: 2, review: 1, overdue: 1, approved: 1}));
+});
+test("search includes lot, operator, product and child ID without losing combined filters", () => {
+  for (const [search, expected] of [["lot-9", "A"], ["alex", "B"], ["p2", "B"], ["child", "B"], ["assembly", "B"]]) {
+    assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {search})), [expected]);
+  }
+  assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {search: "alex", product: "missing"})), []);
+});
+test("sort and KPI filters preserve deterministic scope without mutating API records", () => {
+  assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {quick: "review"})), ["B"]);
+  assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {quick: "overdue"})), ["A"]);
+  assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {quick: "active", sort: "priority"})), ["B", "A"]);
+  assert.deepEqual(ids(groups), ["A", "B", "C", "D"]);
+});
+test("request table escapes real data, separates due date and states, and uses actual approved counts", () => {
+  const html = context.workspaceRequestTable(groups, "A", "admin");
+  assert.match(html, /<table/);
+  assert.match(html, /<caption>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /Approved 1\/2/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /requestHistoryDetail/);
+});
+test("production shell wires real wizard and keeps one main landmark with role-protected Admin entry", () => {
+  const html = fs.readFileSync("static/index.html", "utf8");
+  assert.equal((html.match(/<main\b/g) || []).length, 1);
+  assert.match(html, /<main id="workspaceContent"/);
+  assert.match(html, /id="workspaceAdminButton" class="hide"/);
+  assert.match(html, /combined-request-wizard\.js/);
+  assert.ok(html.indexOf("workspace-requests.js") < html.indexOf("dashboard.js"));
+  assert.ok(html.indexOf("combined-requests.js") < html.indexOf("combined-request-wizard.js"));
+  assert.doesNotMatch(html, /Preview role|Prototype controls/);
+});

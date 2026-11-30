@@ -68,6 +68,8 @@ def list_request_groups():
                    COUNT(p.id) AS process_count,
                    SUM(CASE WHEN r.status = 'PENDING_REVIEW' THEN 1 ELSE 0 END)
                        AS pending_review_process_count,
+                   SUM(CASE WHEN r.status = 'APPROVED' THEN 1 ELSE 0 END)
+                       AS approved_process_count,
                    GROUP_CONCAT(DISTINCT r.status) AS process_statuses,
                    (
                        SELECT GROUP_CONCAT(operator_name)
@@ -178,6 +180,7 @@ def list_request_groups():
                 "assigned_operators": request_data["assigned_operator_name"],
                 "created_at": request_data["created_at"],
                 "process_count": 1,
+                "approved_process_count": int(request_data["status"] == "APPROVED"),
                 "pending_review_process_count": int(
                     request_data["status"] == "PENDING_REVIEW"
                 ),

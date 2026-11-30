@@ -1374,3 +1374,117 @@ button.danger:hover:not(:disabled) {
   border-color: var(--npi-line);
   color: var(--npi-muted);
 }
+
+/* Production workspace; the Admin console keeps its existing layout. */
+body.workspace-app:has(#mainNavigation) .profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+body.workspace-app:has(#mainNavigation) .profile-fields>label:last-child{grid-column:1/-1}
+body.workspace-app:has(#mainNavigation) .profile-password{margin-top:16px;border-top:1px solid var(--npi-line);padding-top:12px}
+body.workspace-app:has(#mainNavigation) .profile-password summary{cursor:pointer;font-weight:600}
+body.workspace-app:has(#mainNavigation) .top #notificationButton,
+body.workspace-app:has(#mainNavigation) .top #accountMenuButton,
+body.workspace-app:has(#mainNavigation) .top #currentUserName{color:var(--npi-ink);background:var(--npi-surface);border-color:var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .top #accountMenuButton:hover,
+body.workspace-app:has(#mainNavigation) .top #notificationButton:hover{background:var(--npi-surface-hover);color:var(--npi-brand)}
+body.workspace-app:has(#mainNavigation) .dashboard-quick-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+body.workspace-app:has(#mainNavigation) .combined-wizard{padding:18px;background:var(--npi-surface);border:1px solid var(--npi-line);border-radius:10px}
+body.workspace-app:has(#mainNavigation) .combined-wizard-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;margin:16px 0;padding:0}
+body.workspace-app:has(#mainNavigation) .combined-wizard-steps li{padding:10px;background:var(--npi-surface-raised);border-bottom:2px solid var(--npi-line);font-size:12px;color:var(--npi-muted)}
+body.workspace-app:has(#mainNavigation) .combined-wizard-steps li[aria-current="step"]{border-color:var(--npi-brand);color:var(--npi-brand);font-weight:700}
+body.workspace-app:has(#mainNavigation) .combined-wizard-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .combined-review-details{display:grid;grid-template-columns:140px minmax(0,1fr);gap:10px;font-size:13px}
+body.workspace-app:has(#mainNavigation) .combined-review-details dt{color:var(--npi-muted)}
+body.workspace-app:has(#mainNavigation) .combined-review-details dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+body.workspace-app:has(#mainNavigation) .combined-review-process{padding:12px 0;border-top:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .combined-review-process>span{display:block;margin-top:4px;color:var(--npi-muted);font-size:12px}
+body.workspace-app:has(#mainNavigation){min-width:0;background:var(--npi-canvas);color:var(--npi-ink)}
+body.workspace-app:has(#mainNavigation) .page{display:grid;grid-template-columns:208px minmax(0,1fr);grid-template-rows:auto 1fr;max-width:none;padding:0;gap:0;min-height:100vh}
+body.workspace-app:has(#mainNavigation) .top{grid-column:1/-1;position:sticky;top:0;z-index:20;min-height:70px;padding:12px 24px;background:var(--npi-surface);border-bottom:1px solid var(--npi-line);border-radius:0;color:var(--npi-ink);box-shadow:none}
+body.workspace-app:has(#mainNavigation) .top h1{font-size:18px;line-height:1.2;color:var(--npi-brand);margin:0}
+body.workspace-app:has(#mainNavigation) .workspace-brand{display:flex;align-items:center;gap:12px}
+body.workspace-app:has(#mainNavigation) .workspace-mark{background:var(--npi-brand);color:var(--npi-surface);border-radius:10px;font-size:12px;font-weight:800;padding:12px 8px}
+body.workspace-app:has(#mainNavigation) .top .user-information,body.workspace-app:has(#mainNavigation) .top .user-role,body.workspace-app:has(#mainNavigation) .account-menu-trigger{color:var(--npi-ink)}
+body.workspace-app:has(#mainNavigation) .account-menu-trigger{border:1px solid var(--npi-line);background:var(--npi-surface)}
+body.workspace-app:has(#mainNavigation) .top .user-role{font-size:11px}
+body.workspace-app:has(#mainNavigation) #mainNavigation{grid-column:1;grid-row:2;margin:0;padding:20px 12px;display:flex;flex-direction:column;align-items:stretch;gap:6px;background:var(--npi-brand);border:0;border-radius:0}
+body.workspace-app:has(#mainNavigation) #mainNavigation button{min-height:40px;text-align:left;border:0;border-radius:7px;background:transparent;color:var(--npi-line);padding:10px 12px;font-size:13px;white-space:normal}
+body.workspace-app:has(#mainNavigation) #mainNavigation button:hover{background:var(--npi-brand-hover);color:var(--npi-surface)}
+body.workspace-app:has(#mainNavigation) #mainNavigation button.on{background:var(--npi-chart-blue);color:var(--npi-surface);box-shadow:none}
+body.workspace-app:has(#mainNavigation) .workspace-nav-label{font-size:10px;text-transform:uppercase;letter-spacing:.14em;color:var(--npi-line-strong);padding:2px 12px 10px}
+#workspaceContent{padding:20px 24px;min-width:0}
+body.workspace-app:has(#mainNavigation) #workspaceContent>section{margin:0}
+body.workspace-app:has(#mainNavigation) #workspaceContent>section>.panel{margin:0;padding:0;background:none;border:0;box-shadow:none}
+body.workspace-app:has(#mainNavigation) .dashboard-welcome{padding:0 0 16px;border:0;box-shadow:none;background:none;gap:12px}
+body.workspace-app:has(#mainNavigation) .dashboard-welcome h2{font-size:23px;margin:0 0 4px}
+body.workspace-app:has(#mainNavigation) .dashboard-welcome p{margin:0;max-width:60ch;font-size:13px}
+body.workspace-app:has(#mainNavigation) .workspace-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+body.workspace-app:has(#mainNavigation) .workspace-stat{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;background:var(--npi-surface);border:1px solid var(--npi-line);border-radius:10px;text-align:left;color:var(--npi-muted)}
+body.workspace-app:has(#mainNavigation) .workspace-stat strong{font-size:28px;line-height:1;color:var(--npi-brand)}
+body.workspace-app:has(#mainNavigation) .workspace-stat[aria-pressed="true"]{border-color:var(--npi-chart-blue);box-shadow:inset 0 0 0 1px var(--npi-chart-blue);background:var(--npi-brand-soft)}
+body.workspace-app:has(#mainNavigation) .dashboard-action-queue{margin:0 0 16px;padding:16px;border:1px solid var(--npi-line);border-radius:10px;background:var(--npi-surface)}
+body.workspace-app:has(#mainNavigation) .dashboard-action-items{max-height:none;overflow:visible}
+body.workspace-app:has(#mainNavigation) .dashboard-action-item{padding:10px 12px}
+body.workspace-app:has(#mainNavigation) .workspace-queue-more{margin-top:12px;font-size:12px}
+body.workspace-app:has(#mainNavigation) .workspace-insights{background:var(--npi-surface);border:1px solid var(--npi-line);border-radius:10px;padding:14px 16px}
+body.workspace-app:has(#mainNavigation) .workspace-insights>summary,.request-extra-filters>summary{cursor:pointer;font-weight:600}
+body.workspace-app:has(#mainNavigation) .workspace-insights .dashboard-split{margin-top:14px}
+body.workspace-app:has(#mainNavigation) .workspace-bar{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:10px 0;font-size:12px}
+body.workspace-app:has(#mainNavigation) .workspace-bar progress{grid-column:1/-1;width:100%;height:6px}
+body.workspace-app:has(#mainNavigation) progress{accent-color:var(--npi-chart-blue)}
+body.workspace-app:has(#mainNavigation) .workspace-section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+body.workspace-app:has(#mainNavigation) .workspace-section-heading h2{font-size:22px;margin:0}
+body.workspace-app:has(#mainNavigation) .workspace-section-heading p{margin:4px 0 0;font-size:12px}
+body.workspace-app:has(#mainNavigation) .request-history-layout{display:block}
+body.workspace-app:has(#mainNavigation) .request-history-browser{background:var(--npi-surface);border:1px solid var(--npi-line);border-radius:10px;padding:16px;min-width:0}
+body.workspace-app:has(#mainNavigation) .request-history-filters{display:grid;grid-template-columns:minmax(180px,2fr) repeat(3,minmax(120px,1fr));gap:10px;align-items:end}
+body.workspace-app:has(#mainNavigation) .request-history-filters>label{grid-column:auto}
+body.workspace-app:has(#mainNavigation) .request-extra-filters{grid-column:1/-1;grid-row:2;padding:8px 0;font-size:12px}
+body.workspace-app:has(#mainNavigation) .request-extra-filters .form-grid{margin-top:10px}
+body.workspace-app:has(#mainNavigation) .request-history-table{width:100%;border-collapse:collapse;font-size:12px}
+body.workspace-app:has(#mainNavigation) .request-history-table caption{text-align:left;padding:0 0 10px;font-size:12px;color:var(--npi-muted)}
+body.workspace-app:has(#mainNavigation) .request-history-table th{padding:10px;text-align:left;background:var(--npi-surface-raised);color:var(--npi-muted);white-space:nowrap}
+body.workspace-app:has(#mainNavigation) .request-history-table td{padding:12px 10px;vertical-align:top;border-bottom:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .request-history-table td small{display:block;font-size:11px;color:var(--npi-muted);margin-top:4px}
+body.workspace-app:has(#mainNavigation) .request-history-table td progress{display:block;width:100%;height:5px;margin-top:7px}
+body.workspace-app:has(#mainNavigation) .request-history-row{border:0;box-shadow:none;background:none;padding:0;border-radius:3px;width:auto;text-align:left;color:var(--npi-brand);min-height:30px}
+body.workspace-app:has(#mainNavigation) .request-history-row[aria-pressed="true"]{background:var(--npi-brand-soft);outline:2px solid var(--npi-brand-line)}
+body.workspace-app:has(#mainNavigation) .request-history-table-wrap{overflow:auto;min-height:0}
+body.workspace-app:has(#mainNavigation) dialog.request-drawer{position:fixed;inset:0 0 0 auto;margin:0;max-height:100dvh;height:100dvh;width:min(880px,92vw);max-width:100vw;border:0;border-radius:0;padding:0;background:var(--npi-canvas);box-shadow:-12px 0 40px rgb(24 50 69 / 18%)}
+body.workspace-app:has(#mainNavigation) .request-drawer::backdrop{background:rgb(24 50 69 / 40%)}
+body.workspace-app:has(#mainNavigation) .request-drawer-heading{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;background:var(--npi-surface);border-bottom:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .request-drawer-heading h2{margin:0;font-size:18px}
+body.workspace-app:has(#mainNavigation) .request-drawer .request-history-detail{padding:20px;min-width:0;border:0;background:none}
+body.workspace-app:has(#mainNavigation) #roleNav{margin-bottom:16px;gap:6px}
+body.workspace-app:has(#mainNavigation) .sub button{font-size:12px;padding:8px 12px}
+body.workspace-app:has(#mainNavigation) #profileDialog{width:min(650px,94vw);padding:20px}
+body.workspace-app:has(#mainNavigation) .workspace-skip{position:fixed;top:-100px;left:12px;z-index:100;background:var(--npi-surface);padding:12px;border:2px solid var(--npi-chart-blue)}
+body.workspace-app:has(#mainNavigation) .workspace-skip:focus{top:8px}
+body.workspace-app:has(#mainNavigation) :focus-visible{outline:2px solid var(--npi-chart-blue);outline-offset:3px}
+body.workspace-app:has(#mainNavigation) [hidden],body.workspace-app:has(#mainNavigation) .hide{display:none!important}
+@media(max-width:1000px){
+  body.workspace-app:has(#mainNavigation) .page{grid-template-columns:170px minmax(0,1fr)}
+  #workspaceContent{padding:16px}
+  body.workspace-app:has(#mainNavigation) .request-history-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:767px){
+  body.workspace-app:has(#mainNavigation) .page{display:block}
+  body.workspace-app:has(#mainNavigation) .top{position:relative;flex-wrap:wrap;gap:12px;padding:12px}
+  body.workspace-app:has(#mainNavigation) .top h1{font-size:16px}
+  body.workspace-app:has(#mainNavigation) .user-area{width:100%;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px}
+  body.workspace-app:has(#mainNavigation) .account-menu{margin-left:auto}
+  body.workspace-app:has(#mainNavigation) .user-information{max-width:120px}
+  body.workspace-app:has(#mainNavigation) #mainNavigation{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;padding:8px;gap:4px}
+  body.workspace-app:has(#mainNavigation) #mainNavigation button{flex:0 0 auto;white-space:nowrap;padding:8px 10px;min-height:36px}
+  body.workspace-app:has(#mainNavigation) .workspace-nav-label{display:none}
+  #workspaceContent{padding:12px}
+  body.workspace-app:has(#mainNavigation) .workspace-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  body.workspace-app:has(#mainNavigation) .workspace-stat{padding:12px}
+  body.workspace-app:has(#mainNavigation) .workspace-stat span{font-size:11px}
+  body.workspace-app:has(#mainNavigation) .workspace-stat strong{font-size:24px}
+  body.workspace-app:has(#mainNavigation) .dashboard-welcome{display:block}
+  body.workspace-app:has(#mainNavigation) .dashboard-quick-actions{margin-top:12px}
+  body.workspace-app:has(#mainNavigation) .request-history-browser{padding:12px}
+  body.workspace-app:has(#mainNavigation) .request-history-filters{grid-template-columns:1fr}
+  body.workspace-app:has(#mainNavigation) .request-history-table{min-width:620px}
+  body.workspace-app:has(#mainNavigation) dialog.request-drawer{width:100vw}
+  body.workspace-app:has(#mainNavigation) .request-drawer .request-history-detail{padding:12px}
+}

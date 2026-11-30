@@ -104,6 +104,8 @@ const context = {
   },
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
+vm.runInContext(fs.readFileSync("static/js/combined-request-wizard.js", "utf8"), context);
 vm.runInContext(
   fs.readFileSync("static/js/combined-requests.js", "utf8"),
   context,

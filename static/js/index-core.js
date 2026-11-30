@@ -159,6 +159,7 @@ async function loadCurrentUser() {
       userManagementButton.classList.remove("hide");
       refreshUserManagementCount();
       window.setInterval(refreshUserManagementCount, 60000);
+      document.getElementById("workspaceAdminButton")?.classList.remove("hide");
     }
 
     const userArea = document.querySelector(".user-area");
@@ -695,9 +696,13 @@ function mainTab(
   button,
   workflowAction = ""
 ) {
+  closeRequestDrawer();
+  requestDetailSequence++;
+  workspaceListSequence++;
+  workspaceDashboardSequence++;
   document
     .querySelectorAll(
-      ".page > section"
+      "#workspaceContent > section"
     )
     .forEach(section => {
       section.classList.add("hide");

@@ -118,7 +118,7 @@ function createDomStubs(initialElements = {}) {
 });
 
 // 3. combined-requests.js: Rejection banner, timeline, inline review textarea,
-//    confirmation guards, auto-select first request, and filter datalists.
+//    confirmation guards, explicit drawer selection, and filter datalists.
 (async () => {
   const fetchCalls = [];
   const alerts = [];
@@ -135,9 +135,9 @@ function createDomStubs(initialElements = {}) {
   };
   const makeInput = () => ({value: "", focus() {}, addEventListener() {}});
   const elements = {
-    work: {set innerHTML(v) { workHtml = v; }},
+    work: {isConnected: true, querySelector() {return null;}, set innerHTML(v) { workHtml = v; }},
     requestHistoryLayout: {},
-    requestHistoryDetail: {set innerHTML(v) { detailHtml = v; }},
+    requestHistoryDetail: {isConnected: true, set innerHTML(v) { detailHtml = v; }},
     workflow: {classList: {contains() { return false; }}},
     requestHistorySummary: {textContent: ""},
     requestHistorySearch: makeInput(),
@@ -145,6 +145,10 @@ function createDomStubs(initialElements = {}) {
     requestHistoryDueFrom: makeInput(),
     requestHistoryDueTo: makeInput(),
     requestHistoryOperator: makeInput(),
+    requestHistoryStatus: makeInput(),
+    requestHistorySort: makeInput(),
+    requestHistoryStats: {innerHTML: ""},
+    requestDrawer: {open: false, showModal() {this.open = true;}, close() {this.open = false;}, addEventListener() {}},
     requestHistoryClear: {addEventListener() {}},
     requestHistoryResults: {set innerHTML(v) { resultsHtml = v; }},
     ownerReviewNote: noteInput,
@@ -232,6 +236,7 @@ function createDomStubs(initialElements = {}) {
     },
   };
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
   vm.runInContext(fs.readFileSync("static/js/combined-requests.js", "utf8"), context);
 
   await context.listRequestGroups();
@@ -241,6 +246,8 @@ function createDomStubs(initialElements = {}) {
   assert.match(workHtml, /<option value="Op One"><\/option>/);
   assert.match(workHtml, /<option value="Op Two"><\/option>/);
   assert.match(resultsHtml, /REQ-FIRST/);
+  assert.equal(detailHtml, "", "queue remains unobstructed until a request is selected");
+  await context.openRequestGroup("REQ-FIRST", "requestHistoryDetail");
   assert.match(detailHtml, /Rejection Reason/);
   assert.match(detailHtml, /Missing unit IDs on Sheet 1\./);
   assert.match(detailHtml, /Request Timeline/);
@@ -309,17 +316,20 @@ function createDomStubs(initialElements = {}) {
     process_count: 1,
     processes: [{request_id: "REQ-OVERDUE", process_name: "Test"}],
   });
+  groups.push({group_id: "REQ-NODATE", group_name: "Unscheduled", status: "PENDING_REQUEST", processes: []});
   groupDetail.due_date = "2020-01-01";
   await context.listRequestGroups();
   assert.match(workHtml, /id="requestHistoryOverdueOnly"/);
   assert.match(resultsHtml, /Overdue \d+d/);
+  await context.openRequestGroup("REQ-FIRST", "requestHistoryDetail");
   assert.match(detailHtml, /Overdue \d+d/);
   assert.match(detailHtml, /Manage Request Schedule \/ Status/);
 
   overdueCheckbox.checked = true;
   overdueChangeListener();
   assert.match(resultsHtml, /REQ-OVERDUE/);
-  assert.doesNotMatch(resultsHtml, /REQ-FIRST/);
+  assert.match(resultsHtml, /REQ-FIRST/, "refreshed due date is reflected in the queue");
+  assert.doesNotMatch(resultsHtml, /REQ-NODATE/);
 
   // Closed request hides manage actions; non-owner hides manage actions
   assert.equal(context.ownerRequestManageActions({
@@ -370,6 +380,7 @@ function createDomStubs(initialElements = {}) {
 
   // Dashboard overdue day count
   const dashCtx = {
+    role: "owner",
     E: v => String(v ?? ""),
     J: v => JSON.stringify(v ?? ""),
     workflowStatusLabel: v => v,
@@ -388,7 +399,7 @@ function createDomStubs(initialElements = {}) {
   });
   assert.match(queueMarkup, /Overdue · 2020-01-01 \(\d+d\)/);
 
-  console.log("Usability improvements (rejection banner, timeline, upload UX, split-view auto-select, confirmations & overdue handling) passed.");
+  console.log("Usability improvements (rejection banner, timeline, upload UX, drawer selection, confirmations & overdue handling) passed.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

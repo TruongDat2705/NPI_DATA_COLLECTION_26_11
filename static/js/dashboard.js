@@ -1,25 +1,15 @@
-function rolePie(title, values) {
+function roleBreakdown(title, values) {
   const entries = Object.entries(values || {}).filter(([, value]) => Number(value) > 0);
   const priorityOrder = ["High", "Medium", "Low"];
   if (entries.every(([label]) => priorityOrder.includes(label))) {
     entries.sort(([left], [right]) => priorityOrder.indexOf(left) - priorityOrder.indexOf(right));
   }
   const total = entries.reduce((sum, [, value]) => sum + Number(value), 0);
-  const colors = ["#176b87", "#b7791f", "#166534", "#b42318", "#6750a4"];
-  const priorityColors = {High: "#EE0000", Medium: "#ffff00", Low: "#008000"};
-  const colorFor = (label, index) => priorityColors[label] || colors[index % colors.length];
-  let start = -Math.PI / 2;
-  const slices = entries.map(([label, value], index) => {
-    const end = start + Number(value) / total * Math.PI * 2;
-    const x1 = 100 + 84 * Math.cos(start), y1 = 100 + 84 * Math.sin(start);
-    const x2 = 100 + 84 * Math.cos(end), y2 = 100 + 84 * Math.sin(end);
-    const large = end - start > Math.PI ? 1 : 0;
-    const path = entries.length === 1 ? "M100 16 A84 84 0 1 1 99.99 16 Z" : `M100 100 L${x1} ${y1} A84 84 0 ${large} 1 ${x2} ${y2} Z`;
-    start = end;
-    return `<path d="${path}" fill="${colorFor(label, index)}"></path>`;
-  }).join("");
-  const legend = entries.map(([label, value], index) => `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${colorFor(label, index)};margin-right:7px"></span>${E(label.replaceAll("_"," "))}: <span class="dashboard-count-shape"><strong>${Number(value)}</strong></span></div>`).join("");
-  return `<section class="card"><h3>${E(title)}</h3>${total ? `<div class="dashboard-chart-content"><svg viewBox="0 0 200 200" role="img" aria-label="${E(title)}: ${total} total"><title>${E(title)}: ${total} total</title>${slices}<circle class="dashboard-chart-total-shape" cx="100" cy="100" r="31"/><text class="dashboard-chart-total" x="100" y="101">${total}</text><text class="dashboard-chart-total-label" x="100" y="116">total</text></svg><div class="dashboard-chart-legend">${legend}</div></div>` : '<div class="empty">No data</div>'}</section>`;
+  return `<section class="card workspace-breakdown"><h3>${E(title)}</h3>${total
+    ? `<p class="muted">${total} total</p>${entries.map(([label, value]) =>
+      `<div class="workspace-bar"><span>${E(label.replaceAll("_", " "))}</span><strong>${Number(value)}</strong>
+        <progress max="${total}" value="${Number(value)}" aria-label="${E(label)}: ${Number(value)} of ${total}"></progress></div>`).join("")}`
+    : '<div class="empty">No data</div>'}</section>`;
 }
 
 function dashboardQuickActions() {
@@ -149,7 +139,7 @@ function dashboardActionQueue(actionQueue) {
         <span>${totalCount} request(s)</span>
       </div>
       <div class="dashboard-action-items">
-        ${rows.map(item => {
+        ${rows.slice(0, 6).map(item => {
           const overdueDays = overdueDaysCount(item.due_date, item.status);
           const overdue = overdueDays > 0;
           return `
@@ -167,6 +157,7 @@ function dashboardActionQueue(actionQueue) {
           `;
         }).join("")}
       </div>
+      <button type="button" class="workspace-queue-more" onclick="openDashboardAction(${J(role === "owner" ? "review" : "history")})">Open request list · ${totalCount} needing attention</button>
     </section>
   `;
 }
@@ -207,32 +198,27 @@ async function loadRoleDashboard() {
   const output = document.getElementById("roleDashboard");
   if (!output || !currentUser) return;
   output.innerHTML = '<div class="empty">Loading dashboard...</div>';
+  const sequence = ++workspaceDashboardSequence;
   try {
-    if (currentUser.role === "ADMIN") {
-      const data = await fetchJson("/api/admin/dashboard", {cache: "no-store"});
-      output.innerHTML = `${dashboardActionQueue(data.actionItems)}${dashboardQuickActions()}<div class="grid">${rolePie("Account Roles", data.roles)}${rolePie("Ticket Status", data.tickets)}</div>`;
-      return;
-    }
-    if (currentUser.role === "OPERATOR") {
-      await loadOperatorDashboard();
-      return;
-    }
-    const data = await fetchJson("/api/owner/dashboard", {cache: "no-store"});
-    output.innerHTML = `${dashboardActionQueue(data.actionItems)}${dashboardQuickActions()}<div class="dashboard-split">${rolePie("Workload by Priority — All Products", data.priorityCounts)}${dashboardRequestsByPriority(data.requestsByPriority)}</div>`;
+    const endpoint = currentUser.role.toLowerCase();
+    const [data, groups] = await Promise.all([
+      fetchJson(`/api/${endpoint}/dashboard`, {cache: "no-store"}),
+      fetchJson("/api/request-groups", {cache: "no-store"}),
+    ]);
+    if (sequence !== workspaceDashboardSequence || !output.isConnected) return;
+    const breakdown = currentUser.role === "ADMIN"
+      ? `${roleBreakdown("Account Roles", data.roles)}${roleBreakdown("Ticket Status", data.tickets)}`
+      : `${roleBreakdown("Workload by Priority — All Products", data.priorityCounts)}${dashboardRequestsByPriority(data.requestsByPriority)}`;
+    output.innerHTML = `${dashboardQuickActions()}${workspaceSummary(groups)}${dashboardActionQueue(data.actionItems)}
+      <details class="workspace-insights"><summary>Workload and statistics</summary><div class="dashboard-split">${breakdown}</div></details>`;
   } catch (error) {
-    output.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+    if (sequence !== workspaceDashboardSequence) return;
+    output.innerHTML = `<div class="system-message" role="alert">${E(error.message)}</div><button type="button" onclick="loadRoleDashboard()">Retry dashboard</button>`;
   }
 }
 
 async function loadOperatorDashboard() {
-  const output = document.getElementById("roleDashboard");
-  if (!output) return;
-  try {
-    const data = await fetchJson("/api/operator/dashboard", {cache: "no-store"});
-    output.innerHTML = `${dashboardActionQueue(data.actionItems)}${dashboardQuickActions()}<div class="dashboard-split">${rolePie("Workload by Priority — All Products", data.priorityCounts)}${dashboardRequestsByPriority(data.requestsByPriority)}</div>`;
-  } catch (error) {
-    output.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
-  }
+  return loadRoleDashboard();
 }
 
 

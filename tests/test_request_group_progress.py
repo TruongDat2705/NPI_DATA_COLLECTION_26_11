@@ -200,6 +200,32 @@ class RequestGroupProgressTests(unittest.TestCase):
         )
         self.assertEqual(result["processes"][1]["status"], "PENDING_REQUEST")
 
+    def test_list_reports_exact_approved_processes_not_uploads(self):
+        with request_groups.database.connect() as connection:
+            connection.execute("UPDATE requests SET status='APPROVED' WHERE request_id='REQ-2'")
+            connection.commit()
+        response = self.client.get("/api/request-groups")
+        self.assertEqual(response.status_code, 200)
+        item = response.get_json()[0]
+        self.assertEqual(item["approved_process_count"], 1)
+        self.assertEqual(item["process_count"], 2)
+        self.assertEqual(item["uploaded_process_count"], 1)
+        self.assertEqual(item["pending_review_process_count"], 1)
+
+    def test_standalone_approved_request_has_one_approved_process(self):
+        with request_groups.database.connect() as connection:
+            connection.execute(
+                "INSERT INTO requests (request_id,status,process_name,created_by_user_id) "
+                "VALUES ('REQ-SINGLE','APPROVED','Single process',7)"
+            )
+            connection.commit()
+        response = self.client.get("/api/request-groups")
+        self.assertEqual(response.status_code, 200)
+        single = next(item for item in response.get_json() if item["group_id"] == "REQ-SINGLE")
+        self.assertEqual(single["approved_process_count"], 1)
+        self.assertEqual(single["process_count"], 1)
+        self.assertEqual(single["uploaded_process_count"], 0)
+
     def test_stale_group_review_status_does_not_show_completed_processes_for_review(self):
         with request_groups.database.connect() as connection:
             connection.execute(

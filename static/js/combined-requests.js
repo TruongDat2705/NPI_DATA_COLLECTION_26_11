@@ -11,15 +11,28 @@ async function openCombinedRequestBuilder() {
     alert("No processes are available for this Product.");
     return;
   }
+  const builderRequest = ++workspaceListSequence;
+  const builderProduct = productData;
   try {
     await loadActiveOperators();
   } catch (error) {
+    if (builderRequest !== workspaceListSequence) return;
     alert("Unable to load Operator accounts: " + error.message);
     return;
   }
+  if (builderRequest !== workspaceListSequence || productData !== builderProduct) return;
   document.getElementById("work").innerHTML = `
+    <div id="combinedWizard" class="combined-wizard">
     <button type="button" onclick="returnToProcessList()">Back</button>
-    <h3>Create Request</h3>
+    <h2>Create Request</h2>
+    <ol class="combined-wizard-steps" aria-label="Request creation steps">
+      <li data-wizard-step="1" aria-current="step">1 · Request details</li>
+      <li data-wizard-step="2">2 · Processes &amp; data</li>
+      <li data-wizard-step="3">3 · Review &amp; create</li>
+    </ol>
+    <p class="muted">Draft stays on this page while you move between steps.</p>
+    <section id="combinedWizardStep2" hidden aria-labelledby="combinedWizardProcessTitle">
+      <h3 id="combinedWizardProcessTitle" tabindex="-1">Select processes and data</h3>
     ${productData.processes.map((process, processIndex) => `
       <section class="panel combined-process-panel">
         <div class="process-head combined-process-head"
@@ -71,6 +84,9 @@ async function openCombinedRequestBuilder() {
         </div>
       </section>
     `).join("")}
+    </section>
+    <section id="combinedWizardStep1" aria-labelledby="combinedWizardDetailsTitle">
+    <h3 id="combinedWizardDetailsTitle" tabindex="-1">${E(productData.product.ProductName)} · Request details</h3>
     <div class="form-grid">
       <label>Request Name<input id="combinedGroupName"></label>
       <fieldset class="operator-checkbox-field">
@@ -97,12 +113,21 @@ async function openCombinedRequestBuilder() {
         <option value="">Select a Priority</option>
         <option>High</option><option>Medium</option><option>Low</option>
       </select></label>
-      <label>Completed Date<input id="combinedDate" type="date"></label>
+      <label>Due date<input id="combinedDate" type="date"></label>
       <label>Note<textarea id="combinedNote"></textarea></label>
     </div>
-    <div class="actions"><button class="primary" type="button" onclick="submitCombinedRequest()">Submit Request</button></div>
-    <div id="combinedRequestMessage"></div>
+    </section>
+    <section id="combinedWizardStep3" hidden aria-labelledby="combinedWizardReviewTitle">
+      <h3 id="combinedWizardReviewTitle" tabindex="-1">Review before creating</h3><div id="combinedWizardReview"></div>
+    </section>
+    <div id="combinedRequestMessage" role="alert" aria-live="assertive"></div>
+    <footer class="combined-wizard-footer">
+      <button id="combinedWizardPrevious" type="button" hidden onclick="moveCombinedWizard(-1)">Previous step</button>
+      <button id="combinedWizardNext" class="primary" type="button" onclick="moveCombinedWizard(1)">Next: Processes &amp; data</button>
+      <button id="combinedWizardSubmit" class="primary" type="button" hidden onclick="submitCombinedRequest()">Create Request</button>
+    </footer></div>
   `;
+  combinedWizardStep = 1;
   document.querySelectorAll("#work .combined-process-panel").forEach((panel, processIndex) => {
     panel.querySelectorAll(".combined-item-check").forEach(input =>
       input.addEventListener("change", () =>
@@ -352,11 +377,7 @@ function previewCombinedProcessTemplate(processIndex) {
   });
 }
 
-async function submitCombinedRequest() {
-  const submitButton = document.querySelector(
-    '#work button[onclick="submitCombinedRequest()"]'
-  );
-  if (submitButton?.disabled) return;
+function collectCombinedRequestPayload() {
   const operatorIds = [...document.querySelectorAll(
     ".combined-operator-check:checked"
   )]
@@ -371,7 +392,7 @@ async function submitCombinedRequest() {
       `.combined-process-check[data-process-index="${processIndex}"]`
     );
     const items = collectCombinedProcessItems(processIndex);
-    if (!processCheck?.checked || !items.length) return null;
+    if (!processCheck?.checked) return null;
     return {
       processCode: process.ProcessCode,
       processName: process.ProcessName,
@@ -381,36 +402,40 @@ async function submitCombinedRequest() {
       items,
     };
   }).filter(Boolean);
-  if (!operatorIds.length || !build || !document.getElementById("combinedPriority")?.value || !processes.length) {
-    alert("Select a Build, Priority, at least one Operator, and one process with Data.");
-    return;
-  }
-  if (processes.some(process => process.items.some(item => !item.DataCode || !item.DataName))) {
-    alert("Every selected Data item needs a Data Code and Data Name.");
+  return {
+    packageCode: productData.package.PackageCode, productCode: productData.product.ProductCode,
+    productName: productData.product.ProductName,
+    groupName: document.getElementById("combinedGroupName")?.value.trim(),
+    build, priority: document.getElementById("combinedPriority")?.value,
+    assignedOperatorUserIds: operatorIds,
+    lotId: document.getElementById("combinedLot")?.value.trim(),
+    quantity: document.getElementById("combinedQty")?.value.trim(),
+    dueDate: document.getElementById("combinedDate")?.value,
+    note: document.getElementById("combinedNote")?.value.trim(), processes,
+  };
+}
+
+async function submitCombinedRequest() {
+  const submitButton = document.querySelector('#work button[onclick="submitCombinedRequest()"]');
+  if (submitButton?.disabled) return;
+  const payload = collectCombinedRequestPayload();
+  const error = combinedWizardError(3, payload);
+  if (error) {
+    const message = document.getElementById("combinedRequestMessage");
+    message.className = "system-message"; message.textContent = error;
     return;
   }
   if (submitButton) {
     submitButton.disabled = true;
     submitButton.textContent = "Submitting...";
   }
+  const previousButton = document.getElementById("combinedWizardPrevious");
+  if (previousButton) previousButton.disabled = true;
   try {
     const result = await fetchJson("/api/request-groups", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        packageCode: productData.package.PackageCode,
-        productCode: productData.product.ProductCode,
-        productName: productData.product.ProductName,
-        groupName: document.getElementById("combinedGroupName")?.value.trim(),
-        build,
-        priority: document.getElementById("combinedPriority")?.value,
-        assignedOperatorUserIds: operatorIds,
-        lotId: document.getElementById("combinedLot")?.value.trim(),
-        quantity: document.getElementById("combinedQty")?.value.trim(),
-        dueDate: document.getElementById("combinedDate")?.value,
-        note: document.getElementById("combinedNote")?.value.trim(),
-        processes,
-      }),
+      body: JSON.stringify(payload),
     });
     document.getElementById("combinedRequestMessage").innerHTML = "";
     if (submitButton) submitButton.textContent = "Request Submitted";
@@ -422,6 +447,7 @@ async function submitCombinedRequest() {
       submitButton.disabled = false;
       submitButton.textContent = "Submit Request";
     }
+    if (previousButton) previousButton.disabled = false;
   }
 }
 
@@ -429,24 +455,31 @@ async function listRequestGroups(
   status = "",
   button = null,
   dismissBadge = false,
-  selectedGroupId = null
+  selectedGroupId = null,
+  preserveFilters = false
 ) {
   if (typeof resetPreviewState === "function") resetPreviewState();
   navigationState.source = "request-list";
   navigationState.listStatus = status || "";
   requestHistorySelectedId = selectedGroupId;
-  if (selectedGroupId) requestHistoryFilters[status || ""] = {};
+  if (selectedGroupId && !preserveFilters) requestHistoryFilters[status || ""] = {};
   navOn(button, dismissBadge);
   const work = document.getElementById("work");
+  const listRequest = ++workspaceListSequence;
+  requestDetailSequence++;
+  const previousTable = preserveFilters ? work.querySelector(".request-history-table-wrap") : null;
+  const scroll = previousTable ? {top: previousTable.scrollTop, left: previousTable.scrollLeft} : null;
+  closeRequestDrawer();
   work.innerHTML = '<div class="empty">Loading combined requests...</div>';
   try {
     const query = status
       ? `?status=${encodeURIComponent(status)}`
       : "";
-    const groups = await fetchJson(
+    let groups = await fetchJson(
       `/api/request-groups${query}`,
       {cache: "no-store"}
     );
+    if (listRequest !== workspaceListSequence) return;
     const savedFilters = requestHistoryFilters[status || ""] || {};
     const productOptions = [...new Map(
       groups
@@ -470,12 +503,15 @@ async function listRequestGroups(
     work.innerHTML = `
       <div class="request-history-layout" id="requestHistoryLayout">
         <section class="request-history-browser" aria-label="Request history">
+          <div class="workspace-section-heading"><div><h2>Requests</h2><p class="muted">Search, open and update collection work.</p></div>
+            <button type="button" onclick="listRequestGroups(${J(status)}, findRequestListButton(${J(status)}), false, requestHistorySelectedId, true)">Refresh</button></div>
+          <div id="requestHistoryStats">${workspaceSummary(groups, savedFilters.quick, "filterRequestHistoryQuick")}</div>
           <div class="request-history-filters">
         <label>
-          Search request ID or name
+          Search request ID or name, product, lot or operator
           <input id="requestHistorySearch" type="search"
             value="${E(savedFilters.search || "")}"
-            placeholder="Enter request ID or request name" autocomplete="off">
+            placeholder="Request, product, lot or operator" autocomplete="off">
         </label>
         <label>
           Product
@@ -487,7 +523,7 @@ async function listRequestGroups(
             ${productOptions.map(option => `<option value="${E(option.value)}">${E(option.label)}</option>`).join("")}
           </datalist>
         </label>
-        <label>
+        <details class="request-extra-filters"><summary>More filters</summary><div class="form-grid"><label>
           Due from
           <input id="requestHistoryDueFrom" type="date"
             value="${E(savedFilters.dueFrom || "")}">
@@ -510,7 +546,16 @@ async function listRequestGroups(
         <label class="request-history-overdue-filter">
           <input id="requestHistoryOverdueOnly" type="checkbox"${savedFilters.overdueOnly ? " checked" : ""}>
           Overdue only
-        </label>
+        </label></div></details>
+        <label>Status<select id="requestHistoryStatus">
+          <option value="">All statuses</option>
+          ${["PENDING_REQUEST", "ASSIGNED", "PENDING_REVIEW", "REJECTED", "APPROVED", "CANCELLED"].map(value =>
+            `<option value="${value}"${savedFilters.status === value ? " selected" : ""}>${E(workflowStatusLabel(value))}</option>`).join("")}
+        </select></label>
+        <label>Sort<select id="requestHistorySort">
+          ${[["due", "Due date · earliest"], ["priority", "Priority · highest"], ["name", "Request name"]].map(([value, label]) =>
+            `<option value="${value}"${savedFilters.sort === value ? " selected" : ""}>${label}</option>`).join("")}
+        </select></label>
           </div>
           <div class="request-history-list-heading">
             <p id="requestHistorySummary" aria-live="polite"></p>
@@ -518,16 +563,15 @@ async function listRequestGroups(
           </div>
           <div id="requestHistoryResults"></div>
         </section>
-        <section id="requestHistoryDetail" class="request-history-detail"
-          aria-label="Request details" aria-live="polite">
-          <div class="empty">Select a request to view its details.</div>
-        </section>
+        <dialog id="requestDrawer" class="request-drawer" aria-labelledby="requestDrawerTitle">
+          <header class="request-drawer-heading"><h2 id="requestDrawerTitle">Request details</h2><button type="button" onclick="closeRequestDrawer()">Back to queue</button></header>
+          <div id="requestHistoryDetail" class="request-history-detail" aria-live="polite"><div class="empty">Select a request to view its details.</div></div>
+        </dialog>
       </div>
     `;
     const results = document.getElementById("requestHistoryResults");
     const summary = document.getElementById("requestHistorySummary");
     const clearButton = document.getElementById("requestHistoryClear");
-    const adminColumns = role === "admin";
     const filterInputs = [
       "requestHistorySearch",
       "requestHistoryProduct",
@@ -536,8 +580,12 @@ async function listRequestGroups(
       "requestHistoryOperator",
     ].map(id => document.getElementById(id));
     const overdueOnlyInput = document.getElementById("requestHistoryOverdueOnly");
-    let lastFilteredGroups = groups;
+    const statusInput = document.getElementById("requestHistoryStatus");
+    const sortInput = document.getElementById("requestHistorySort");
+    let quickFilter = savedFilters.quick || "";
     const renderGroups = () => {
+      const previousScroll = work.querySelector(".request-history-table-wrap");
+      const position = previousScroll ? {top: previousScroll.scrollTop, left: previousScroll.scrollLeft} : null;
       const [
         searchInput,
         productInput,
@@ -551,32 +599,10 @@ async function listRequestGroups(
       const dueFrom = dueFromInput.value;
       const dueTo = dueToInput.value;
       const overdueOnly = Boolean(overdueOnlyInput?.checked);
-      const filteredGroups = groups.filter(group => {
-        const searchableIds = [
-          group.group_id,
-          group.request_id,
-          ...(group.processes || []).map(process => process.request_id),
-        ];
-        const searchableNames = [
-          group.group_name,
-          ...(group.processes || []).map(process => process.process_name),
-        ];
-        const matchesSearch = !normalizedSearch
-          || [...searchableIds, ...searchableNames].some(value =>
-            String(value || "").toLowerCase().includes(normalizedSearch)
-          );
-        const product = `${group.product_code || ""} ${group.product_name || ""}`.toLowerCase();
-        const matchesProduct = !normalizedProduct || product.includes(normalizedProduct);
-        const dueDate = group.due_date || "";
-        const matchesDueDate = (!dueFrom && !dueTo)
-          || (dueDate && (!dueFrom || dueDate >= dueFrom) && (!dueTo || dueDate <= dueTo));
-        const operators = (group.assigned_operators || group.assigned_operator_name || "").toLowerCase();
-        const matchesOperator = !normalizedOperator || operators.includes(normalizedOperator);
-        const matchesOverdue = !overdueOnly
-          || requestOverdueDays(group.due_date, group.status) > 0;
-        return matchesSearch && matchesProduct && matchesDueDate && matchesOperator && matchesOverdue;
+      const filteredGroups = filterWorkspaceRequests(groups, {
+        search: normalizedSearch, product: normalizedProduct, operator: normalizedOperator,
+        dueFrom, dueTo, overdueOnly, status: statusInput.value, sort: sortInput.value, quick: quickFilter,
       });
-      lastFilteredGroups = filteredGroups;
       requestHistoryFilters[status || ""] = Object.fromEntries([
         ["search", searchInput.value],
         ["product", productInput.value],
@@ -584,60 +610,52 @@ async function listRequestGroups(
         ["dueTo", dueTo],
         ["operator", operatorInput.value],
         ["overdueOnly", overdueOnly],
+        ["status", statusInput.value], ["sort", sortInput.value], ["quick", quickFilter],
       ]);
       summary.textContent = `Showing ${filteredGroups.length} of ${groups.length} requests`;
-      results.innerHTML = filteredGroups.length
-        ? `<ul class="request-history-list" aria-label="Requests">
-            ${filteredGroups.map(group => {
-              const overdueDays = requestOverdueDays(group.due_date, group.status);
-              return `
-              <li>
-                <button type="button" class="request-history-row"
-                  data-group-id="${E(group.group_id)}"
-                  aria-pressed="${String(String(requestHistorySelectedId) === String(group.group_id))}"
-                  onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
-                  <span class="request-history-row-heading">
-                    <strong>${E(group.group_name || group.group_id)}</strong>
-                    <span class="tag">${E(workflowStatusLabel(group.status))}</span>
-                    ${overdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${overdueDays}d</span>` : ""}
-                  </span>
-                  <span class="request-history-row-id">${E(group.group_id)}</span>
-                  <span class="request-history-row-meta">
-                    ${E(group.product_name || group.product_code || "-")}
-                    · Due ${E(group.due_date || "No date")}
-                  </span>
-                  <span class="request-history-row-meta">
-                    Lot ${E(group.lot_id || "-")} · Build ${E(group.build || "-")}
-                    · ${E(group.priority || "-")} priority
-                  </span>
-                  <span class="request-history-row-meta">
-                    ${Number(group.process_count || 0)} process(es)
-                    ${group.is_single_request || role === "owner" ? "" : ` · Files ${Number(group.uploaded_process_count || 0)}/${Number(group.process_count || 0)}`}
-                    ${adminColumns
-                      ? ` · Owner ${E(group.created_by || "-")} · Operators ${E(group.assigned_operators || group.assigned_operator_name || "-")}`
-                      : ""}
-                  </span>
-                </button>
-              </li>
-            `;
-            }).join("")}
-          </ul>`
-        : `<div class="empty">No requests match these filters.</div>`;
+      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role);
+      const table = work.querySelector(".request-history-table-wrap");
+      if (table && position) { table.scrollTop = position.top; table.scrollLeft = position.left; }
     };
+    workspaceQuickFilterHandler = filter => {
+      quickFilter = quickFilter === filter ? "" : filter;
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick");
+      renderGroups();
+    };
+    workspaceReplaceRequest = group => {
+      if (listRequest !== workspaceListSequence || !work.isConnected) return;
+      const updated = {...group, approved_process_count: group.processes.filter(process => process.status === "APPROVED").length};
+      groups = groups.map(item => String(item.group_id) === String(group.group_id) ? {...item, ...updated} : item);
+      if (status) groups = groups.filter(item => item.status === status);
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick");
+      renderGroups();
+      if (scroll) {
+        const table = work.querySelector(".request-history-table-wrap");
+        if (table) { table.scrollTop = scroll.top; table.scrollLeft = scroll.left; }
+      }
+    };
+    initializeRequestDrawer(document.getElementById("requestDrawer"));
     filterInputs.forEach(input => input.addEventListener("input", renderGroups));
+    statusInput.addEventListener("change", renderGroups);
+    sortInput.addEventListener("change", renderGroups);
     overdueOnlyInput?.addEventListener("change", renderGroups);
     clearButton.addEventListener("click", () => {
       filterInputs.forEach(input => { input.value = ""; });
       if (overdueOnlyInput) overdueOnlyInput.checked = false;
+      statusInput.value = "";
+      sortInput.value = "due";
+      quickFilter = "";
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, "", "filterRequestHistoryQuick");
       renderGroups();
       filterInputs[0].focus();
     });
     renderGroups();
-    const initialGroupId = selectedGroupId || (lastFilteredGroups[0]?.group_id ?? null);
+    const initialGroupId = selectedGroupId;
     if (initialGroupId) {
       await openRequestGroup(initialGroupId, "requestHistoryDetail");
     }
   } catch (error) {
+    if (listRequest !== workspaceListSequence) return;
     work.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
   }
 }
@@ -657,9 +675,13 @@ async function openRequestGroup(groupId, targetId = null) {
   );
   const work = splitView ? detail : document.getElementById("work");
   if (!work) return;
+  const detailRequest = ++requestDetailSequence;
+  if (splitView) showRequestDrawer();
   work.innerHTML = '<div class="empty">Loading request details...</div>';
   try {
     const group = await fetchJson(`/api/request-groups/${encodeURIComponent(groupId)}`, {cache: "no-store"});
+    if (detailRequest !== requestDetailSequence || !work.isConnected) return;
+    if (splitView) workspaceReplaceRequest?.(group);
     group.processes = group.processes.map(process => ({
       ...process,
       requires_excel: process.requires_excel !== false
@@ -835,6 +857,7 @@ async function openRequestGroup(groupId, targetId = null) {
     checkProcessTemplateAvailability();
     updateCombinedSubmitButton();
   } catch (error) {
+    if (detailRequest !== requestDetailSequence) return;
     work.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
   }
 }
@@ -958,7 +981,7 @@ async function refreshRequestAfterManage(groupId) {
     const listButton = typeof findRequestListButton === "function"
       ? findRequestListButton(status)
       : null;
-    await listRequestGroups(status, listButton, false, groupId);
+    await listRequestGroups(status, listButton, false, groupId, true);
     return;
   }
   await openRequestGroup(groupId);

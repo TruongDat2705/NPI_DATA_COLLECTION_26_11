@@ -4,6 +4,9 @@ let ownerPackageRequest = 0;
 let ownerPackageSelection = "";
 
 function ownerCreate(button) {
+  workspaceListSequence++;
+  requestDetailSequence++;
+  closeRequestDrawer();
   navOn(button);
 
   document.getElementById(

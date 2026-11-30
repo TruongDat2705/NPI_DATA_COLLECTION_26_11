@@ -77,13 +77,72 @@ realtime. Đổi role chỉ thay đổi cách trình bày demo, không mô phỏ
 - Viewport 320, 768, 1024, 1440px: không tràn ngang toàn trang; bảng hẹp
   được cuộn trong vùng riêng. Không có kết luận WCAG đầy đủ.
 
-## Nếu triển khai thật
+## Triển khai vào app thật
 
-Chốt bố cục với người dùng trước, sau đó làm từng lát: dashboard/CTA,
-queue/detail, rồi form tạo request. Reuse API và helper hiện có, không
-copy script giả lập vào app. Giữ quyền role, unread badge, navigation state,
-validation workbook và semantics process-level. Cần cache version cho asset
-và kiểm thử role/accessibility thực tế trước release.
+Giao diện workspace đã được tích hợp vào source app; demo vẫn là tài liệu
+offline, không được dùng làm backend hay nguồn dữ liệu.
 
-Chưa có thay đổi vào giao diện production trong task này. Đóng gói/deploy
-phải theo [yêu cầu deployment](DEPLOYMENT_REQUIREMENTS.md).
+- Sidebar desktop, navigation cuộn ngang trên mobile; Requests mở danh sách
+  thay vì đưa Owner thẳng vào form tạo. My Profile hiện trực tiếp ở header.
+  Notifications, account menu, unread badge và quyền Admin giữ nguyên.
+- Overview đặt CTA theo role trước bốn KPI. KPI lấy từ toàn bộ response
+  `/api/request-groups`, không suy ra tổng từ action queue bị giới hạn.
+  Đây là **request có quyền xem**, không phải tất cả đều do người đang đăng
+  nhập tạo: scope Owner của API cũ được giữ nguyên. Action queue chỉ hiển thị
+  tối đa sáu việc quan trọng, kèm nút mở danh sách đầy đủ.
+- Bảng request tìm theo ID, process, product, lot, operator; giữ filter
+  product/operator/date/overdue và thêm status, sort due/priority/name.
+  Due date và lifecycle status là hai thông tin riêng.
+- Drawer dùng detail/upload/review/preview/timeline hiện có. Escape hoặc
+  Back to queue trả focus về request; mở/đóng giữ filter và scroll.
+  Refresh lịch/status giữ filter, detail mới cập nhật lại dòng và KPI;
+  response async cũ không được ghi đè lựa chọn mới.
+- Tạo request thật: details → process/data → confirmation. DOM các bước
+  được giữ để Previous không mất input, custom row hay lựa chọn Excel.
+  Validate từng bước, submit qua payload/API cũ, disable submit trong khi
+  gửi, giữ form và hiển thị lỗi nếu gửi thất bại. Draft chỉ tồn tại trong
+  wizard đang mở; rời form hoặc reload không lưu draft.
+- Profile gọn hơn, password thu trong một mục mở rộng. Non-Admin vẫn gửi
+  yêu cầu thay đổi và chờ duyệt; không dùng hành vi save sample của demo.
+
+### Contract và điểm mở rộng cho dev
+
+- `static/js/workspace-requests.js`: KPI, filter/sort/table và drawer state.
+- `static/js/combined-request-wizard.js`: step state, validation và confirmation.
+  Nạp sau `combined-requests.js`; payload/data collection vẫn ở module cũ.
+- Sections chính nằm dưới `#workspaceContent`; navigation không còn tìm
+  `.page > section`. Style workspace nằm trong layer cuối
+  `static/css/product-refresh.css`, scope riêng, không đổi layout Admin.
+- GET `/api/request-groups` thêm integer `approved_process_count`:
+  số child request có status `APPROVED`; standalone là 0 hoặc 1.
+  Không thay field cũ, quyền truy cập hay schema. **Upload không đồng nghĩa
+  với approved**. UI không giả định số approved khi backend chưa có field.
+- Đã publish [UI 1.0.2 và Backend 1.0.1](UI_RELEASE_1_0_2.md) lên SMB theo
+  yêu cầu tiếp theo. Chưa kích hoạt trên host. Vì có additive Backend change,
+  Admin phải update Backend trước rồi UI; không phát hành UI-only lên Backend
+  baseline rồi coi là đủ tính năng. Đọc compatibility bridge trong
+  [supervised updates](SUPERVISED_UPDATES.md) và
+  [yêu cầu deployment](DEPLOYMENT_REQUIREMENTS.md).
+
+### Kiểm tra implementation
+
+- Kết quả cuối: **180 Python tests + 54 Node tests passed**; mutation đổi
+  điều kiện review count làm hai test thất bại, đã restore điều kiện đúng.
+- Node tests: KPI/process-level review, search/filter/sort/escaping,
+  shell/script order, wizard validation, stale response, refresh giữ filter,
+  selection/template và preview/review/upload regression.
+- Python tests: approved counts của group hỗn hợp và standalone, request
+  creation/progress, cùng full regression suite.
+- Browser dùng SQLite/config/account test riêng: Owner tạo request qua ba
+  bước, Previous giữ input; Operator hoàn tất process không cần Excel;
+  Owner approve và bảng cập nhật Approved 1/1, giữ search. Profile Owner
+  vẫn pending/khóa field, tên tài khoản chưa đổi trước khi Admin duyệt.
+- Owner/Operator/Admin navigation, drawer/Escape/focus return, empty filter,
+  mở Admin console; viewport 320/768/1024/1440 không tràn ngang trang.
+  Workbook upload/analysis được kiểm tra bằng regression tests; không tuyên
+  bố đã audit WCAG đầy đủ hoặc kiểm tra production host.
+- Một lượt full suite gặp timing ở test supervisor
+  `test_schema_change_blocks_automatic_rollback`: test thấy state `blocked`
+  trong memory trước khi journal disk hoàn tất. Chạy riêng và full Python
+  sau khi dừng browser fixture đều pass. Không sửa updater hoặc nới assertion
+  trong task UI này.
