@@ -11,10 +11,10 @@
 <link rel="stylesheet" href="/static/css/product-refresh.css?v=2"></head>
 <body><div class="page"><div class="top"><div><h1>NPI Data Collection</h1></div><div class="user-area"><div id="notificationWidget" class="notification-widget"><button id="notificationButton" type="button" aria-expanded="false" aria-controls="notificationPanel">Notifications</button><section id="notificationPanel" class="notification-panel" hidden><div class="notification-panel-header"><b>Notifications</b><button type="button" onclick="markAllNotificationsRead()">Mark all read</button></div><div id="notificationList"></div></section></div><div class="account-menu"><button id="accountMenuButton" class="account-menu-trigger" type="button" aria-expanded="false" aria-controls="accountMenu"><span class="user-information"><b id="currentUserName">Loading user...</b><span id="currentUserRole" class="user-role"></span></span><span class="account-menu-chevron" aria-hidden="true"></span></button><div id="accountMenu" class="account-menu-panel" hidden><button id="userManagementButton" class="account-menu-action hide" type="button" onclick="location.href='/admin'">Admin Console <span id="userManagementCount" class="count-badge" hidden>0</span></button><button id="profileButton" class="account-menu-action" type="button" onclick="openProfileDialog()">My Profile</button><button id="logoutButton" class="account-menu-action" type="button" onclick="signOut()">Log Out</button></div></div></div></div>
 <nav class="tabs" id="mainNavigation" aria-label="Main navigation"><button id="roleDashboardTab" class="on" type="button" aria-current="page" aria-controls="dashboard" onclick="mainTab('dashboard',this);loadRoleDashboard()">Dashboard</button><button id="requirementTab" type="button" aria-controls="requirement" onclick="mainTab('requirement',this)">Data Requirements</button><button id="workflowTab" type="button" aria-controls="workflow" onclick="mainTab('workflow',this)">Requests</button><button id="requestTicketButton" class="hide" type="button" onclick="openRequestTicketDialog()">Request Ticket <span id="myTicketsTabCount" class="count-badge" hidden>0</span></button></nav>
-<dialog id="requestTicketDialog" style="width:min(680px,94vw);max-height:85vh;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
+<dialog id="requestTicketDialog" aria-labelledby="requestTicketDialogTitle" style="width:min(680px,94vw);max-height:85vh;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
   <form id="requestTicketForm">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-      <h2 style="margin:0">Request Ticket for Admin</h2>
+      <h2 id="requestTicketDialogTitle" style="margin:0">Request Ticket for Admin</h2>
       <button type="button" onclick="closeRequestTicketDialog()">Close</button>
     </div>
     <p class="muted">Send a request or question to the Administrators.</p>
@@ -28,16 +28,16 @@
       <input id="ticketAttachments" type="file" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,.doc,.docx,.ppt,.pptx">
     </label>
     <ul id="ticketAttachmentList" class="ticket-attachment-selection" aria-live="polite"></ul>
-    <div id="ticketFormMessage" class="hide"></div>
+    <div id="ticketFormMessage" class="hide" role="status"></div>
     <div class="actions"><button class="primary" type="submit">Send Ticket</button></div>
   </form>
   <hr>
   <h3>My Request Tickets</h3>
   <div id="myTicketList"><div class="empty">Loading tickets...</div></div>
 </dialog>
-<dialog id="profileDialog" style="width:min(680px,94vw);max-height:85vh;overflow:auto;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
+<dialog id="profileDialog" aria-labelledby="profileDialogTitle" style="width:min(680px,94vw);max-height:85vh;overflow:auto;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-    <h2 style="margin:0">My Profile</h2>
+    <h2 id="profileDialogTitle" style="margin:0">My Profile</h2>
     <button type="button" onclick="document.getElementById('profileDialog').close()">Close</button>
   </div>
   <form id="profileChangeForm">
@@ -50,7 +50,7 @@
     <label style="display:flex;flex-direction:column;gap:6px;margin:12px 0">Email
       <input id="profileEmail" type="email" maxlength="254" required>
     </label>
-    <div id="profileFeedback" class="hide"></div>
+    <div id="profileFeedback" class="hide" role="status"></div>
     <div class="actions">
       <button id="cancelAccountChangeButton" class="hide" type="button" onclick="cancelAccountChangeRequest()">Cancel Pending Request</button>
       <button id="deleteOwnAccountButton" type="button" onclick="deleteOwnAccount()">Request Account Deletion</button>
@@ -69,14 +69,14 @@
     <label style="display:flex;flex-direction:column;gap:6px;margin:12px 0">Confirm New Password
       <input id="confirmNewPassword" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
     </label>
-    <div id="passwordChangeFeedback" class="hide"></div>
+    <div id="passwordChangeFeedback" class="hide" role="status"></div>
     <div class="actions">
       <button class="primary" type="submit">Change Password</button>
     </div>
   </form>
 </dialog>
 <section id="dashboard"><div class="panel"><div id="roleDashboard"></div></div></section>
-<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" value="AHPM4_SIC" placeholder="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button onclick="reqSearch()">Search</button></div><div id="ro"></div></div></section>
+<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" value="AHPM4_SIC" placeholder="Product Code or Name" aria-label="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button onclick="reqSearch()">Search</button></div><div id="ro"></div></div></section>
 <section id="workflow" class="hide"><div class="panel"><div class="sub" id="roleNav"></div><div id="work"></div></div></section>
 </div>
 <script src="/static/js/index-state.js"></script>

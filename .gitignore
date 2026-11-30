@@ -7,6 +7,8 @@ __pycache__/
 # Local application data and uploaded files
 /data/npi_requests.db-shm
 /data/npi_requests.db-wal
+/data/secret_key.txt
+/wheels/
 /storage/process_documents/
 /storage/submissions/
 /storage/ticket_attachments/
@@ -18,3 +20,6 @@ __pycache__/
 /src-tauri/target/
 /release/
 ~$*
+/python_portable/
+/get-pip.py
+/python-3.*-embed-amd64.zip
