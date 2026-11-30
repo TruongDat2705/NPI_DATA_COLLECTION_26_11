@@ -55,13 +55,16 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for architecture and
 for the release contract. These instructions apply to human developers as
 well as AI-assisted changes.
 
-**Available now:** startup script and database/config/storage backup,
-verification, and restore utilities.
-**Not implemented yet:** authoritative release version source, server-release
-ZIP builder, ZIP updater, automatic rollback, deployed-version verification,
-or automatic restart service. Do not advertise a one-click ZIP update until
-these tools exist and have been tested. `NPI_App.zip` is a desktop CLIENT
-bundle, not a server update package.
+**Available now:** startup script, data backup/verification/restore utilities,
+and [SMB release workflow](SMB_RELEASES.md): versioned code ZIP builder,
+validated local staging and a foreground host launcher with release header.
+Typed UI/Backend format-2 build/stage/host-compatibility checks plus
+[supervised Admin updates](SUPERVISED_UPDATES.md) are available. Adopt a
+reviewed baseline once on the host before using the web console.
+**Not implemented:** automatic migrations, database restore, dependency upgrades,
+automatic latest-version deployment or restart service. Use the SMB runbook for compatible
+releases; the manual procedure below is an alternative, not the ZIP updater.
+`NPI_App.zip` is a desktop CLIENT bundle, not a server update package.
 
 1. Develop in a separate checkout. When several developers contribute, use
    individual Git branches and review changes before release. Do not edit
@@ -73,7 +76,7 @@ bundle, not a server update package.
    the current batch launcher manages its database and key relative to its
    own folder, so it is not an external-runtime-root updater.
 3. For a requested release, choose an unused `MAJOR.MINOR.PATCH` version.
-   The future builder must produce `release\NPI-v<version>.zip` from an
+   The release builder produces `release\NPI-v<version>.zip` from an
    explicit code allowlist, with a manifest, release notes, file hashes,
    ZIP SHA-256, tested Python/dependency versions, migration requirements,
    and exact update/rollback commands. Exclude runtime state and secrets.

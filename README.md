@@ -19,7 +19,8 @@ Xem [hướng dẫn chạy server](docs/PROJECT_GUIDE.md#server-deployment).
 ## Developer handoff and release procedure
 
 Xem [quy trình cập nhật](docs/PROJECT_GUIDE.md#developer-handoff-and-release-procedure).
-Hiện chưa có builder ZIP server hoặc updater ZIP tự động.
+Có [workflow release qua SMB](docs/SMB_RELEASES.md): build ZIP, stage local,
+chọn version chạy với dữ liệu local cố định. Chưa tự migrate/rollback.
 
 Các lệnh trong tài liệu chạy từ project root. Không ghi đè dữ liệu và secret
 trên server bằng bản sao từ máy dev.

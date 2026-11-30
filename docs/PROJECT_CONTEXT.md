@@ -55,10 +55,15 @@ không nói rõ cần thay đổi.
 - Dev/AI phải đọc [quy trình release và cập nhật](PROJECT_GUIDE.md#developer-handoff-and-release-procedure)
   và [yêu cầu deployment](DEPLOYMENT_REQUIREMENTS.md)
   trước khi đóng gói hoặc thay đổi triển khai.
-- Đã có startup script và `scripts/backup_data.py` để backup/verify/restore.
-  **Chưa có** nguồn version release chính thức, builder ZIP server,
-  updater ZIP, rollback tự động, kiểm tra version đang chạy hay service.
-  Rule là yêu cầu cho công cụ tương lai, không phải tính năng đã hoàn tất.
+- Đã có startup script, backup/verify/restore và [quy trình SMB release](SMB_RELEASES.md):
+  builder ZIP theo version, stage code về local, launcher dùng runtime root
+  cố định và header kiểm tra release. Chưa có migration, database restore,
+  dependency upgrade tự động hay service. Không dùng SQLite WAL trên SMB.
+- Đã có `build-typed`/`stage-typed`/`check-typed-pair` cho UI/Backend riêng.
+  Đã có [supervisor và Updates trên Admin](SUPERVISED_UPDATES.md), backup trước
+  activation và phục hồi code tương thích. Cần adoption một lần trên host,
+  console giữ mở; không tự khởi động sau reboot hoặc restore DB.
+  Không dùng format-1 launcher để chạy typed package.
 - Mục tiêu phát hành: ZIP code theo version, manifest/checksum, kiểm thử,
   backup nhất quán trước cập nhật, downtime có thông báo và rollback tương
   thích schema. `NPI_App.zip` là client desktop, không phải ZIP cập nhật server.
@@ -74,6 +79,8 @@ không nói rõ cần thay đổi.
 |---|---|
 | `server.py` | Tạo Flask app và khởi động Waitress. |
 | `deploy_server.bat` | Chuẩn bị Python/dependencies và chạy server LAN; chưa phải updater ZIP. |
+| `scripts/release_app.py`, `run_smb_release.bat` | Build/stage/run version từ SMB, DB/config/storage giữ ở runtime local. |
+| `scripts/host_supervisor.py`, `run_supervised_host.bat` | Adopt UI/Backend baseline; Admin check/update, drain/backup/restart và phục hồi code tương thích. |
 | `.github/instructions/deployment.instructions.md` | Rule version, đóng gói, bảo toàn dữ liệu, kiểm thử và rollback. |
 | `docs/` | Nguồn tài liệu chung cho dev và AI; bắt đầu tại `docs/README.md`. |
 | `app/__init__.py` | App factory, cấu hình, khởi tạo và đăng ký blueprints. |

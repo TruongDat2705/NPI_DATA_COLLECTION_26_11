@@ -11,12 +11,19 @@ and AI assistants. Paths and commands refer to the project root.
 - Read [server deployment documentation](PROJECT_GUIDE.md#server-deployment) and the actual scripts before acting. `deploy_server.bat` currently prepares Python and starts the app; it is NOT a ZIP updater, rollback tool, Windows service, or automatic restart mechanism.
 - Follow the shared [developer release runbook](PROJECT_GUIDE.md#developer-handoff-and-release-procedure); keep it and [project context](PROJECT_CONTEXT.md) consistent when deployment behavior changes.
 - These instructions describe release requirements, not implemented capabilities. Implement and verify missing tooling before claiming a one-click ZIP update works.
+- The manual [SMB workflow](SMB_RELEASES.md) builds/stages code and starts an operator-reviewed compatible release with local runtime data. The [supervised workflow](SUPERVISED_UPDATES.md) adds Admin activation and compatible code recovery, not automatic migrations, dependency upgrades or database restore.
 
 ## Version and release package
 
 - Create releases only when requested, not after every edit. Reuse existing version conventions; otherwise establish one authoritative version source using `MAJOR.MINOR.PATCH`.
 - Use PATCH for backward-compatible fixes, MINOR for backward-compatible features, and MAJOR for breaking changes. Never overwrite an already released version.
 - Produce `release\NPI-v<version>.zip` with release notes, a manifest, and exact update instructions. Record version, source revision and any uncommitted changes included, tested Python version, dependency requirements, migration requirements, and packaged file hashes. Provide the ZIP SHA-256 alongside the package.
+- Typed format-2 preparation additionally produces `release\NPI-ui-v<version>.zip`
+  or `release\NPI-backend-v<version>.zip` with separate exact counterpart
+  compatibility. Follow [typed package instructions](SMB_RELEASES.md#package-uibackend-riêng-và-update-qua-admin-web)
+  and [supervised host adoption](SUPERVISED_UPDATES.md). Build/stage/check and
+  supervised Admin activation are implemented; installation on the real host
+  remains an operator action. Do not use the manual format-1 launcher for typed ZIPs.
 - Build from an explicit code-file allowlist after inspecting runtime imports and assets. Never recursively ZIP the entire workspace or assume Git-tracked files are safe to ship.
 - Exclude live `data\`, `storage\`, `config\`, databases and WAL/SHM files, secrets, credentials, logs, backups, `.git`, caches, `.venv`, and `python_portable`.
 - Any required new configuration defaults must be packaged separately and applied non-destructively. Include offline dependencies only when needed, matching the server's Python version, architecture, and pinned requirements.

@@ -23,13 +23,21 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Backup, verify và recovery drill | [Backup commands](PROJECT_GUIDE.md#backup-commands-on-the-current-portable-deployment) |
 | Chính sách dữ liệu và file upload | [Retention and backups](PROJECT_GUIDE.md#submission-retention-and-backups) |
 | Các kiểm thử sẵn có | [Regression tests](PROJECT_GUIDE.md#regression-tests) |
+| Audit UX và demo cải tiến giao diện | [UI audit](UI_AUDIT.md), [HTML demo](demos/workspace-demo.html) |
+| Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
+| Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
+| Kế hoạch triển khai Admin web update | [Plan](tasks/plan.md), [task checklist](tasks/todo.md) |
 
 ## Trạng thái triển khai
 
 - Production: `http://10.240.31.112:9172/`; cổng cố định `9172`.
 - Đã có launcher server và utility backup/verify/restore.
-- Chưa có builder ZIP server, updater ZIP, rollback tự động, nguồn version
-  release chính thức hoặc service tự restart.
+- Đã có builder ZIP theo version, stage từ SMB về local và launcher dùng
+  runtime cố định; xem [giới hạn và quy trình](SMB_RELEASES.md).
+- Đã có gói UI/Backend riêng: build/stage/check compatibility.
+  Supervisor và Updates trên Admin đã kiểm thử local; cần setup/adopt trên host.
+- Đã có backup và phục hồi code tương thích; không restore DB tự động.
+- Chưa có migration/dependency upgrade tự động hoặc service/reboot autostart.
 - Yêu cầu trong tài liệu không có nghĩa là mọi công cụ đã được triển khai.
 - Không đưa database, file upload, tài khoản hay secret từ máy dev lên server.
 
