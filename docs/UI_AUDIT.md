@@ -20,7 +20,9 @@ confirmed no page overflow, no welcome border, actions inside the header,
 desktop right alignment and four real zero-state KPI cards for every role.
 Owner screenshot checked after the fix. Existing font inheritance resolved
 to Segoe UI/Arial, so no speculative font replacement was made.
-This correction is source-only; published immutable UI 1.0.2 is unchanged.
+This correction was subsequently published in
+[UI 1.0.3 / Backend 1.0.2](UI_RELEASE_1_0_3.md) with an offline pair-upgrade
+bundle. Published immutable UI 1.0.2 is unchanged; host activation is manual.
 
 ## Phạm vi và giới hạn
 

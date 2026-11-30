@@ -25,6 +25,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Các kiểm thử sẵn có | [Regression tests](PROJECT_GUIDE.md#regression-tests) |
 | Audit UX, workspace thật và demo tham chiếu | [UI audit và implementation](UI_AUDIT.md), [HTML demo](demos/workspace-demo.html) |
 | Cập nhật workspace qua SMB (Backend trước, UI sau) | [UI 1.0.2 / Backend 1.0.1](UI_RELEASE_1_0_2.md) |
+| Vá bố cục dashboard, nâng cấp cặp version trên host | [UI 1.0.3 / Backend 1.0.2](UI_RELEASE_1_0_3.md) |
 | Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
 | Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
 | Check update bị timeout SMB trên host | [Bản vá host, backup và hoàn tác](HOST_SMB_FIX.md) |

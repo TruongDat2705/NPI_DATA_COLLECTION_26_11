@@ -8,6 +8,11 @@ was performed by the operator, not independently inspected by the agent.
 
 ## What runs where
 
+The dashboard hotfix uses a one-time
+[offline UI 1.0.3 / Backend 1.0.2 pair upgrade](UI_RELEASE_1_0_3.md).
+The old pair's exact mutual declarations block either independent next
+version. Do not overwrite old packages or edit cached manifests to bypass it.
+
 If SMB checks intermittently fail on the host, see the separate
 [existing-host timeout patch](HOST_SMB_FIX.md). This is stable tooling, so a
 Backend ZIP alone cannot install the fix.
