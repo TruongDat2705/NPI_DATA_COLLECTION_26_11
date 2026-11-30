@@ -125,6 +125,22 @@ class SupervisorProcessTests(unittest.TestCase):
                                    "Fixture", "Fixture tests", "fixture", compatible,
                                    source_revision="fixture")
 
+    def test_slow_share_gets_sixty_seconds_and_failure_clears_previous_catalog(self):
+        supervisor = Supervisor(self.runtime)
+        result = {"packages": [{"type": "ui", "version": "1.0.0"}]}
+        with patch("scripts.host_supervisor.catalog", return_value=result) as reader:
+            self.assertEqual(supervisor.handle({"operation": "check"}), result)
+            self.assertEqual(reader.call_args.kwargs["timeout"], 60)
+        for error in (TimeoutError("Release share operation timed out."),
+                      ValueError("[WinError 3] missing share path")):
+            supervisor.catalog = result["packages"]
+            with patch("scripts.host_supervisor.catalog", side_effect=error):
+                response = supervisor.handle({"operation": "check"})
+            self.assertTrue(response["error"])
+            self.assertIn("SMB", response["message"])
+            self.assertIn(str(error), response["message"])
+            self.assertEqual(supervisor.catalog, [])
+
     def _start_supervisor(self):
         supervisor = Supervisor(self.runtime)
         errors = []
@@ -329,8 +345,11 @@ class SupervisorProcessTests(unittest.TestCase):
         supervisor, errors = self._start_supervisor()
         pid = supervisor.process.pid
         supervisor.data["share"] = str(self.root / "missing-share")
-        with self.assertRaises(ValueError):
-            request_at(supervisor.control.address, supervisor.control.key, {"operation": "check"})
+        unavailable = request_at(supervisor.control.address, supervisor.control.key,
+                                 {"operation": "check"})
+        self.assertTrue(unavailable["error"])
+        self.assertIn("missing-share", unavailable["message"])
+        self.assertIn("SMB", unavailable["message"])
         supervisor.data["share"] = str(self.share)
         package.write_bytes(b"corrupt")
         result = request_at(supervisor.control.address, supervisor.control.key,

@@ -8,6 +8,10 @@ was performed by the operator, not independently inspected by the agent.
 
 ## What runs where
 
+If SMB checks intermittently fail on the host, see the separate
+[existing-host timeout patch](HOST_SMB_FIX.md). This is stable tooling, so a
+Backend ZIP alone cannot install the fix.
+
 - SMB holds published UI/Backend ZIPs and adjacent checksums:
   `\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases`.
 - The host keeps Python, supervisor, release cache, update state, backups,
@@ -46,6 +50,15 @@ was performed by the operator, not independently inspected by the agent.
   User reported acceptance; host's exact install directory is not recorded.
 
 ### How to continue without blocking the next update
+
+**Workspace publication, 2026-11-30:** Backend `1.0.1` and UI `1.0.2` are now
+on SMB, verified on the delivered portable host with disposable data.
+The original Backend `1.0.0` was also copied unchanged from the full-host ZIP
+for web-selectable rollback. Old UI `1.0.1` was not overwritten.
+Update Backend first, then UI; recover old UI first, then old Backend.
+See [workspace release notes/checksums](UI_RELEASE_1_0_2.md).
+Publication is not activation: the latest operator-confirmed live pair is
+still UI `1.0.1` / Backend `1.0.0` until the host Admin confirms otherwise.
 
 Compatibility is **mutual and exact**, not a semantic-version range:
 the current UI must allow the candidate Backend, and the current Backend

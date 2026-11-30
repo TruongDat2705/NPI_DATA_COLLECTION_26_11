@@ -106,6 +106,16 @@ class AdminUpdateTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/admin/updates/check", json={},
                                           headers={"X-CSRF-Token": token}).json, {"packages": []})
 
+    def test_share_failure_message_reaches_admin_without_fake_package_success(self):
+        token = self.token()
+        self.provider.return_value = {
+            "error": True, "message": "SMB release check failed (limit 60s): share unavailable"}
+        response = self.client.post("/api/admin/updates/check", json={},
+                                    headers={"X-CSRF-Token": token})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json["message"], self.provider.return_value["message"])
+        self.assertNotIn("packages", response.json)
+
 
 if __name__ == "__main__":
     unittest.main()

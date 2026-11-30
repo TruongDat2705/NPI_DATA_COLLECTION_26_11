@@ -15,6 +15,8 @@ from multiprocessing.connection import AuthenticationError, Client, Listener
 
 MAX_MESSAGE = 65536
 _TIMEOUT = 10
+RELEASE_SHARE_TIMEOUT = 60
+RELEASE_CHECK_CONTROL_TIMEOUT = RELEASE_SHARE_TIMEOUT + 10
 _FAMILY = "AF_PIPE" if os.name == "nt" else "AF_UNIX"
 _CLIENT_SLOTS = threading.BoundedSemaphore(16)
 
@@ -195,6 +197,9 @@ def request_at(address, key, message, timeout=10):
 
 
 def request_control(message, timeout=10):
+    """Checks use a fixed SMB budget; other requests retain their caller deadline."""
+    if message == {"operation": "check"} and timeout > 0:
+        timeout = RELEASE_CHECK_CONTROL_TIMEOUT
     return request_at(os.environ.get("NPI_CONTROL_PIPE", ""),
                       os.environ.get("NPI_CONTROL_KEY", ""), message, timeout)
 

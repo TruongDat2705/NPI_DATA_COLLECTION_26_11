@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -21,13 +22,14 @@ if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
 from scripts.release_app import HASH_PATTERN, check_version, digest, local_path, validate_runtime
-from src.host_control import ControlServer, request_at
+from src.host_control import ControlServer, RELEASE_SHARE_TIMEOUT, request_at
 from src.release_packages import check_host_pair, read_typed_directory
 from src.web_update_engine import (backup_runtime, catalog, compose,
                                    database_schema_digest, protect_path, stage)
 
 
 DEFAULT_SHARE = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
+logger = logging.getLogger(__name__)
 TERMINAL = {"succeeded", "rolled_back", "failed", "blocked"}
 DRAIN_TIMEOUT = 60
 CHILD_BOOTSTRAP = (
@@ -322,8 +324,18 @@ class Supervisor:
                 return {"job": self._public_job(job)}
         if operation == "check" and set(message) == {"operation"}:
             active = self.data["active"]
-            result = catalog(self.data["share"], active["uiDirectory"],
-                             active["backendDirectory"], self.data["schemaId"], timeout=8)
+            try:
+                result = catalog(self.data["share"], active["uiDirectory"],
+                                 active["backendDirectory"], self.data["schemaId"],
+                                 timeout=RELEASE_SHARE_TIMEOUT)
+            except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+                logger.error("SMB release check failed for %s: %s", self.data["share"], error)
+                with self.state.lock:
+                    self.catalog = []
+                return {"error": True, "message": (
+                    f"SMB release check failed (limit {RELEASE_SHARE_TIMEOUT}s): {error}. "
+                    "Check access to the release share on the host using the account "
+                    "running start_host.bat, then retry. No update was applied.")}
             with self.state.lock:
                 self.catalog = result["packages"]
             return result
@@ -388,7 +400,8 @@ class Supervisor:
         try:
             self._job(job_id, "staging", "Validating and staging release.")
             selected = stage(self.data["share"], self.state.directory / "cache",
-                             job["type"], job["version"], job["intent"]["checksum"])
+                             job["type"], job["version"], job["intent"]["checksum"],
+                             timeout=RELEASE_SHARE_TIMEOUT)
             if self.stop_event.is_set():
                 raise RuntimeError("Supervisor is stopping; update cancelled before downtime.")
             ui = selected if job["type"] == "ui" else old["uiDirectory"]
