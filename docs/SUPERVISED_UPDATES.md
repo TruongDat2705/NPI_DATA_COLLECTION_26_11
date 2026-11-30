@@ -1,7 +1,9 @@
 # Admin web updates: developer and host runbook
 
 Status: Implemented and verified locally on Windows with disposable data.
-Not installed on the production host or published as a production SMB release.
+Fresh offline host ZIP delivered; UI 1.0.1 published to SMB. On 2026-11-30
+the user confirmed the update test worked. Actual production installation
+was performed by the operator, not independently inspected by the agent.
 [Specification](WEB_UPDATE_SPEC.md) · [Plan and task progress](tasks/todo.md).
 
 ## What runs where
@@ -16,6 +18,87 @@ Not installed on the production host or published as a production SMB release.
   not a service; closing the console/signing out/rebooting stops recovery.
 - The existing unsupervised/manual launcher remains supported, but web
   updates require explicit baseline adoption and supervised startup.
+
+## Developer handoff: 2026-11-30
+
+### Delivered state and evidence
+
+- Full install artifact: `NPI-host-fresh-v1.0.0.zip`, source `d059913`,
+  SHA-256 `53d45408eeaa15cbdd1c041d7b8838dabe6cddcca3d98acd95c98f17d1703a8d`.
+  It contains portable Python 3.11.9 x64, server dependencies, stable tooling
+  and paired UI/Backend baseline. It deliberately contains no old database,
+  accounts, secret, configuration/templates or uploads.
+- The user chose a fresh installation, not migration of old data. The batch
+  asks for `NEW` and a new Admin account; subsequent starts reuse adopted
+  state. Do not rerun fresh setup or delete source/runtime to install patches.
+  See [fresh installation](FRESH_HOST_INSTALL.md).
+- UI patch `1.0.1` adds the version badge on all four entry pages, without
+  Backend/schema changes. Published ZIP and checksum are on the approved SMB
+  share. [Release identity and test details](UI_RELEASE_1_0_1.md).
+- Expected active pair after the accepted test: UI `1.0.1`, Backend `1.0.0`,
+  schema ID `npi-fresh-baseline-1`. Ask the operator/check live Updates before
+  future releases; do not infer production state from a dev checkout.
+- Full host implementation: 178 Python tests and 40 JavaScript tests passed.
+  Subsequent UI patch: all 46 JavaScript tests and 31 focused Python update
+  tests passed. Real disposable baseline update retained accounts, uploads
+  and secret, verified the generated backup, and stopped gracefully.
+  Browser checked all four pages at 320/768/1024/1440 without overflow.
+  User reported acceptance; host's exact install directory is not recorded.
+
+### How to continue without blocking the next update
+
+Compatibility is **mutual and exact**, not a semantic-version range:
+the current UI must allow the candidate Backend, and the current Backend
+must allow the candidate UI. Every published ZIP is immutable.
+
+- Baseline Backend `1.0.0` allows UI `1.0.0` and `1.0.1` only.
+  Therefore publishing UI `1.0.2` alone will be incompatible with that Backend.
+- Active UI `1.0.1` allows Backend `1.0.0` and `1.0.1`.
+  A reviewed Backend `1.0.1` can be used as the next compatibility bridge:
+  declare support for active UI `1.0.1` and planned UI `1.0.2`, review/test
+  those pairs, then update Backend first. A subsequent UI `1.0.2` must
+  explicitly allow Backend `1.0.1`. These are planning examples, not built
+  releases or permission to publish untested future code.
+- Future slots do not prove schema/API compatibility. Before publication,
+  inspect the live pair, existing immutable manifests and source behavior,
+  run `check-typed-pair` and functional tests for each actual pair being shipped.
+- UI changes use `build-typed --type ui`; Backend Python changes use
+  `--type backend`. Keep Python/dependency pins and schema ID unchanged for
+  this web workflow. Dependency/schema/config migrations need a separately
+  reviewed manual procedure and backups.
+- Build locally, record real notes/tests/revision, verify/stage locally.
+  Publish a complete ZIP via a unique temporary name, verify its hash,
+  rename without overwrite, then publish its checksum last. Re-read using
+  the catalog. Never silently replace a previously published version.
+- Publishing does not activate production. The Admin explicitly checks,
+  selects, confirms and verifies the persisted outcome/actual versions.
+
+### Implementation pitfalls worth retaining
+
+- Stable supervisor/control/release/runtime-gate helpers are excluded from
+  Backend ZIPs. Changing them requires a separate host-tooling deployment;
+  publishing only a Backend ZIP cannot update those helpers.
+- Fresh bootstrap sets `NPI_APP_ROOT` before importing database/app modules.
+  It initializes the normal app schema before adoption. Confirmation and
+  Admin/getpass run in one process to avoid buffered stdin loss.
+- The fresh launcher runs supervisor in-process after adoption, so console
+  stop waits for drain/child shutdown rather than leaving a wrapper's child.
+  Preserve this ownership; tests cover it.
+- Runtime/state uses absolute adopted paths. Do not move/rename the extracted
+  folder afterwards or copy dev `.npi-supervisor` state to the host.
+- Version badge uses the loaded script's `ui` query and HEAD `/login` response
+  headers, not a hardcoded release string or current checkout version. It
+  warns when the host UI differs from this loaded page; Backend is a snapshot
+  at page load. Ordinary dev is explicitly unversioned.
+- Shared `product-refresh.css` remains the final stylesheet. Versioned shell
+  HTML ignores conditional/range headers to avoid stale partial metadata.
+- Checksums are corruption checks, not publisher signatures. Only trusted
+  devs write SMB; the host user needs read access, ordinary users need browser
+  access only. LAN HTTP remains unencrypted.
+- Keep old host folders/backups private. Do not commit local SQLite,
+  secrets, runtime/config/uploads, portable environment or generated ZIPs.
+  Local Git commits and SMB artifacts are separate deliverables; verify
+  remote Git state explicitly when push is requested.
 
 ## One-time host adoption
 

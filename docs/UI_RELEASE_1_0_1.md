@@ -1,5 +1,15 @@
 # UI 1.0.1: version badge and update test
 
+## Delivery status: 2026-11-30
+
+Published to SMB and read back through the actual catalog as compatible with
+the delivered baseline. SHA-256:
+`8034801818a364ffcbb9b47c7b87e12b8b4abe0b9979506a6053815fddc8d61d`.
+Source commit: `7a4b395`. On 2026-11-30 the user confirmed the update test
+worked. This is operator-reported acceptance, not an independent production
+inspection by the agent. Do not overwrite this ZIP or checksum.
+Next developer: read [handoff notes](SUPERVISED_UPDATES.md#developer-handoff-2026-11-30).
+
 ## Added
 
 - A compact version badge under the title on Login, Register, Application and

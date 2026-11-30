@@ -37,7 +37,9 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 - Đã có builder ZIP theo version, stage từ SMB về local và launcher dùng
   runtime cố định; xem [giới hạn và quy trình](SMB_RELEASES.md).
 - Đã có gói UI/Backend riêng: build/stage/check compatibility.
-  Supervisor và Updates trên Admin đã kiểm thử local; cần setup/adopt trên host.
+  Full ZIP offline và batch setup đã có; người dùng xác nhận update thử
+  thành công ngày 2026-11-30. Gói UI `1.0.1` đã publish lên SMB.
+  Xem [bàn giao dev tiếp theo](SUPERVISED_UPDATES.md#developer-handoff-2026-11-30).
 - Đã có backup và phục hồi code tương thích; không restore DB tự động.
 - Chưa có migration/dependency upgrade tự động hoặc service/reboot autostart.
 - Yêu cầu trong tài liệu không có nghĩa là mọi công cụ đã được triển khai.

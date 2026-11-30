@@ -45,10 +45,18 @@ không nói rõ cần thay đổi.
 
 ### Triển khai và bàn giao cho dev
 
-- Server hiện tại: `http://10.240.31.112:9172/`, source tại
-  `C:\Users\zbrzyy\NPI\NPI_DATA_COLLECTION`. Chạy từ thư mục đó bằng
-  `.\deploy_server.bat 10.240.31.112 9172`; giữ cửa sổ mở. Chưa có service
-  tự khởi động lại sau reboot. Không tự đổi cổng production.
+- Server: `http://10.240.31.112:9172/`. Deployment cũ tại
+  `C:\Users\zbrzyy\NPI\NPI_DATA_COLLECTION` dùng `deploy_server.bat`.
+  Deployment mới dùng full ZIP offline, `start_host.bat` và runtime riêng;
+  không suy đoán thư mục giải nén thực tế trên host.
+  Giữ console mở; chưa có service/autostart sau reboot. Không tự đổi cổng.
+- **Bàn giao 2026-11-30:** người dùng chọn cài mới hoàn toàn và xác nhận
+  thử update thành công. Baseline UI/Backend `1.0.0`; gói UI `1.0.1` có
+  nhãn version đã publish lên SMB. Pair mục tiêu sau update:
+  **UI `1.0.1` / Backend `1.0.0`**. Đây là xác nhận của người dùng,
+  không phải agent đăng nhập kiểm tra trực tiếp production.
+  Đọc [ghi chú phát triển tiếp](SUPERVISED_UPDATES.md#developer-handoff-2026-11-30)
+  và [release UI 1.0.1](UI_RELEASE_1_0_1.md) trước khi tạo version mới.
 - Operator không có quyền admin. Script dùng Python có sẵn hoặc Python
   portable; không copy `.venv` từ máy dev. Nếu chính sách chặn chạy chương
   trình hoặc mạng chặn cổng, cần IT hỗ trợ, không tìm cách vượt chính sách.
@@ -81,6 +89,8 @@ không nói rõ cần thay đổi.
 | `deploy_server.bat` | Chuẩn bị Python/dependencies và chạy server LAN; chưa phải updater ZIP. |
 | `scripts/release_app.py`, `run_smb_release.bat` | Build/stage/run version từ SMB, DB/config/storage giữ ở runtime local. |
 | `scripts/host_supervisor.py`, `run_supervised_host.bat` | Adopt UI/Backend baseline; Admin check/update, drain/backup/restart và phục hồi code tương thích. |
+| `scripts/build_host_bundle.py`, `scripts/install_fresh_host.py`, `start_host.bat` | Full ZIP offline cài mới: Python portable, baseline, Admin và runtime mới; không import dữ liệu cũ. |
+| `static/js/app-version.js` | Nhãn UI đã load và Backend host báo; không hardcode version trong giao diện. |
 | `.github/instructions/deployment.instructions.md` | Rule version, đóng gói, bảo toàn dữ liệu, kiểm thử và rollback. |
 | `docs/` | Nguồn tài liệu chung cho dev và AI; bắt đầu tại `docs/README.md`. |
 | `app/__init__.py` | App factory, cấu hình, khởi tạo và đăng ký blueprints. |
