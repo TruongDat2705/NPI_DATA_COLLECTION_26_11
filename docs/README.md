@@ -27,6 +27,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
 | Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
 | Cài mới hoàn toàn bằng ZIP offline và batch | [Fresh host install](FRESH_HOST_INSTALL.md) |
+| Gói UI test 1.0.1 và nhãn version | [UI release 1.0.1](UI_RELEASE_1_0_1.md) |
 | Kế hoạch triển khai Admin web update | [Plan](tasks/plan.md), [task checklist](tasks/todo.md) |
 
 ## Trạng thái triển khai

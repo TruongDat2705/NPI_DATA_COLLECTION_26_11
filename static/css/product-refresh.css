@@ -50,6 +50,20 @@ html {
   background: var(--npi-canvas);
 }
 
+.app-version {
+  display: inline-block;
+  max-width: 100%;
+  margin-block: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--npi-line);
+  border-radius: 4px;
+  color: var(--npi-muted);
+  background: var(--npi-surface-raised);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 body {
   min-width: 0;
   color: var(--npi-ink);

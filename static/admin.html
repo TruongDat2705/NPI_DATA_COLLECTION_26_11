@@ -19,7 +19,7 @@
 </head>
 <body>
 <main class="page">
-<header class="top"><div><h1>NPI Administration</h1><div class="muted">Manage users, support requests, requirements, templates, and audit history</div></div><div><button type="button" onclick="location.href='/'">Back to Application</button><button id="logoutButton" type="button" onclick="signOut()">Log Out</button></div></header>
+<header class="top"><div><h1>NPI Administration</h1><span id="appVersion" class="app-version" role="status">Checking version…</span><div class="muted">Manage users, support requests, requirements, templates, and audit history</div></div><div><button type="button" onclick="location.href='/'">Back to Application</button><button id="logoutButton" type="button" onclick="signOut()">Log Out</button></div></header>
 <div class="admin-layout">
 <div class="tabs" role="navigation" aria-label="Administration sections"><span class="admin-nav-group" role="heading" aria-level="2">People &amp; Support</span><button class="on" type="button" aria-current="page" onclick="showTab('users',this,true)">User Management <span id="usersTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('accountChanges',this,true)">Account Change Requests <span id="accountChangesTabCount" class="count-badge" hidden>0</span></button><button type="button" onclick="showTab('tickets',this,true)">Request Tickets <span id="ticketsTabCount" class="count-badge" hidden>0</span></button><span class="admin-nav-group" role="heading" aria-level="2">System &amp; Data</span><button type="button" onclick="showTab('audit',this)">Audit History</button><button type="button" onclick="showTab('requirements',this)">Data Requirement Management</button><button type="button" onclick="showTab('templates',this);loadProcessTemplates()">Process Templates</button><button type="button" onclick="showTab('updates',this)">Updates</button></div>
 <div class="admin-content">
@@ -65,6 +65,7 @@
 <script src="/static/js/ticket-attachments.js"></script>
 <script src="/static/js/template-download.js?v=2"></script>
 <script src="/static/js/admin-updates.js"></script>
+<script src="/static/js/app-version.js"></script>
 <script src="/static/js/admin.js?v=5"></script>
 </body>
 </html>
