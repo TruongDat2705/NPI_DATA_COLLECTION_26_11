@@ -1,5 +1,27 @@
 # Audit giao diện và HTML demo
 
+## Dashboard layout correction after UI 1.0.2
+
+The live screenshot exposed a CSS cascade conflict: the older desktop rule
+`body:has(#mainNavigation) #dashboard .dashboard-welcome` retained its border
+and background while the newer workspace rule removed padding. The old
+two-column grid also positioned actions in the middle; Admin retained a
+1100px maximum width. This was reproduced in a browser using the real shell,
+full stylesheet order and actual Owner/Operator/Admin dashboard renderers.
+
+The final workspace layer now targets the dashboard ID, removes the legacy
+card chrome/width limit, and uses a wrapping flex header with right-aligned
+desktop actions and left-aligned mobile actions. Attention-queue heading and
+empty-state margins are compact. No JavaScript workflow or data changes.
+
+Verification: 55 JavaScript tests passed, including a new layout regression
+that failed before the fix. Browser measurements at 320/768/1024/1440/1920
+confirmed no page overflow, no welcome border, actions inside the header,
+desktop right alignment and four real zero-state KPI cards for every role.
+Owner screenshot checked after the fix. Existing font inheritance resolved
+to Segoe UI/Arial, so no speculative font replacement was made.
+This correction is source-only; published immutable UI 1.0.2 is unchanged.
+
 ## Phạm vi và giới hạn
 
 Audit ngày 30/11/2026: đọc shell, CSS đang được nạp, dashboard theo role,
