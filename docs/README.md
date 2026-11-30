@@ -26,6 +26,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Audit UX và demo cải tiến giao diện | [UI audit](UI_AUDIT.md), [HTML demo](demos/workspace-demo.html) |
 | Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
 | Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
+| Cài mới hoàn toàn bằng ZIP offline và batch | [Fresh host install](FRESH_HOST_INSTALL.md) |
 | Kế hoạch triển khai Admin web update | [Plan](tasks/plan.md), [task checklist](tasks/todo.md) |
 
 ## Trạng thái triển khai

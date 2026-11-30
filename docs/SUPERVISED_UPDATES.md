@@ -19,6 +19,10 @@ Not installed on the production host or published as a production SMB release.
 
 ## One-time host adoption
 
+For a **fresh empty installation** using the full offline ZIP and one batch,
+follow [Fresh host install](FRESH_HOST_INSTALL.md). That workflow creates a new
+runtime/Admin and does not import any old host data or templates.
+
 Do this in a maintenance window with the host operator. Do not run a second
 app against the same runtime while the old launcher is still running.
 

@@ -15,6 +15,8 @@ Tất cả hướng dẫn và yêu cầu nằm trong **[docs/](docs/README.md)**
 
 Production hiện tại: `http://10.240.31.112:9172/`.
 Xem [hướng dẫn chạy server](docs/PROJECT_GUIDE.md#server-deployment).
+Để cài mới hoàn toàn bằng ZIP offline và batch, xem
+[Fresh host install](docs/FRESH_HOST_INSTALL.md).
 
 ## Developer handoff and release procedure
 
