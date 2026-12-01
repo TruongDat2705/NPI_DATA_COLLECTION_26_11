@@ -90,8 +90,8 @@ def apply():
     try:
         if set(data) != {"type", "version", "checksum", "idempotencyKey"}:
             raise ValueError("Unexpected update fields.")
-        if data["type"] not in {"ui", "backend"}:
-            raise ValueError("Select UI or Backend.")
+        if data["type"] not in {"ui", "backend", "pair"}:
+            raise ValueError("Select UI, Backend or a release pair.")
         check_version(data["version"])
         if not isinstance(data["checksum"], str) or not HASH_PATTERN.fullmatch(data["checksum"]):
             raise ValueError("Invalid catalog checksum.")

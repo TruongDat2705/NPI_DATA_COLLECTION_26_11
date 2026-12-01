@@ -112,3 +112,28 @@ class HostSmbPatchTests(unittest.TestCase):
         self.assertEqual(timeout_marker.read_text(), "existing timeout patch")
         self.assertEqual(self.root.joinpath(*FILES[0].split("/")).read_bytes(), b"original")
         self.assertEqual(self.state.read_bytes(), self.original_state)
+
+    def test_pair_tooling_patch_replaces_and_restores_only_reviewed_stable_files(self):
+        import scripts.patch_host_smb as tooling
+        engine = "src/web_update_engine.py"
+        target = self.root.joinpath(*engine.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"old engine")
+        source = self.bundle / "payload" / Path(engine)
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"new engine")
+        spec_path = self.bundle / "patch.json"
+        spec = json.loads(spec_path.read_text())
+        del spec["files"]["src/host_control.py"]
+        spec["files"][engine] = {"before": hashlib.sha256(b"old engine").hexdigest(),
+                                 "after": hashlib.sha256(b"new engine").hexdigest()}
+        spec_path.write_text(json.dumps(spec))
+        with patch.object(tooling, "FILES", ("scripts/host_supervisor.py", engine)), \
+             patch.object(tooling, "MARKER", ".npi-pair-tooling-patch.json"), \
+             patch.object(tooling, "BACKUP_PREFIX", "web-pair"):
+            patch_host(self.root, self.bundle)
+            self.assertEqual(target.read_bytes(), b"new engine")
+            self.assertEqual(self.root.joinpath(*FILES[1].split("/")).read_bytes(), b"original")
+            patch_host(self.root, self.bundle, rollback=True)
+        self.assertEqual(target.read_bytes(), b"old engine")
+        self.assertEqual(self.state.read_bytes(), self.original_state)

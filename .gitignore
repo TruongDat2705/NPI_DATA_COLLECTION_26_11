@@ -16,6 +16,10 @@ __pycache__/
 /Product_Library.xlsx
 /workflow.html
 .venv/
+**/bin/
+**/obj/
+/Bin/
+/**/Bin/
 /node_modules/
 /src-tauri/target/
 /release/

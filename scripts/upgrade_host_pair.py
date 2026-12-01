@@ -78,6 +78,8 @@ def upgrade(root, bundle, rollback=False):
         print("UI:", candidate["ui"], "Backend:", candidate["backend"])
         print("Verified runtime backup:", backup["archive"])
         print("Private secret backup:", backup["secret"])
+        if "security" in backup:
+            print("Private security database backup:", backup["security"])
         print("Private supervisor state backup:", state_backup)
         print("Start existing start_host.bat; verify login/version and existing data.")
         return candidate

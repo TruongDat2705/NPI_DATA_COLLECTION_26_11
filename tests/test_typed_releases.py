@@ -83,6 +83,73 @@ class TypedReleaseTests(unittest.TestCase):
                 self.assertEqual(package.with_suffix(".zip.sha256").read_text().split()[0],
                                  hashlib.sha256(package.read_bytes()).hexdigest())
 
+    def test_build_records_reviewed_changes_on_an_explicit_source_revision(self):
+        package = build_typed_release(
+            self.source, self.root / "packages", "ui", "1.1.2", "Fixture", "Fixture tests",
+            "schema-baseline-1", ["1.1.1"], source_revision="baseline-revision",
+            working_tree_changes="Reviewed update integration on the 1.1.1 payload",
+        )
+        manifest = verify_typed_archive(package)
+        self.assertEqual(manifest["sourceRevision"], "baseline-revision")
+        self.assertEqual(manifest["workingTreeChanges"], "Reviewed update integration on the 1.1.1 payload")
+
+    def test_pair_descriptor_builder_validates_both_packages_and_refuses_overwrite(self):
+        from src.web_update_engine import build_pair_descriptor
+        ui, backend = self.build("ui"), self.build("backend")
+        descriptor = build_pair_descriptor("1.0.1", ui, backend, self.root / "out")
+        data = json.loads(descriptor.read_text(encoding="utf-8"))
+        self.assertEqual(data["version"], "1.0.1")
+        self.assertEqual(data["ui"]["checksum"], hashlib.sha256(ui.read_bytes()).hexdigest())
+        self.assertEqual(data["backend"]["checksum"], hashlib.sha256(backend.read_bytes()).hexdigest())
+        with self.assertRaises(FileExistsError):
+            build_pair_descriptor("1.0.1", ui, backend, self.root / "out")
+        backend.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            build_pair_descriptor("1.0.2", ui, backend, self.root / "out")
+
+    def test_build_pair_cli_produces_a_publishable_descriptor(self):
+        ui, backend = self.build("ui"), self.build("backend")
+        result = subprocess.run([sys.executable, "scripts/release_app.py", "build-pair",
+                                 "--version", "1.0.1", "--ui-package", str(ui),
+                                 "--backend-package", str(backend), "--output", str(self.root / "out")],
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "out" / "NPI-pair-v1.0.1.json").is_file())
+
+    def test_one_time_pair_bundle_uses_verified_baselines_and_no_runtime_data(self):
+        import scripts.build_web_pair_bundle as builder
+        release = self.source / "release"
+        release.mkdir()
+        for name in builder.FILES:
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture tooling", encoding="utf-8")
+        for name in ("scripts/host_supervisor.py", "src/web_update_engine.py"):
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("new stable module", encoding="utf-8")
+        old = release / "NPI-smb-share-update-v1.0.4.zip"
+        fresh = release / "NPI-host-fresh-v1.0.0.zip"
+        with zipfile.ZipFile(old, "w") as archive:
+            archive.writestr("payload/scripts/host_supervisor.py", b"old supervisor")
+        with zipfile.ZipFile(fresh, "w") as archive:
+            archive.writestr("src/web_update_engine.py", b"old engine")
+        with patch.object(builder, "PROJECT", self.source), \
+             patch.object(builder, "OLD_BUNDLE_SHA256", hashlib.sha256(old.read_bytes()).hexdigest()), \
+               patch.object(builder, "FRESH_BUNDLE_SHA256", hashlib.sha256(fresh.read_bytes()).hexdigest()), \
+               patch("src.release_packages.subprocess.check_output", return_value="fixture"):
+            bundle = builder.build(self.root / "out", "Fixture tests passed")
+        with zipfile.ZipFile(bundle) as archive:
+            names = archive.namelist()
+            self.assertIn("release/NPI-ui-v1.0.5.zip", names)
+            self.assertIn("release/NPI-backend-v1.0.4.zip", names)
+            self.assertFalse(any(name.startswith(("data/", "config/", "storage/")) for name in names))
+            spec = json.loads(archive.read("patch.json"))
+            self.assertEqual(spec["files"]["src/web_update_engine.py"]["before"],
+                             hashlib.sha256(b"old engine").hexdigest())
+        self.assertEqual(bundle.with_suffix(".zip.sha256").read_text().split()[0],
+                         hashlib.sha256(bundle.read_bytes()).hexdigest())
+
     def test_stage_is_immutable_and_types_do_not_collide_at_same_version(self):
         cache = self.root / "cache"
         ui_package = self.build("ui")

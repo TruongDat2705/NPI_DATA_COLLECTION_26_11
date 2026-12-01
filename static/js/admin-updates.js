@@ -27,12 +27,13 @@ const AdminUpdates = (() => {
   function tuple(value) {
     return value ? `UI: ${value.ui ?? "Unknown"} · Backend: ${value.backend ?? "Unknown"}` : "Unknown";
   }
+  function kindLabel(kind) { return kind === "pair" ? "Release" : kind === "ui" ? "UI" : "Backend"; }
   function renderJob(value) {
     job = value || null;
     const actor = job && job.actor && typeof job.actor === "object"
       ? job.actor.name || job.actor.id || "Unknown" : job && job.actor || "Unknown";
     el("updatesJob").textContent = job
-      ? `${job.type === "ui" ? "UI" : "Backend"} ${job.version} — ${job.state}\n${job.message || ""}\nActor: ${actor} · Updated: ${job.updatedAtUtc || "Unknown"}`
+      ? `${kindLabel(job.type)} ${job.version} — ${job.state}\n${job.message || ""}\nActor: ${actor} · Updated: ${job.updatedAtUtc || "Unknown"}`
       : "None";
   }
   function selected() {
@@ -121,7 +122,9 @@ const AdminUpdates = (() => {
   }
   function describeSelection() {
     const item = selected();
-    el("updatesDetails").textContent = item
+    el("updatesDetails").textContent = item && item.type === "pair"
+      ? `Latest compatible release ${item.version}\nUI: ${item.ui.version} · Backend: ${item.backend.version}`
+      : item
       ? `Compatibility: ${item.compatible ? "Compatible" : "Not compatible"}${item.reason ? ` — ${item.reason}` : ""}\nNotes: ${item.notes || "No release notes."}`
       : "Select a package to view its notes and compatibility.";
     renderControls();
@@ -137,14 +140,32 @@ const AdminUpdates = (() => {
       if (!Array.isArray(data.packages) || data.packages.some(item =>
         !item || !["ui", "backend"].includes(item.type) || typeof item.version !== "string" ||
         typeof item.checksum !== "string" || typeof item.compatible !== "boolean")) throw invalidResponse();
-      packages = data.packages;
+      const pair = data.recommendation;
+      const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+      const validVersion = value => typeof value === "string" && value.length <= 64 && versionPattern.test(value);
+      const validChecksum = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+      if (pair != null && (!pair || pair.format !== 1 || !validVersion(pair.version) ||
+          !validChecksum(pair.checksum) || !pair.ui || !pair.backend ||
+          !validVersion(pair.ui.version) || !validVersion(pair.backend.version) ||
+          !validChecksum(pair.ui.checksum) || !validChecksum(pair.backend.checksum))) throw invalidResponse();
+        if (data.invalidPairCount !== undefined && (!Number.isInteger(data.invalidPairCount) || data.invalidPairCount < 0)) throw invalidResponse();
+      packages = pair ? [{...pair, type: "pair", compatible: true}, ...data.packages] : data.packages;
       packages.forEach((item, index) => {
         const option = document.createElement("option");
         option.value = String(index);
-        option.textContent = `${item.type === "ui" ? "UI" : "Backend"} — ${item.version}${item.compatible ? "" : " (incompatible)"}`;
+        option.textContent = `${kindLabel(item.type)} — ${item.version}${item.compatible ? "" : " (incompatible)"}`;
         el("updatesPackage").appendChild(option);
       });
-      message(packages.length ? "Select a package to review." : "No packages found.");
+      if (pair) {
+        el("updatesPackage").value = "0";
+        describeSelection();
+        message(data.invalidPairCount ? "A newer release is invalid or incompatible. Latest compatible release ready to review." :
+          "Latest compatible release ready to review.");
+      } else {
+        message(data.invalidPairCount ? "A release is invalid or incompatible. No newer compatible release found." :
+          "recommendation" in data ? "No newer compatible release found." :
+          packages.length ? "Select a package to review." : "No packages found.");
+      }
     } catch (error) { showError(error); }
     finally { busy = false; renderControls(); }
   }
@@ -246,7 +267,9 @@ const AdminUpdates = (() => {
   function review() {
     const item = selected();
     if (el("updatesApply").disabled || !item) return;
-    el("updatesConfirmText").textContent = `Install ${item.type === "ui" ? "UI" : "Backend"} version ${item.version}?`;
+    el("updatesConfirmText").textContent = item.type === "pair"
+      ? `Install release ${item.version} (UI ${item.ui.version}, Backend ${item.backend.version})?`
+      : `Install ${kindLabel(item.type)} version ${item.version}?`;
     el("updatesDialog").showModal();
     el("updatesCancel").focus();
   }

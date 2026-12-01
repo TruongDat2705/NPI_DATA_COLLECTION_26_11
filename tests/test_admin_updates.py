@@ -85,6 +85,17 @@ class AdminUpdateTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/admin/updates/apply", json=invalid,
                                               headers={"X-CSRF-Token": token}).status_code, 400)
 
+    def test_apply_accepts_a_checked_pair_identity_with_existing_guards(self):
+        token = self.token()
+        self.provider.return_value = {"jobId": "test-job", "job": {"state": "queued"}}
+        payload = {"type": "pair", "version": "1.0.4", "checksum": "a" * 64,
+                   "idempotencyKey": "12345678-1234-1234-1234-123456789abc"}
+        response = self.client.post("/api/admin/updates/apply", json=payload,
+                                    headers={"X-CSRF-Token": token})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(self.provider.call_args.args[0]["type"], "pair")
+        self.assertEqual(self.client.post("/api/admin/updates/apply", json=payload).status_code, 403)
+
     def test_unavailable_supervisor_is_explicit_and_status_not_fake_success(self):
         self.login()
         self.provider.side_effect = RuntimeError("supervisor not configured")

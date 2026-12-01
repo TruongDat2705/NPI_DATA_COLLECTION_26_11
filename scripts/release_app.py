@@ -388,6 +388,11 @@ def main():
     typed.add_argument("--notes", type=Path, required=True)
     typed.add_argument("--tests", required=True, help="Actual test command/results.")
     typed.add_argument("--output", type=Path, default=PROJECT / "release")
+    build_pair = commands.add_parser("build-pair", help="Build a verified pair descriptor (not deploy).")
+    build_pair.add_argument("--version", required=True)
+    build_pair.add_argument("--ui-package", required=True, type=Path)
+    build_pair.add_argument("--backend-package", required=True, type=Path)
+    build_pair.add_argument("--output", type=Path, default=PROJECT / "release")
     stage = commands.add_parser("stage", help="Validate and copy a ZIP to local release cache.")
     stage.add_argument("package", type=Path)
     stage.add_argument("--cache", type=Path, default=PROJECT / "releases")
@@ -426,6 +431,12 @@ def main():
                 arguments.schema_id, arguments.compatible_version,
             )
             print(f"Typed release (not running): {package}\nSHA-256: {digest(package)}")
+        elif arguments.command == "build-pair":
+            sys.path.insert(0, str(PROJECT))
+            from src.web_update_engine import build_pair_descriptor
+            descriptor = build_pair_descriptor(arguments.version, arguments.ui_package,
+                                               arguments.backend_package, arguments.output)
+            print(f"Pair descriptor (not deployed): {descriptor}\nSHA-256: {digest(descriptor)}")
         elif arguments.command == "stage-typed":
             print(f"STAGED (not running): {stage_typed_release(arguments.package, arguments.cache, arguments.sha256)}")
         elif arguments.command == "check-typed-pair":

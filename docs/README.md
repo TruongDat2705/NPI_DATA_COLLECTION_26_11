@@ -29,6 +29,10 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Vá bố cục dashboard, nâng cấp cặp version trên host | [UI 1.0.3 / Backend 1.0.2](UI_RELEASE_1_0_3.md) |
 | Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
 | Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
+| Đề xuất và cập nhật cặp mới nhất qua web | [Web pair updates](WEB_PAIR_UPDATES.md) |
+| Web smoke release UI/Backend 1.1.3 | [Pair update test release](UI_RELEASE_1_1_3.md) |
+| Cửa sổ quản lý host và khởi động sau đăng nhập | [Host Manager](HOST_MANAGER.md) |
+| Sửa lỗi Prepare host của Host Manager 1.0.2 | [Host Manager 1.0.3](HOST_MANAGER_1_0_3.md) |
 | Check update bị timeout SMB trên host | [Bản vá host, backup và hoàn tác](HOST_SMB_FIX.md) |
 | Cài mới hoàn toàn bằng ZIP offline và batch | [Fresh host install](FRESH_HOST_INSTALL.md) |
 | Gói UI test 1.0.1 và nhãn version | [UI release 1.0.1](UI_RELEASE_1_0_1.md) |

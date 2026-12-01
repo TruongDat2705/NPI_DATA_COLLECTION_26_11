@@ -72,6 +72,36 @@ test("does not show a stale share when supervisor status has no share", async ()
   assert.equal(app.elements.updatesShareCopy.disabled, true);
 });
 
+test("recommends the checked latest pair and requires confirmation before applying", async () => {
+  const checksum = "a".repeat(64);
+  const pair = {format: 1, version: "1.10.0", checksum,
+    ui: {version: "1.10.0", checksum}, backend: {version: "1.9.0", checksum}};
+  const app = setup([{body: status}, {body: {packages: [], recommendation: pair}},
+    {status: 202, body: {jobId: "job", job: {id: "job", type: "pair", version: pair.version, state: "queued"}}}]);
+  await app.updates.open();
+  await app.elements.updatesCheck.fire("click");
+  assert.equal(app.elements.updatesPackage.value, "0");
+  assert.match(app.elements.updatesDetails.textContent, /UI: 1\.10\.0.*Backend: 1\.9\.0/s);
+  assert.equal(app.elements.updatesApply.disabled, false);
+  await app.elements.updatesApply.fire("click");
+  assert.match(app.elements.updatesConfirmText.textContent, /1\.10\.0/);
+  assert.equal(app.calls.length, 2);
+  await app.elements.updatesConfirm.fire("click");
+  assert.equal(JSON.parse(app.calls[2].options.body).type, "pair");
+  assert.equal(JSON.parse(app.calls[2].options.body).checksum, checksum);
+  assert.match(app.elements.updatesJob.textContent, /Release/);
+});
+
+test("warns when newer release descriptors are invalid", async () => {
+  const checksum = "a".repeat(64);
+  const pair = {format: 1, version: "1.1.0", checksum,
+    ui: {version: "1.1.0", checksum}, backend: {version: "1.1.0", checksum}};
+  const app = setup([{body: status}, {body: {packages: [], recommendation: pair, invalidPairCount: 1}}]);
+  await app.updates.open();
+  await app.elements.updatesCheck.fire("click");
+  assert.match(app.elements.updatesMessage.textContent, /newer.*invalid/i);
+});
+
 test("check uses CSRF, explicit selection and renders hostile text as text", async () => {
   const app = setup([{body: status}, {body: {packages: [packageData]}}]);
   await app.updates.open();

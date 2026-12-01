@@ -7,29 +7,49 @@ Cập nhật gần nhất: **2026-12-01**. Tài liệu này theo dõi phiên b�
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.1** ([NPI-ui-v1.1.1.zip](../release/NPI-ui-v1.1.1.zip), mở slot `1.1.2`) |
-| Backend mới nhất đã tạo & publish | **1.1.1** ([NPI-backend-v1.1.1.zip](../release/NPI-backend-v1.1.1.zip), mở slot `1.1.2`) |
-| SHA-256 UI `1.1.1` | `de3d9f1c96d90c1d64f762cc46065db5eab363b2422ecd2caccddc953cb9aecf` |
-| SHA-256 Backend `1.1.1` | `56efe7ddbb5bd6d802f195371ae4089e6f7787c50c7cd9ff6658cbbaa096eb09` |
-| Gói nâng cấp cặp offline `1.0.4/1.0.3 -> 1.1.1/1.1.1` | `NPI-pair-upgrade-v1.1.1.zip`, SHA-256 `91907d324ecfc774316c503c48aa3752541cc8827f39f21b327dc8b04319252a` |
-| Gói cập nhật `1.0.4 / 1.0.3` (từ `9eb78cc`) | `NPI-smb-share-update-v1.0.4.zip`, SHA-256 `a1c5676587c6b271779463d03713603246f004a905e86cf670255b661fd400ff` |
-| Phát hành | **Đã publish lên SMB** (`NPI-backend-v1.1.1.zip`, `NPI-ui-v1.1.1.zip`, `NPI-pair-upgrade-v1.1.1.zip` + `.sha256` tại `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`) và xác minh lại qua `web_update_engine.catalog`; **chưa kích hoạt trên host thật** |
-| Host | Người vận hành xác nhận host `vnbh01ws0004:9172` đang chạy **UI 1.0.4 / Backend 1.0.3**; chưa chạy nâng cấp lên `1.1.1` trên host thật |
-| Cài đặt và rollback | [SMB releases](SMB_RELEASES.md), [Supervised updates](SUPERVISED_UPDATES.md), [SMB share update 1.0.4](SMB_SHARE_UPDATE_1_0_4.md) |
+| UI mới nhất đã tạo & publish | **1.1.3**; smoke pair trên SMB đã xác minh |
+| Backend mới nhất đã tạo & publish | **1.1.3**; smoke pair trên SMB đã xác minh |
+| SHA-256 UI `1.1.3` | `5d81bb6e18938abd1f142c855ea17bd059c5b8c50a633c2c9566d5d6a6574511` |
+| SHA-256 Backend `1.1.3` | `13042854d876658d82461983e5468a1e4065a67aa6a7ce7c88747354598de68e` |
+| Gói nâng cấp cặp offline `1.1.1 -> 1.1.2` | `NPI-pair-upgrade-v1.1.1.zip`, SHA-256 `91907d324ecfc774316c503c48aa3752541cc8827f39f21b327dc8b04319252a` |
+| Host Manager | `1.0.3`, checksum fix tại `host-tools/NPI-host-manager-v1.0.3.zip`; SHA-256 `6f0459087c6a213734e00082c575480aa7134497ff3a5a4194cef8a5279e3e2e` |
+| Baseline nhúng trong Host Manager | UI/Backend `1.1.2`; SHA-256 `ee9bf740ef8ec716518f30b24d39c951e9032130ef7d1a2f34946242e9c9c238` |
+| Host Manager 1.0.3 EXE | SHA-256 `52534d4fb6deddea0623b0211c2cdc51684fc7efacf9e75177ba882f1fb7ee4c` |
+| Phát hành | Cặp `1.1.3` và Host Manager `1.0.3` đã có trên SMB; ZIP/hash/catalog đọc lại thành công |
+| Host | Operator xác nhận Host Manager đang chạy UI `1.1.2` / Backend `1.1.2`; chưa xác nhận web smoke update `1.1.3` |
+| Cài đặt và rollback | [Host Manager 1.0.2](HOST_MANAGER_1_0_2.md); thay EXE lỗi resource bằng [1.0.3](HOST_MANAGER_1_0_3.md) |
 
 ## Trạng thái host
 
-Người vận hành xác nhận host `vnbh01ws0004:9172` (`10.240.31.112:9172`) đang chạy **UI v1.0.4 / Backend v1.0.3** (đã đọc được catalog `1.1.1` từ SMB mới). Vì `UI 1.0.4 / Backend 1.0.3` khóa tương thích chặt với nhau (chưa mở slot `1.1.1`), host cần chạy một lần gói offline `NPI-pair-upgrade-v1.1.1.zip` (`upgrade_pair_1_1_1.bat`) trên thư mục host đã dừng; sau khi lên `1.1.1 / 1.1.1` (đã mở sẵn slot `1.1.2`), các bản sau sẽ cập nhật trực tiếp qua Admin → Updates. Chưa có xác nhận đã bật `1.1.1` trên host thật; cần kiểm tra lại nhãn version trên web và Admin → Updates → Active sau khi áp dụng.
+Operator cung cấp ảnh Host Manager báo **Running, UI 1.1.2 / Backend 1.1.2**
+sau khi chuẩn bị host. Trạng thái ban đầu `1.1.1 / 1.1.1` cũng được xác minh
+từ supervisor state và manifest; các hash tooling khớp gói đã phát hành.
 
-SMB mặc định mới: `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`. Thư mục này hiện đọc/ghi được và đã chứa đầy đủ các gói từ `1.0.0` đến `1.0.4` cùng 3 gói `1.1.1` (`NPI-backend-v1.1.1.zip`, `NPI-ui-v1.1.1.zip`, `NPI-pair-upgrade-v1.1.1.zip` + `.sha256`).
+SMB mặc định mới: `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
+Agent đã đọc được share sau khi VS Code được reload. Catalog thật đề xuất
+`1.1.3 / 1.1.3`, không có pair descriptor lỗi.
+Các ZIP UI/Backend và updater cũ đã được dọn khỏi catalog SMB; giữ lại cặp
+`1.1.3 / 1.1.3` và fresh-host installer. Local `release/` cũng đã bỏ các gói
+UI/Backend/pair/Host Manager cũ; chỉ giữ baseline tooling cần cho reproducible
+build và test, không được catalog trên host quét.
+
+Git `origin/main` đã fast-forward tới `90f3476` (sync security/workflow 1.1.1).
+Revision manifest `483ab42` không tồn tại như Git object riêng, nhưng đã so
+74 file source trong typed UI/Backend 1.1.1 với `origin/main`: nội dung khớp
+100% sau khi chuẩn hóa CRLF/LF. Các thay đổi pair updater/Host Manager sau đó
+vẫn local và chưa commit.
 
 ## Lịch sử chính
 
 | Ngày | UI / Backend | Nội dung | Tình trạng ghi nhận |
 |---|---|---|---|
-| 2026-12-01 | 1.1.1 / 1.1.1 | Gộp `9eb78cc` (SMB share copy UI) + P0–P2 + bảo mật (`auth_security.db` giữ nguyên `schema_digest`) + slot `1.1.2` + `NPI-pair-upgrade-v1.1.1.zip` | Đã test E2E local (`1.0.4/1.0.3 -> 1.1.1/1.1.1 -> rollback`) & đã publish lên SMB mới; chưa kích hoạt trên host thật |
-| 2026-12-01 | 1.1.0 / 1.1.0 | Đóng gói cục bộ trước khi gộp `9eb78cc` | Đã tạo & test E2E local; giữ lại không ghi đè |
-| 2026-12-01 | 1.0.4 / 1.0.3 | Đổi SMB, hiển thị và sao chép đường dẫn trong Updates | Gói offline local từ `9eb78cc`; chưa xác nhận cài host |
+| 2026-12-01 | 1.1.3 / 1.1.3 | Smoke test cập nhật cặp qua web; không đổi hành vi nghiệp vụ so với baseline | Đã publish SMB mới, checksum/catalog xác minh; chờ operator test |
+| 2026-12-01 | Host Manager 1.0.3 | Sửa tên WPF checksum resource trong Prepare host | Đã publish `host-tools`; thay EXE, không Prepare lại |
+| 2026-12-01 | 1.1.2 / 1.1.2 | Tích hợp cập nhật cặp từ mã 1.1.1; backup security DB | Operator xác nhận host đang chạy |
+| 2026-12-01 | 1.1.1 / 1.1.1 | Revision `483ab42`; security/workflow changes và slot tương thích `1.1.2` | Đã publish; state và manifest host đã xác minh |
+| 2026-12-01 | 1.1.0 / 1.1.0 | Đóng gói cục bộ trước khi gộp `9eb78cc` | Đã tạo và test E2E local; không ghi đè |
+| 2026-12-01 | 1.0.5 / 1.0.4 | Pair updater prototype | Local only; superseded by 1.1.1-derived baseline |
+| 2026-12-01 | 1.0.4 / 1.0.3 | Đổi SMB, hiển thị và sao chép đường dẫn trong Updates | Host đã nâng tiếp lên 1.1.1/1.1.2 |
 | 2026-11-30 | 1.0.3 / 1.0.2 | Sửa bố cục dashboard, nâng cấp cặp offline | Đã publish trên SMB cũ; người vận hành xác nhận cặp này trên host |
 | 2026-11-30 | 1.0.2 / 1.0.1 | Cập nhật workspace | Đã publish trên SMB cũ |
 | 2026-11-30 | 1.0.1 / 1.0.0 | Nhãn version trên các trang | Đã publish UI trên SMB cũ; người vận hành xác nhận thử update |

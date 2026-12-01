@@ -25,7 +25,7 @@ from scripts.release_app import HASH_PATTERN, check_version, digest, local_path,
 from src.host_control import ControlServer, RELEASE_SHARE_TIMEOUT, request_at
 from src.release_packages import check_host_pair, read_typed_directory
 from src.web_update_engine import (backup_runtime, catalog, compose,
-                                   database_schema_digest, protect_path, stage)
+                                   database_schema_digest, protect_path, stage, stage_pair)
 
 
 LEGACY_SHARE = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
@@ -152,7 +152,9 @@ def adopt(arguments):
 
 
 class Supervisor:
-    def __init__(self, runtime):
+    def __init__(self, runtime, control_address=None, control_key=None):
+        if bool(control_address) != bool(control_key):
+            raise ValueError("Manager control address and key must be supplied together.")
         self.runtime = validate_runtime(runtime)
         self.state = State(self.runtime)
         self.data = self.state.load()
@@ -173,12 +175,13 @@ class Supervisor:
             raise RuntimeError("Database schema differs from adoption; manual review required.")
         self.lifecycle = threading.RLock()
         self.stop_event = threading.Event()
-        self.control = ControlServer(self.handle)
+        self.control = ControlServer(self.handle, address=control_address, key=control_key)
         self.process = None
         self.ready = False
         self.runtime_address = None
         self.runtime_key = None
         self.catalog = []
+        self.recommendation = None
         self.update_thread = None
 
     def _identity(self, item):
@@ -315,10 +318,16 @@ class Supervisor:
 
     def handle(self, message):
         operation = message.get("operation")
+        if operation == "shutdown" and set(message) == {"operation"}:
+            with self.state.lock:
+                if self.data["currentJob"]:
+                    raise ValueError("An update is active; wait for its outcome before stopping.")
+                self.stop_event.set()
+            return {"stopping": True}
         if operation == "status" and set(message) == {"operation"}:
             with self.state.lock:
                 jobs = self.data["jobs"]
-                return {"available": True, "share": self.share,
+                return {"available": True, "ready": self.ready, "share": self.share,
                     "active": self._public_tuple(self.data["active"]),
                         "previous": self._public_tuple(self.data["previous"]),
                         "currentJob": self._public_job(jobs[self.data["currentJob"]]) if self.data["currentJob"] else None,
@@ -339,12 +348,14 @@ class Supervisor:
                 logger.error("SMB release check failed for %s: %s", self.share, error)
                 with self.state.lock:
                     self.catalog = []
+                    self.recommendation = None
                 return {"error": True, "message": (
                     f"SMB release check failed (limit {RELEASE_SHARE_TIMEOUT}s): {error}. "
                     "Check access to the release share on the host using the account "
                     "running start_host.bat, then retry. No update was applied.")}
             with self.state.lock:
                 self.catalog = result["packages"]
+                self.recommendation = result.get("recommendation")
             return result
         if operation == "apply":
             try:
@@ -358,7 +369,7 @@ class Supervisor:
             raise ValueError("Invalid apply fields.")
         kind, version, checksum, key, actor = (message[k] for k in (
             "type", "version", "checksum", "idempotencyKey", "actor"))
-        if kind not in {"ui", "backend"}:
+        if kind not in {"ui", "backend", "pair"}:
             raise ValueError("Invalid package type.")
         check_version(version)
         if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
@@ -380,9 +391,12 @@ class Supervisor:
                     return {"jobId": existing["id"], "job": self._public_job(existing)}
             if self.data["currentJob"]:
                 raise ValueError("Another update is already active.")
-            if not any(item["compatible"] and item["type"] == kind and
-                       item["version"] == version and item["checksum"] == checksum
-                       for item in self.catalog):
+            selected = (self.recommendation and self.recommendation["version"] == version
+                        and self.recommendation["checksum"] == checksum) if kind == "pair" else any(
+                            item["compatible"] and item["type"] == kind and
+                            item["version"] == version and item["checksum"] == checksum
+                            for item in self.catalog)
+            if not selected:
                 raise ValueError("Selection is not present in the compatible checked catalog.")
             identifier = str(uuid.uuid4())
             job = {"id": identifier, "type": kind, "version": version, "state": "queued",
@@ -406,13 +420,19 @@ class Supervisor:
         lifecycle_owned = False
         try:
             self._job(job_id, "staging", "Validating and staging release.")
-            selected = stage(self.share, self.state.directory / "cache",
-                             job["type"], job["version"], job["intent"]["checksum"],
-                             timeout=RELEASE_SHARE_TIMEOUT)
+            if job["type"] == "pair":
+                ui, backend = stage_pair(self.share, self.state.directory / "cache",
+                                         job["version"], job["intent"]["checksum"],
+                                         old["uiDirectory"], old["backendDirectory"],
+                                         self.data["schemaId"], timeout=RELEASE_SHARE_TIMEOUT)
+            else:
+                selected = stage(self.share, self.state.directory / "cache",
+                                 job["type"], job["version"], job["intent"]["checksum"],
+                                 timeout=RELEASE_SHARE_TIMEOUT)
+                ui = selected if job["type"] == "ui" else old["uiDirectory"]
+                backend = selected if job["type"] == "backend" else old["backendDirectory"]
             if self.stop_event.is_set():
                 raise RuntimeError("Supervisor is stopping; update cancelled before downtime.")
-            ui = selected if job["type"] == "ui" else old["uiDirectory"]
-            backend = selected if job["type"] == "backend" else old["backendDirectory"]
             candidate = tuple_from_directories(ui, backend, self.data["schemaId"],
                                                self.state.directory / "deployments")
             self.lifecycle.acquire()
@@ -533,7 +553,8 @@ def main():
     else:
         runtime = local_path(arguments.runtime)
         with host_lock(runtime):
-            supervisor = Supervisor(runtime)
+            supervisor = Supervisor(runtime, control_address=os.environ.get("NPI_MANAGER_CONTROL_PIPE"),
+                                    control_key=os.environ.get("NPI_MANAGER_CONTROL_KEY"))
             try:
                 def stop_handler(signum, frame):
                     supervisor.stop_event.set()

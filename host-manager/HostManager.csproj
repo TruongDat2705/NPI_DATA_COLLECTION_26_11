@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>NPI Host Manager</AssemblyName>
+    <ApplicationIcon>../npi_app.ico</ApplicationIcon>
+    <Version>1.0.3</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Core/**/*.cs" />
+    <ProjectReference Include="Core/HostManager.Core.csproj" />
+    <Resource Include="../npi_app.ico" Link="npi_app.ico" />
+    <Resource Include="../release/NPI-web-pair-baseline-v1.1.2.zip" Link="baseline.zip" Condition="Exists('../release/NPI-web-pair-baseline-v1.1.2.zip')" />
+    <Resource Include="../release/NPI-web-pair-baseline-v1.1.2.zip.sha256" Link="baseline.sha256" Condition="Exists('../release/NPI-web-pair-baseline-v1.1.2.zip.sha256')" />
+  </ItemGroup>
+</Project>

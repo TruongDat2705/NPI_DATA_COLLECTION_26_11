@@ -1,5 +1,11 @@
 # Spec: Admin web updates with a host supervisor
 
+Current workspace extension: [paired web updates](WEB_PAIR_UPDATES.md) adds an
+explicitly confirmed latest-compatible pair. The original single-package
+specification below remains the historical baseline. The extension has not
+been deployed to the operator host as an active 1.1.3 update. The 1.1.3 smoke
+pair is published and verified in the SMB catalog; the operator activates it.
+
 Status: Specification and [implementation plan](tasks/plan.md) approved by user.
 Implementation verified locally with disposable Windows runtime and releases.
 See [host/dev runbook and limits](SUPERVISED_UPDATES.md).
@@ -13,7 +19,7 @@ locally, verifies it, backs up runtime state, restarts the app and reports the
 actual running versions. Database/config/uploads/accounts/secret stay on local
 host storage, independent of code releases.
 
-SMB source: `\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases`.
+Current default SMB source: `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
 Production URL: `http://10.240.31.112:9172/`.
 
 ## Approved capability map

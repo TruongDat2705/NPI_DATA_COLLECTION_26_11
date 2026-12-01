@@ -1,0 +1,40 @@
+<Window x:Class="Npi.HostManager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="NPI Host Manager" Width="810" Height="650" MinWidth="680" MinHeight="560"
+        Background="{StaticResource AppBackground}" Foreground="{StaticResource PrimaryText}"
+        FontFamily="Segoe UI Variable, Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen"
+        Closing="WindowClosing" StateChanged="WindowStateChanged" Loaded="WindowLoaded">
+  <Grid Margin="24">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid Grid.Row="0" Margin="0,0,0,20">
+      <StackPanel><TextBlock Text="NPI HOST MANAGER" Foreground="{StaticResource SecondaryText}" FontWeight="SemiBold" FontSize="11"/><TextBlock Text="Host control" FontSize="25" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
+      <TextBlock x:Name="StatusBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Text="STOPPED" Foreground="#F3C887" FontWeight="SemiBold"/>
+    </Grid>
+    <Grid Grid.Row="1" Margin="0,0,0,18">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel Grid.Column="0"><TextBlock Text="HOST FOLDER" Foreground="{StaticResource SecondaryText}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6"/><TextBox x:Name="HostPath" IsReadOnly="True" AutomationProperties.Name="Host folder"/></StackPanel>
+      <Button x:Name="BrowseButton" Grid.Column="1" Content="Browse" Click="BrowseClick" VerticalAlignment="Bottom" Margin="8,0,0,0"/>
+    </Grid>
+    <Border Grid.Row="2" BorderBrush="{StaticResource ControlBorder}" BorderThickness="1" Background="{StaticResource PanelBackground}" CornerRadius="6" Padding="16" Margin="0,0,0,18">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel><TextBlock Text="HOST STATUS" Foreground="{StaticResource SecondaryText}" FontSize="11" FontWeight="SemiBold"/><TextBlock x:Name="HostStatus" Text="Not running" FontSize="15" Margin="0,6,0,0"/></StackPanel>
+        <StackPanel Grid.Column="1"><TextBlock Text="ACTIVE VERSIONS" Foreground="{StaticResource SecondaryText}" FontSize="11" FontWeight="SemiBold"/><TextBlock x:Name="ActiveVersion" Text="Unknown" FontSize="15" Margin="0,6,0,0"/></StackPanel>
+        <StackPanel Grid.Column="2"><TextBlock Text="LATEST RELEASE" Foreground="{StaticResource SecondaryText}" FontSize="11" FontWeight="SemiBold"/><TextBlock x:Name="LatestVersion" Text="Not checked" FontSize="15" Margin="0,6,0,0"/></StackPanel>
+      </Grid>
+    </Border>
+    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,18">
+      <Button x:Name="PrepareButton" Content="Prepare host" Click="PrepareClick" Margin="0,0,8,0"/>
+      <Button x:Name="StartButton" Content="Start host" Click="StartClick" Margin="0,0,8,0"/>
+      <Button x:Name="StopButton" Content="Stop host" Click="StopClick" Margin="0,0,8,0"/>
+      <Button x:Name="CheckButton" Content="Check updates" Click="CheckClick" Margin="0,0,8,0"/>
+      <Button x:Name="UpdateButton" Content="Install latest" Background="{StaticResource Accent}" Click="UpdateClick"/>
+    </StackPanel>
+    <Grid Grid.Row="4">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,8"><TextBlock Text="ACTIVITY" Foreground="{StaticResource SecondaryText}" FontWeight="SemiBold" FontSize="11"/><Button x:Name="RetryButton" Content="Retry uncertain request" Click="RetryClick" HorizontalAlignment="Right" Visibility="Collapsed"/></DockPanel>
+      <TextBox x:Name="ActivityLog" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Hidden" AutomationProperties.Name="Host activity"/>
+    </Grid>
+    <DockPanel Grid.Row="5" Margin="0,16,0,0"><TextBlock x:Name="Footer" Text="Manager 1.0.3" Foreground="{StaticResource SecondaryText}" VerticalAlignment="Center"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="Open web" Click="OpenWebClick" Margin="0,0,8,0"/><Button Content="Minimize to tray" Click="HideClick"/></StackPanel></DockPanel>
+  </Grid>
+</Window>

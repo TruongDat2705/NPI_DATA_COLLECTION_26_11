@@ -25,7 +25,7 @@
 <div class="admin-content">
 <section id="updates" class="admin-view hide">
   <div class="panel updates-console">
-    <div class="toolbar"><div><h2>Updates</h2><p class="muted">Choose a specific UI or Backend package.</p></div><button id="updatesCheck" type="button" disabled>Check updates</button></div>
+    <div class="toolbar"><div><h2>Updates</h2><p class="muted">Review the latest compatible release.</p></div><button id="updatesCheck" type="button" disabled>Check updates</button></div>
     <p id="updatesMessage" role="status" aria-live="polite">Open Updates to load status.</p>
     <a id="updatesSignIn" href="/login" hidden>Sign in</a>
     <button id="updatesResolve" type="button" hidden>Retry uncertain submission</button>
@@ -37,9 +37,11 @@
       <div><dt>Previous</dt><dd id="updatesPrevious">Unknown</dd></div>
       <div><dt>Job</dt><dd id="updatesJob">None</dd></div>
     </dl>
-    <label class="updates-selector" for="updatesPackage">Package and version
-      <select id="updatesPackage" disabled><option value="">Check for packages first</option></select>
-    </label>
+    <details><summary>Other packages</summary>
+      <label class="updates-selector" for="updatesPackage">Package and version
+        <select id="updatesPackage" disabled><option value="">Check for packages first</option></select>
+      </label>
+    </details>
     <p id="updatesDetails" class="updates-details">Select a package to view its notes and compatibility.</p>
     <button id="updatesApply" class="primary" type="button" disabled>Review update</button>
     <p class="muted">Updates briefly interrupt the application. If startup fails, the supervisor attempts to restore the previous compatible version; the database is not automatically restored.</p>

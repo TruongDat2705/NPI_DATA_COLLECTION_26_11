@@ -125,6 +125,151 @@ class SupervisorProcessTests(unittest.TestCase):
                                    "Fixture", "Fixture tests", "fixture", compatible,
                                    source_revision="fixture")
 
+    def test_manager_can_supply_an_authenticated_private_control_channel(self):
+        address = (r"\\.\pipe\npi-manager-test-" + uuid.uuid4().hex if os.name == "nt"
+                   else str(self.root / "manager.sock"))
+        key = "ab" * 32
+        supervisor = Supervisor(self.runtime, control_address=address, control_key=key)
+        supervisor.control.start()
+        try:
+            self.assertTrue(request_at(address, key, {"operation": "status"})["available"])
+            with self.assertRaises((OSError, ValueError)):
+                request_at(address, "cd" * 32, {"operation": "status"}, timeout=2)
+        finally:
+            supervisor.control.close()
+        with self.assertRaises(ValueError):
+            Supervisor(self.runtime, control_address=address)
+
+    def test_manager_shutdown_drains_and_stops_owned_supervisor(self):
+        supervisor, errors = self._start_supervisor()
+        child = supervisor.process
+        response = request_at(supervisor.control.address, supervisor.control.key,
+                              {"operation": "shutdown"})
+        self.assertTrue(response["stopping"])
+        wait_until(lambda: child.poll() is not None, timeout=30)
+        self.assertEqual(errors, [])
+
+    def test_manager_shutdown_refuses_an_active_update(self):
+        supervisor = Supervisor(self.runtime)
+        supervisor.data["currentJob"] = "active-job"
+        with self.assertRaisesRegex(ValueError, "update is active"):
+            supervisor.handle({"operation": "shutdown"})
+        self.assertFalse(supervisor.stop_event.is_set())
+
+    def test_check_recommends_latest_declared_compatible_pair_without_downgrade(self):
+        from scripts.release_app import digest
+        for version in ("1.2.0", "1.10.0"):
+            ui = self._build("ui", version, [version])
+            backend = self._build("backend", version, [version])
+            descriptor = {"format": 1, "version": version,
+                          "ui": {"version": version, "checksum": digest(ui)},
+                          "backend": {"version": version, "checksum": digest(backend)}}
+            (self.share / f"NPI-pair-v{version}.json").write_text(json.dumps(descriptor), encoding="utf-8")
+        result = Supervisor(self.runtime).handle({"operation": "check"})
+        self.assertEqual(result["recommendation"]["version"], "1.10.0")
+        self.assertEqual(result["recommendation"]["ui"]["version"], "1.10.0")
+        self.assertEqual(result["recommendation"]["backend"]["version"], "1.10.0")
+
+    def test_check_skips_corrupt_and_downgrade_pairs_with_warning(self):
+        from scripts.release_app import digest
+        good_ui = self._build("ui", "1.1.0", ["1.1.0"])
+        good_backend = self._build("backend", "1.1.0", ["1.1.0"])
+        old_ui = self._build("ui", "0.9.0", ["2.0.0"])
+        new_backend = self._build("backend", "2.0.0", ["0.9.0"])
+        for release, ui, backend, ui_version, backend_version in (
+                ("1.1.0", good_ui, good_backend, "1.1.0", "1.1.0"),
+                ("2.0.0", old_ui, new_backend, "0.9.0", "2.0.0")):
+            descriptor = {"format": 1, "version": release,
+                          "ui": {"version": ui_version, "checksum": digest(ui)},
+                          "backend": {"version": backend_version, "checksum": digest(backend)}}
+            (self.share / f"NPI-pair-v{release}.json").write_text(json.dumps(descriptor), encoding="utf-8")
+        (self.share / "NPI-pair-v3.0.0.json").write_text("invalid", encoding="utf-8")
+        result = Supervisor(self.runtime).handle({"operation": "check"})
+        self.assertEqual(result["recommendation"]["version"], "1.1.0")
+        self.assertEqual(result["invalidPairCount"], 1)
+
+    def test_built_pair_descriptor_is_discovered_by_supervisor(self):
+        from src.web_update_engine import build_pair_descriptor
+        ui = self._build("ui", "1.1.0", ["1.1.0"])
+        backend = self._build("backend", "1.1.0", ["1.1.0"])
+        build_pair_descriptor("1.2.0", ui, backend, self.share)
+        result = Supervisor(self.runtime).handle({"operation": "check"})
+        self.assertEqual(result["recommendation"]["version"], "1.2.0")
+        self.assertEqual(result["recommendation"]["ui"]["version"], "1.1.0")
+        self.assertEqual(result["recommendation"]["backend"]["version"], "1.1.0")
+
+    def test_pair_update_stages_both_components_and_preserves_runtime(self):
+        from scripts.release_app import digest
+        (self.source / "static" / "index.html").write_text("updated", encoding="utf-8")
+        ui = self._build("ui", "1.1.0", ["1.1.0"])
+        backend = self._build("backend", "1.1.0", ["1.1.0"])
+        descriptor = {"format": 1, "version": "1.1.0",
+                      "ui": {"version": "1.1.0", "checksum": digest(ui)},
+                      "backend": {"version": "1.1.0", "checksum": digest(backend)}}
+        (self.share / "NPI-pair-v1.1.0.json").write_text(json.dumps(descriptor), encoding="utf-8")
+        supervisor, errors = self._start_supervisor()
+        def send(message, timeout=10):
+            return request_at(supervisor.control.address, supervisor.control.key, message, timeout)
+        candidate = send({"operation": "check"})["recommendation"]
+        message = {"operation": "apply", "type": "pair", "version": candidate["version"],
+                   "checksum": candidate["checksum"], "idempotencyKey": str(uuid.uuid4()),
+                   "actor": {"id": 1, "name": "Tester"}}
+        result = send(message)
+        self.assertEqual(send(message)["jobId"], result["jobId"])
+        job = wait_until(lambda: _terminal(send, result["jobId"]))
+        self.assertEqual(job["state"], "succeeded", job)
+        self.assertEqual(send({"operation": "status"})["active"], {"ui": "1.1.0", "backend": "1.1.0"})
+        self.assertEqual((self.runtime / "storage" / "upload.txt").read_text(), "upload")
+        self.assertEqual((self.runtime / "data" / "secret_key.txt").read_text(), "s" * 64)
+        self.assertEqual(errors, [])
+
+    def test_pair_changed_after_check_is_rejected_before_downtime(self):
+        from scripts.release_app import digest
+        ui = self._build("ui", "1.1.0", ["1.1.0"])
+        backend = self._build("backend", "1.1.0", ["1.1.0"])
+        descriptor = {"format": 1, "version": "1.1.0",
+                      "ui": {"version": "1.1.0", "checksum": digest(ui)},
+                      "backend": {"version": "1.1.0", "checksum": digest(backend)}}
+        path = self.share / "NPI-pair-v1.1.0.json"
+        path.write_text(json.dumps(descriptor), encoding="utf-8")
+        supervisor, errors = self._start_supervisor()
+        def send(message, timeout=10):
+            return request_at(supervisor.control.address, supervisor.control.key, message, timeout)
+        candidate = send({"operation": "check"})["recommendation"]
+        path.write_text(json.dumps(descriptor, indent=2), encoding="utf-8")
+        original_pid = supervisor.process.pid
+        result = send({"operation": "apply", "type": "pair", "version": candidate["version"],
+                       "checksum": candidate["checksum"], "idempotencyKey": str(uuid.uuid4()),
+                       "actor": {"id": 1, "name": "Tester"}})
+        job = wait_until(lambda: _terminal(send, result["jobId"]))
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("changed", job["message"])
+        self.assertEqual(supervisor.process.pid, original_pid)
+        self.assertEqual(send({"operation": "status"})["active"], {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(errors, [])
+
+    def test_failed_pair_start_recovers_previous_pair(self):
+        from scripts.release_app import digest
+        (self.source / "static" / "index.html").write_text("broken", encoding="utf-8")
+        ui = self._build("ui", "1.1.0", ["1.1.0"])
+        backend = self._build("backend", "1.1.0", ["1.1.0"])
+        descriptor = {"format": 1, "version": "1.1.0",
+                      "ui": {"version": "1.1.0", "checksum": digest(ui)},
+                      "backend": {"version": "1.1.0", "checksum": digest(backend)}}
+        (self.share / "NPI-pair-v1.1.0.json").write_text(json.dumps(descriptor), encoding="utf-8")
+        supervisor, errors = self._start_supervisor()
+        def send(message, timeout=10):
+            return request_at(supervisor.control.address, supervisor.control.key, message, timeout)
+        candidate = send({"operation": "check"})["recommendation"]
+        result = send({"operation": "apply", "type": "pair", "version": candidate["version"],
+                       "checksum": candidate["checksum"], "idempotencyKey": str(uuid.uuid4()),
+                       "actor": {"id": 1, "name": "Tester"}})
+        job = wait_until(lambda: _terminal(send, result["jobId"]))
+        self.assertEqual(job["state"], "rolled_back", job)
+        self.assertEqual(send({"operation": "status"})["active"], {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual((self.runtime / "storage" / "upload.txt").read_text(), "upload")
+        self.assertEqual(errors, [])
+
     def test_legacy_share_uses_new_release_location_and_reports_actual_share(self):
         state_path = self.runtime / ".npi-supervisor" / "state.json"
         data = json.loads(state_path.read_text(encoding="utf-8"))

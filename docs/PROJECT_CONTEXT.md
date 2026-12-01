@@ -78,8 +78,11 @@ không nói rõ cần thay đổi.
   Backend 1.0.2 lên UI 1.0.4 / Backend 1.0.3 và vá supervisor đã cài bản
   timeout. SHA-256 `a1c5676587c6b271779463d03713603246f004a905e86cf670255b661fd400ff`.
   Đã kiểm thử ZIP với portable host, đăng nhập Admin, status, rollback và dữ
-  liệu giả lập; chưa publish SMB hay cài trên host thật. Hướng dẫn:
+  liệu giả lập; chưa publish SMB. Hướng dẫn:
   [SMB share update](SMB_SHARE_UPDATE_1_0_4.md).
+- State và manifest host sau đó xác nhận cặp 1.1.1 / 1.1.1. Gói baseline
+  1.1.2 / 1.1.2 và C# Host Manager 1.0.1 đã tạo local, chưa xác nhận cài host; xem
+  [version hiện tại](VERSION_TRACKING.md) và [Host Manager](HOST_MANAGER.md).
 - Mục tiêu phát hành: ZIP code theo version, manifest/checksum, kiểm thử,
   backup nhất quán trước cập nhật, downtime có thông báo và rollback tương
   thích schema. `NPI_App.zip` là client desktop, không phải ZIP cập nhật server.

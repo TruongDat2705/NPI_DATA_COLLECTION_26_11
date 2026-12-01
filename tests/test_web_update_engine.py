@@ -58,6 +58,41 @@ class UpdateEngineTests(unittest.TestCase):
         self.assertEqual((root / "restore" / "config" / "settings.txt").read_text(), "config")
         self.assertEqual(Path(backup["secret"]).read_text(), "k" * 64)
 
+    def test_backup_preserves_and_verifies_separate_security_database(self):
+        root = Path.cwd() / ("security-backup-test-" + uuid.uuid4().hex)
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root, True)
+        runtime = root / "runtime"
+        for name in ("data", "config", "storage"):
+            (runtime / name).mkdir(parents=True)
+        for name, value in (("npi_requests.db", "business"), ("auth_security.db", "security")):
+            with closing(sqlite3.connect(runtime / "data" / name)) as connection:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE fixture (value TEXT)")
+                connection.execute("INSERT INTO fixture VALUES (?)", (value,))
+                connection.commit()
+        (runtime / "data" / "secret_key.txt").write_text("k" * 64, encoding="utf-8")
+        backup = backup_runtime(runtime, root / "backups")
+        with closing(sqlite3.connect(Path(backup["security"]).as_uri() + "?mode=ro", uri=True)) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(connection.execute("SELECT value FROM fixture").fetchone()[0], "security")
+        self.assertTrue(verify_backup(backup["archive"]))
+
+    def test_backup_rejects_a_corrupt_security_database(self):
+        root = Path.cwd() / ("security-backup-test-" + uuid.uuid4().hex)
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root, True)
+        runtime = root / "runtime"
+        for name in ("data", "config", "storage"):
+            (runtime / name).mkdir(parents=True)
+        with closing(sqlite3.connect(runtime / "data" / "npi_requests.db")) as connection:
+            connection.execute("CREATE TABLE fixture (value TEXT)")
+        (runtime / "data" / "auth_security.db").write_bytes(b"not a SQLite database")
+        (runtime / "data" / "secret_key.txt").write_text("k" * 64, encoding="utf-8")
+        with self.assertRaises(sqlite3.DatabaseError):
+            backup_runtime(runtime, root / "backups")
+        self.assertEqual(list((root / "backups").glob("*.auth-security.db")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

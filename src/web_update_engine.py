@@ -12,18 +12,24 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import uuid
 import zipfile
 
-from scripts.release_app import HASH_PATTERN, MAX_BYTES, digest, local_path
-from src.release_packages import (check_host_pair, read_typed_directory,
+from scripts.release_app import HASH_PATTERN, MAX_BYTES, check_version, digest, local_path
+from src.release_packages import (_load_manifest, check_host_pair, read_typed_directory,
                                   stage_typed_release, validate_pair,
                                   verify_typed_archive)
 
 
 PACKAGE_NAME = re.compile(r"NPI-(ui|backend)-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip")
+PAIR_NAME = re.compile(r"NPI-pair-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.json")
 STABLE_MODULES = ("host_control.py", "supervised_runtime.py", "update_maintenance.py")
 PROJECT = Path(__file__).resolve().parents[1]
+
+
+class PairNotNewer(ValueError):
+    pass
 
 
 def schema_digest(connection):
@@ -94,6 +100,8 @@ def backup_runtime(runtime, backup_directory):
     snapshot = backup_directory / (identifier + ".db-snapshot")
     archive_path = backup_directory / (identifier + ".zip")
     secret_path = backup_directory / (identifier + ".secret-key.txt")
+    security_backup = backup_directory / (identifier + ".auth-security.db")
+    security_verified = False
     try:
         database = runtime / "data" / "npi_requests.db"
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as source:
@@ -104,6 +112,23 @@ def backup_runtime(runtime, backup_directory):
         with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Backup database integrity check failed.")
+        security_source = runtime / "data" / "auth_security.db"
+        if security_source.exists() or security_source.is_symlink():
+            if (not security_source.is_file() or security_source.is_symlink()
+                    or getattr(security_source.lstat(), "st_file_attributes", 0) & 0x400
+                    or local_path(security_source) != security_source):
+                raise ValueError("Security database cannot be missing or redirected.")
+            with security_backup.open("xb"):
+                pass
+            with closing(sqlite3.connect(security_source.as_uri() + "?mode=ro", uri=True)) as source:
+                with closing(sqlite3.connect(security_backup)) as destination:
+                    source.backup(destination)
+                    destination.execute("PRAGMA journal_mode=DELETE")
+            protect_path(security_backup)
+            with closing(sqlite3.connect(security_backup.as_uri() + "?mode=ro", uri=True)) as connection:
+                if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("Security database backup integrity check failed.")
+            security_verified = True
         with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(snapshot, "data/npi_requests.db")
             for directory in ("config", "storage"):
@@ -141,11 +166,16 @@ def backup_runtime(runtime, backup_directory):
         protect_path(secret_path)
         if secret_path.read_bytes() != secret:
             raise ValueError("Secret backup verification failed.")
-        return {"archive": str(archive_path), "secret": str(secret_path)}
+        result = {"archive": str(archive_path), "secret": str(secret_path)}
+        if security_verified:
+            result["security"] = str(security_backup)
+        return result
     finally:
         for path in (snapshot, Path(str(snapshot) + "-wal"), Path(str(snapshot) + "-shm")):
             if path.exists():
                 path.unlink()
+        if not security_verified and security_backup.exists():
+            security_backup.unlink()
 
 
 def _checksum(package):
@@ -168,6 +198,79 @@ def _installed(manifest):
         except metadata.PackageNotFoundError as error:
             raise ValueError(f"Missing host dependency: {name}") from error
     return versions
+
+
+def _version_key(version):
+    check_version(version)
+    return tuple(int(part) for part in version.split("."))
+
+
+def build_pair_descriptor(version, ui_package, backend_package, output):
+    _version_key(version)
+    manifests, components = [], {}
+    for kind, package in (("ui", ui_package), ("backend", backend_package)):
+        package = local_path(package)
+        match = PACKAGE_NAME.fullmatch(package.name)
+        if not match or match.group(1) != kind or not package.is_file() or package.stat().st_size > MAX_BYTES:
+            raise ValueError("Invalid typed package path.")
+        checksum = _checksum(package)
+        if digest(package) != checksum:
+            raise ValueError("Package checksum mismatch.")
+        manifest = verify_typed_archive(package)
+        if (manifest["type"], manifest["version"]) != (kind, match.group(2)):
+            raise ValueError("Package identity does not match filename.")
+        manifests.append(manifest)
+        components[kind] = {"version": manifest["version"], "checksum": checksum}
+    validate_pair(*manifests, schema_id=manifests[0]["schemaId"],
+                  dependencies=manifests[0]["dependencies"])
+    output = local_path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    descriptor = output / f"NPI-pair-v{version}.json"
+    content = json.dumps({"format": 1, "version": version, **components}, indent=2).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix=".npi-pair-build-", dir=output) as temporary:
+        snapshot = Path(temporary) / "pair.json"
+        snapshot.write_bytes(content)
+        os.link(snapshot, descriptor)
+    return descriptor
+
+
+def _read_pair(share, path, ui, backend, schema_id, installed):
+    match = PAIR_NAME.fullmatch(path.name)
+    if not match or not path.is_file() or path.stat().st_size > 16384:
+        raise ValueError("Invalid pair descriptor.")
+    raw = path.read_bytes()
+    if len(raw) > 16384:
+        raise ValueError("Pair descriptor exceeds size limit.")
+    pair = _load_manifest(raw)
+    if (not isinstance(pair, dict) or set(pair) != {"format", "version", "ui", "backend"}
+            or type(pair["format"]) is not int or pair["format"] != 1
+            or pair["version"] != match.group(1)):
+        raise ValueError("Invalid pair descriptor fields.")
+    _version_key(pair["version"])
+    manifests = []
+    for kind, active in (("ui", ui), ("backend", backend)):
+        item = pair[kind]
+        if not isinstance(item, dict) or set(item) != {"version", "checksum"}:
+            raise ValueError("Invalid pair component.")
+        version = item["version"]
+        if _version_key(version) < _version_key(active["version"]):
+            raise PairNotNewer("Pair would downgrade an active component.")
+        checksum = item["checksum"]
+        if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
+            raise ValueError("Invalid pair component checksum.")
+        package = share / f"NPI-{kind}-v{version}.zip"
+        if not package.is_file() or package.stat().st_size > MAX_BYTES:
+            raise ValueError("Invalid pair package file.")
+        if _checksum(package) != checksum or digest(package) != checksum:
+            raise ValueError("Pair package checksum mismatch.")
+        manifest = verify_typed_archive(package)
+        if (manifest["type"], manifest["version"]) != (kind, version):
+            raise ValueError("Pair package identity mismatch.")
+        manifests.append(manifest)
+    if (pair["ui"]["version"], pair["backend"]["version"]) == (ui["version"], backend["version"]):
+        raise PairNotNewer("Pair is already active.")
+    validate_pair(*manifests, schema_id=schema_id, dependencies=installed)
+    return dict(pair, checksum=hashlib.sha256(raw).hexdigest())
 
 
 def _catalog(share, ui_directory, backend_directory, schema_id):
@@ -203,7 +306,21 @@ def _catalog(share, ui_directory, backend_directory, schema_id):
         except (OSError, ValueError, UnicodeError, KeyError, zipfile.BadZipFile) as error:
             item["reason"] = str(error)[:512]
         packages.append(item)
-    return {"packages": packages}
+    pairs = [path for path in share.iterdir() if PAIR_NAME.fullmatch(path.name)]
+    if len(pairs) > 200:
+        raise ValueError("Pair catalog exceeds the supported size.")
+    recommendation = None
+    invalid_pairs = 0
+    for path in sorted(pairs, key=lambda item: _version_key(PAIR_NAME.fullmatch(item.name).group(1)), reverse=True):
+        try:
+            recommendation = _read_pair(share, path, ui, backend, schema_id, installed)
+            break
+        except PairNotNewer:
+            continue
+        except (OSError, ValueError, UnicodeError, KeyError, TypeError, zipfile.BadZipFile):
+            invalid_pairs += 1
+            continue
+    return {"packages": packages, "recommendation": recommendation, "invalidPairCount": invalid_pairs}
 
 
 def _stage(share, cache, package_type, version, checksum):
@@ -218,6 +335,23 @@ def _stage(share, cache, package_type, version, checksum):
     if (manifest["type"], manifest["version"]) != (package_type, version):
         raise ValueError("Package identity does not match selection.")
     return {"directory": str(staged)}
+
+
+def _stage_pair(share, cache, version, checksum, ui_directory, backend_directory, schema_id):
+    _version_key(version)
+    if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
+        raise ValueError("Invalid pair selection checksum.")
+    share = Path(share)
+    ui = read_typed_directory(ui_directory)
+    backend = read_typed_directory(backend_directory)
+    pair = _read_pair(share, share / f"NPI-pair-v{version}.json", ui, backend,
+                      schema_id, _installed(ui))
+    if pair["checksum"] != checksum:
+        raise ValueError("Pair descriptor changed since catalog check.")
+    directories = [_stage(share, cache, kind, pair[kind]["version"], pair[kind]["checksum"])["directory"]
+                   for kind in ("ui", "backend")]
+    check_host_pair(*directories, schema_id)
+    return {"uiDirectory": directories[0], "backendDirectory": directories[1]}
 
 
 def _worker(operation, arguments, timeout):
@@ -247,6 +381,12 @@ def catalog(share, ui_directory, backend_directory, schema_id, timeout=30):
 def stage(share, cache, package_type, version, checksum, timeout=30):
     return Path(_worker("stage", [str(share), str(cache), package_type, version,
                                   checksum], timeout)["directory"])
+
+
+def stage_pair(share, cache, version, checksum, ui_directory, backend_directory, schema_id, timeout=30):
+    result = _worker("stage-pair", [str(share), str(cache), version, checksum,
+                                    str(ui_directory), str(backend_directory), schema_id], timeout)
+    return Path(result["uiDirectory"]), Path(result["backendDirectory"])
 
 
 def compose(ui_directory, backend_directory, schema_id, deployments):
@@ -283,6 +423,8 @@ def main():
             result = _catalog(*arguments)
         elif operation == "stage":
             result = _stage(*arguments)
+        elif operation == "stage-pair":
+            result = _stage_pair(*arguments)
         else:
             raise ValueError("Unknown release worker operation.")
         print(json.dumps(result, ensure_ascii=True))

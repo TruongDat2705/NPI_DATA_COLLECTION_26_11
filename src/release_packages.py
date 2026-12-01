@@ -221,7 +221,7 @@ def validate_pair(ui, backend, *, schema_id, dependencies, python_version=None):
 
 
 def build_typed_release(source, output, package_type, version, notes, tests,
-                        schema_id, compatible_versions, source_revision=None):
+                        schema_id, compatible_versions, source_revision=None, working_tree_changes=None):
     check_package_type(package_type)
     check_version(version)
     source = Path(source).resolve()
@@ -251,8 +251,11 @@ def build_typed_release(source, output, package_type, version, notes, tests,
     pins = read_dependency_pins(requirements.read_text(encoding="utf-8"))
     revision = source_revision or subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    changes = "" if source_revision else subprocess.check_output(
-        ["git", "-C", str(source), "status", "--porcelain"], text=True).strip()
+    if working_tree_changes is not None and not source_revision:
+        raise ValueError("Explicit source revision is required with supplied working-tree changes.")
+    changes = working_tree_changes if working_tree_changes is not None else (
+        "" if source_revision else subprocess.check_output(
+            ["git", "-C", str(source), "status", "--porcelain"], text=True).strip())
     manifest = {
         "format": 2, "type": package_type, "version": version,
         "sourceRevision": revision, "workingTreeChanges": changes,

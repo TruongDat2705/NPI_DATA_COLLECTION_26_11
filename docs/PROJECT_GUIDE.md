@@ -61,6 +61,13 @@ validated local staging and a foreground host launcher with release header.
 Typed UI/Backend format-2 build/stage/host-compatibility checks plus
 [supervised Admin updates](SUPERVISED_UPDATES.md) are available. Adopt a
 reviewed baseline once on the host before using the web console.
+The workspace also implements [latest-compatible paired web updates](WEB_PAIR_UPDATES.md);
+the operator confirms Host Manager has prepared the host at UI/Backend 1.1.2.
+The 1.1.3 smoke pair is published and catalog-verified; operator activation is
+still pending. The separate C# [Host Manager](HOST_MANAGER.md) manages that
+supervisor and can start it when the current Windows user logs in; it is not a
+Windows service. Host Manager 1.0.3 fixes a Prepare resource lookup; replace the
+EXE only and never Prepare an already-updated 1.1.2 host again.
 The current default release share is
 `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`;
 existing hosts require updated stable supervisor tooling to use it.
