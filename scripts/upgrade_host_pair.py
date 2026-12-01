@@ -10,6 +10,7 @@ import uuid
 
 OLD_PAIR = ("1.0.2", "1.0.1")
 NEW_PAIR = ("1.0.3", "1.0.2")
+RECORD_NAME = "manual-workspace-pair.json"
 
 
 def upgrade(root, bundle, rollback=False):
@@ -32,7 +33,7 @@ def upgrade(root, bundle, rollback=False):
             if sys.platform == "win32":
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             probe.bind((state.data["host"], state.data["port"]))
-        record_path = state.directory / "manual-workspace-pair.json"
+        record_path = state.directory / RECORD_NAME
         if rollback:
             record = json.loads(record_path.read_text(encoding="utf-8"))
             if active != record["candidate"]:

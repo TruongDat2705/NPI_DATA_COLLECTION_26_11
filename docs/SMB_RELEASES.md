@@ -3,7 +3,7 @@
 ## Mô hình đã chọn
 
 ```text
-Dev -> SMB: \\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases\NPI-v1.0.0.zip
+Dev -> SMB: \\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases\NPI-v1.0.0.zip
                          + NPI-v1.0.0.zip.sha256
                             |
                             v kiểm tra checksum/manifest, copy local
@@ -137,7 +137,7 @@ Kết quả: `release\NPI-v1.0.0.zip` và `.zip.sha256`. Không ghi đè version
 Copy cả hai vào SMB, checksum sau cùng:
 
 ```powershell
-$share = '\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases'
+$share = '\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases'
 # Tạo thư mục releases một lần nếu chưa có và bạn có quyền.
 New-Item -ItemType Directory -Path $share -Force
 # overwrite=false: refuse an existing version, including concurrent publishers.

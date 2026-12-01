@@ -18,7 +18,12 @@ If SMB checks intermittently fail on the host, see the separate
 Backend ZIP alone cannot install the fix.
 
 - SMB holds published UI/Backend ZIPs and adjacent checksums:
-  `\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases`.
+  `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
+- Updated supervisor tooling maps the former default share to this new path at
+  startup; custom shares remain unchanged. Admin > Updates displays the actual
+  supervisor share and can copy it for File Explorer. Existing hosts need the
+  updated stable tooling and UI installed separately; a Backend ZIP alone does
+  not update the supervisor. Existing published ZIPs are not moved automatically.
 - The host keeps Python, supervisor, release cache, update state, backups,
   SQLite, configuration, uploads and secret on its local disk.
 - One supervisor owns one Flask/Waitress child on `10.240.31.112:9172`.
@@ -147,7 +152,7 @@ app against the same runtime while the old launcher is still running.
 From the host app directory, using the existing portable Python or venv:
 
 ```powershell
-.\run_supervised_host.bat adopt --ui-directory .\releases\ui\1.0.0 --backend-directory .\releases\backend\1.0.0 --runtime C:\Users\zbrzyy\NPI\NPI_DATA_COLLECTION --schema-id reviewed-baseline-1 --host 10.240.31.112 --port 9172 --share \\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases --confirm-reviewed
+.\run_supervised_host.bat adopt --ui-directory .\releases\ui\1.0.0 --backend-directory .\releases\backend\1.0.0 --runtime C:\Users\zbrzyy\NPI\NPI_DATA_COLLECTION --schema-id reviewed-baseline-1 --host 10.240.31.112 --port 9172 --share \\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases --confirm-reviewed
 .\run_supervised_host.bat run --runtime C:\Users\zbrzyy\NPI\NPI_DATA_COLLECTION
 ```
 

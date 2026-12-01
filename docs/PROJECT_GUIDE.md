@@ -61,6 +61,9 @@ validated local staging and a foreground host launcher with release header.
 Typed UI/Backend format-2 build/stage/host-compatibility checks plus
 [supervised Admin updates](SUPERVISED_UPDATES.md) are available. Adopt a
 reviewed baseline once on the host before using the web console.
+The current default release share is
+`\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`;
+existing hosts require updated stable supervisor tooling to use it.
 **Not implemented:** automatic migrations, database restore, dependency upgrades,
 automatic latest-version deployment or restart service. Use the SMB runbook for compatible
 releases; the manual procedure below is an alternative, not the ZIP updater.

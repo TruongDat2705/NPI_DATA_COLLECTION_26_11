@@ -1,6 +1,9 @@
 .updates-console h2 { margin: 0; font-size: 1.1rem; }
 .updates-console .toolbar p { margin: .25rem 0 0; }
 .updates-console p, .updates-console dd { overflow-wrap: anywhere; }
+.updates-share { display: grid; gap: .5rem; margin: 1rem 0; font-weight: 700; }
+.updates-share span { display: flex; gap: .5rem; }
+.updates-share input { flex: 1; min-width: 0; }
 .updates-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin: 1rem 0; }
 .updates-summary div { min-width: 0; padding: .75rem; border: 1px solid var(--border); background: var(--surface-soft); }
 .updates-summary dt { color: var(--muted); font-weight: 700; }

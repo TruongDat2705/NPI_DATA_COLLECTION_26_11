@@ -203,6 +203,8 @@ const AdminUpdates = (() => {
     available = data.available;
     token = data.csrfToken;
     el("updatesSignIn").hidden = true;
+    el("updatesShare").value = typeof data.share === "string" ? data.share : "";
+    el("updatesShareCopy").disabled = !el("updatesShare").value;
     el("updatesActive").textContent = tuple(data.active);
     el("updatesPrevious").textContent = tuple(data.previous);
     const observed = data.currentJob || data.lastJob;
@@ -226,6 +228,8 @@ const AdminUpdates = (() => {
     intent = readIntent();
     available = false;
     token = "";
+    el("updatesShare").value = "";
+    el("updatesShareCopy").disabled = true;
     clearPackages();
     renderControls();
     message("Loading update status…");
@@ -290,6 +294,14 @@ const AdminUpdates = (() => {
   function init() {
     if (initialized) return;
     initialized = true;
+    el("updatesShareCopy").addEventListener("click", () => {
+      el("updatesShare").select();
+      try {
+        message(document.execCommand("copy") ? "SMB path copied." : "Copy the selected SMB path manually.");
+      } catch {
+        message("Copy the selected SMB path manually.");
+      }
+    });
     el("updatesCheck").addEventListener("click", check);
     el("updatesPackage").addEventListener("change", describeSelection);
     el("updatesApply").addEventListener("click", review);

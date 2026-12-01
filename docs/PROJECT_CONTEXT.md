@@ -72,6 +72,14 @@ không nói rõ cần thay đổi.
   activation và phục hồi code tương thích. Cần adoption một lần trên host,
   console giữ mở; không tự khởi động sau reboot hoặc restore DB.
   Không dùng format-1 launcher để chạy typed package.
+- SMB mặc định mới: `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
+  Host hiện có cần cập nhật stable supervisor tooling; không tự chuyển ZIP cũ.
+- Gói offline local `NPI-smb-share-update-v1.0.4.zip` nâng pair UI 1.0.3 /
+  Backend 1.0.2 lên UI 1.0.4 / Backend 1.0.3 và vá supervisor đã cài bản
+  timeout. SHA-256 `a1c5676587c6b271779463d03713603246f004a905e86cf670255b661fd400ff`.
+  Đã kiểm thử ZIP với portable host, đăng nhập Admin, status, rollback và dữ
+  liệu giả lập; chưa publish SMB hay cài trên host thật. Hướng dẫn:
+  [SMB share update](SMB_SHARE_UPDATE_1_0_4.md).
 - Mục tiêu phát hành: ZIP code theo version, manifest/checksum, kiểm thử,
   backup nhất quán trước cập nhật, downtime có thông báo và rollback tương
   thích schema. `NPI_App.zip` là client desktop, không phải ZIP cập nhật server.

@@ -125,8 +125,23 @@ class SupervisorProcessTests(unittest.TestCase):
                                    "Fixture", "Fixture tests", "fixture", compatible,
                                    source_revision="fixture")
 
+    def test_legacy_share_uses_new_release_location_and_reports_actual_share(self):
+        state_path = self.runtime / ".npi-supervisor" / "state.json"
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        data["share"] = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
+        state_path.write_text(json.dumps(data), encoding="utf-8")
+        supervisor = Supervisor(self.runtime)
+        expected = r"\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases"
+        self.assertEqual(supervisor.handle({"operation": "status"})["share"], expected)
+        with patch("scripts.host_supervisor.catalog", return_value={"packages": []}) as reader:
+            supervisor.handle({"operation": "check"})
+        self.assertEqual(reader.call_args.args[0], expected)
+        supervisor.state.save()
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["share"], data["share"])
+
     def test_slow_share_gets_sixty_seconds_and_failure_clears_previous_catalog(self):
         supervisor = Supervisor(self.runtime)
+        self.assertEqual(supervisor.handle({"operation": "status"})["share"], str(self.share))
         result = {"packages": [{"type": "ui", "version": "1.0.0"}]}
         with patch("scripts.host_supervisor.catalog", return_value=result) as reader:
             self.assertEqual(supervisor.handle({"operation": "check"}), result)

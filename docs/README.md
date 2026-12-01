@@ -16,6 +16,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 
 | Cần tìm | Tài liệu |
 |---|---|
+| Version mới nhất, lịch sử và trạng thái host | [Quản lý phiên bản](VERSION_TRACKING.md) |
 | Kiến trúc, công nghệ, vị trí code | [Project Context](PROJECT_CONTEXT.md) |
 | Server hiện tại, cổng, cách chạy, kiểm tra hoạt động | [Server deployment](PROJECT_GUIDE.md#server-deployment) |
 | Quy trình phối hợp dev, kiểm thử, cập nhật và rollback | [Developer handoff](PROJECT_GUIDE.md#developer-handoff-and-release-procedure) |
@@ -51,6 +52,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 ## Cách duy trì tài liệu
 
 - Sửa hướng dẫn chi tiết tại đây, không tạo thêm bản sao ở project root.
+- Cập nhật [quản lý phiên bản](VERSION_TRACKING.md) khi tạo, publish hoặc xác nhận cài phiên bản mới.
 - Cập nhật tài liệu liên quan khi hành vi hoặc quy trình đổi; giữ trạng thái
   "đã có/chưa có" đúng với code và kết quả kiểm thử.
 - Giữ Project Context là bản tổng quan; chỉ cập nhật theo yêu cầu bàn giao

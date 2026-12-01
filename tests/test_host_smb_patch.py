@@ -92,3 +92,23 @@ class HostSmbPatchTests(unittest.TestCase):
         later.write_bytes(b"patched")
         patch_host(self.root, self.bundle, rollback=True)
         self.assertEqual(later.read_bytes(), b"original")
+
+    def test_share_patch_preserves_existing_timeout_patch_and_other_helpers(self):
+        import scripts.patch_host_smb as tooling
+        timeout_marker = self.root / MARKER
+        timeout_marker.write_text("existing timeout patch")
+        spec_path = self.bundle / "patch.json"
+        spec = json.loads(spec_path.read_text())
+        del spec["files"]["src/host_control.py"]
+        spec_path.write_text(json.dumps(spec))
+        with patch.object(tooling, "FILES", ("scripts/host_supervisor.py",)), \
+             patch.object(tooling, "MARKER", ".npi-share-tooling-patch.json"), \
+             patch.object(tooling, "BACKUP_PREFIX", "smb-share"):
+            patch_host(self.root, self.bundle)
+            self.assertEqual(self.root.joinpath(*FILES[0].split("/")).read_bytes(), b"patched")
+            for name in self.names[1:]:
+                self.assertEqual(self.root.joinpath(*name.split("/")).read_bytes(), b"original")
+            patch_host(self.root, self.bundle, rollback=True)
+        self.assertEqual(timeout_marker.read_text(), "existing timeout patch")
+        self.assertEqual(self.root.joinpath(*FILES[0].split("/")).read_bytes(), b"original")
+        self.assertEqual(self.state.read_bytes(), self.original_state)

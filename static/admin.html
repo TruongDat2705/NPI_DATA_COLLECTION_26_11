@@ -29,6 +29,9 @@
     <p id="updatesMessage" role="status" aria-live="polite">Open Updates to load status.</p>
     <a id="updatesSignIn" href="/login" hidden>Sign in</a>
     <button id="updatesResolve" type="button" hidden>Retry uncertain submission</button>
+    <label class="updates-share" for="updatesShare">SMB release folder
+      <span><input id="updatesShare" type="text" readonly placeholder="Unavailable"><button id="updatesShareCopy" type="button" disabled>Copy path</button></span>
+    </label>
     <dl class="updates-summary">
       <div><dt>Active</dt><dd id="updatesActive">Unknown</dd></div>
       <div><dt>Previous</dt><dd id="updatesPrevious">Unknown</dd></div>

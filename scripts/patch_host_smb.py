@@ -12,6 +12,7 @@ import uuid
 
 FILES = ("scripts/host_supervisor.py", "src/host_control.py")
 MARKER = ".npi-smb-tooling-patch.json"
+BACKUP_PREFIX = "smb-timeout"
 
 
 def digest(path):
@@ -72,19 +73,20 @@ def patch_host(root, bundle, rollback=False):
     if rollback:
         record = json.loads(safe_file(root, MARKER).read_text(encoding="utf-8"))
         backup_name = record["backup"]
-        if not re.fullmatch(r"host-tooling-backups/smb-timeout-[0-9a-f]{32}", backup_name):
+        if not re.fullmatch(r"host-tooling-backups/" + re.escape(BACKUP_PREFIX) + r"-[0-9a-f]{32}", backup_name):
             raise ValueError("Invalid tooling backup location.")
         backup = root.joinpath(*backup_name.split("/"))
         plan = json.loads(safe_file(root, backup_name + "/files.json").read_text(encoding="utf-8"))
         backed_up_names = set(plan)
-        original_helper = safe_file(root, backup_name + "/src/host_control.py")
-        for name in deployment_helpers(root):
-            if name not in plan:
-                plan[name] = dict(plan["src/host_control.py"])
+        if "src/host_control.py" in FILES:
+            original_helper = safe_file(root, backup_name + "/src/host_control.py")
+            for name in deployment_helpers(root):
+                if name not in plan:
+                    plan[name] = dict(plan["src/host_control.py"])
         replacements = {}
         for name, hashes in plan.items():
-            if name not in FILES and not re.fullmatch(
-                    r"runtime/\.npi-supervisor/deployments/[0-9a-f]{32}/src/host_control\.py", name):
+            if name not in FILES and not ("src/host_control.py" in FILES and re.fullmatch(
+                    r"runtime/\.npi-supervisor/deployments/[0-9a-f]{32}/src/host_control\.py", name)):
                 raise ValueError("Invalid backup target.")
             target = safe_file(root, name)
             source = (safe_file(root, backup_name + "/" + name) if name in backed_up_names
@@ -98,7 +100,7 @@ def patch_host(root, bundle, rollback=False):
             raise ValueError("Invalid tooling patch file list.")
         replacements = {}
         plan = {}
-        targets = [*FILES, *deployment_helpers(root)]
+        targets = [*FILES, *(deployment_helpers(root) if "src/host_control.py" in FILES else [])]
         for name in targets:
             source_name = name if name in FILES else "src/host_control.py"
             hashes = spec["files"][source_name]
@@ -108,7 +110,7 @@ def patch_host(root, bundle, rollback=False):
                 raise ValueError(f"Patch hash mismatch: {name}. No files changed.")
             replacements[name] = source.read_bytes()
             plan[name] = hashes
-        backup_name = "host-tooling-backups/smb-timeout-" + uuid.uuid4().hex
+        backup_name = "host-tooling-backups/" + BACKUP_PREFIX + "-" + uuid.uuid4().hex
         backup = root.joinpath(*backup_name.split("/"))
 
     with host_lock(root / "runtime"):

@@ -37,7 +37,7 @@ Neu IP khac, mo PowerShell tai thu muc da giai nen:
 
 Tham so IP/port/share chi dung khi adopt lan dau. Lan sau dung gia tri da luu.
 Mac dinh share:
-`\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases`.
+`\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
 Tai khoan Windows chay host can doc share; user chi can browser.
 Neu may khac khong truy cap duoc port, can IT cho phep inbound TCP 9172.
 HTTP chi danh cho LAN tin cay, khong ma hoa password/cookie.

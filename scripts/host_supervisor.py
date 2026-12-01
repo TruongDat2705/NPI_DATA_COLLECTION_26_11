@@ -28,7 +28,8 @@ from src.web_update_engine import (backup_runtime, catalog, compose,
                                    database_schema_digest, protect_path, stage)
 
 
-DEFAULT_SHARE = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
+LEGACY_SHARE = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
+DEFAULT_SHARE = r"\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases"
 logger = logging.getLogger(__name__)
 TERMINAL = {"succeeded", "rolled_back", "failed", "blocked"}
 DRAIN_TIMEOUT = 60
@@ -307,12 +308,18 @@ class Supervisor:
                 self.data["currentJob"] = None
             self.state.save()
 
+    @property
+    def share(self):
+        value = self.data["share"]
+        return DEFAULT_SHARE if value.rstrip("\\").casefold() == LEGACY_SHARE.casefold() else value
+
     def handle(self, message):
         operation = message.get("operation")
         if operation == "status" and set(message) == {"operation"}:
             with self.state.lock:
                 jobs = self.data["jobs"]
-                return {"available": True, "active": self._public_tuple(self.data["active"]),
+                return {"available": True, "share": self.share,
+                    "active": self._public_tuple(self.data["active"]),
                         "previous": self._public_tuple(self.data["previous"]),
                         "currentJob": self._public_job(jobs[self.data["currentJob"]]) if self.data["currentJob"] else None,
                         "lastJob": self._public_job(jobs[self.data["lastJob"]]) if self.data["lastJob"] else None}
@@ -325,11 +332,11 @@ class Supervisor:
         if operation == "check" and set(message) == {"operation"}:
             active = self.data["active"]
             try:
-                result = catalog(self.data["share"], active["uiDirectory"],
+                result = catalog(self.share, active["uiDirectory"],
                                  active["backendDirectory"], self.data["schemaId"],
                                  timeout=RELEASE_SHARE_TIMEOUT)
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
-                logger.error("SMB release check failed for %s: %s", self.data["share"], error)
+                logger.error("SMB release check failed for %s: %s", self.share, error)
                 with self.state.lock:
                     self.catalog = []
                 return {"error": True, "message": (
@@ -399,7 +406,7 @@ class Supervisor:
         lifecycle_owned = False
         try:
             self._job(job_id, "staging", "Validating and staging release.")
-            selected = stage(self.data["share"], self.state.directory / "cache",
+            selected = stage(self.share, self.state.directory / "cache",
                              job["type"], job["version"], job["intent"]["checksum"],
                              timeout=RELEASE_SHARE_TIMEOUT)
             if self.stop_event.is_set():

@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 rem Usage: run_smb_release.bat VERSION [HOST] [PORT]
-set "RELEASE_SHARE=\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
+set "RELEASE_SHARE=\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases"
 set "HOST=10.240.31.112"
 set "PORT=9172"
 set "PYTHON=%~dp0python_portable\python.exe"

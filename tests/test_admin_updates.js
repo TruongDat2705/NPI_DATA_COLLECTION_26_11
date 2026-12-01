@@ -10,7 +10,8 @@ function setup(responses, initialStorage = {}) {
   const ids = ["updatesMessage", "updatesSignIn", "updatesActive", "updatesPrevious",
     "updatesJob", "updatesCheck", "updatesPackage", "updatesDetails", "updatesApply",
     "updatesDialog", "updatesConfirmText", "updatesConfirm", "updatesCancel",
-    "updatesResolve", "updatesResolveDialog", "updatesResolveCancel", "updatesResolveConfirm"];
+    "updatesResolve", "updatesResolveDialog", "updatesResolveCancel", "updatesResolveConfirm",
+    "updatesShare", "updatesShareCopy"];
   const elements = {};
   class Element {
     constructor(id) { this.id = id; this.textContent = ""; this.hidden = false; this.disabled = false; this.value = ""; this.children = []; this.listeners = {}; }
@@ -18,6 +19,7 @@ function setup(responses, initialStorage = {}) {
     appendChild(child) { this.children.push(child); return child; }
     replaceChildren(...children) { this.children = children; }
     focus() { this.focused = true; }
+    select() { this.selected = true; }
     showModal() { this.open = true; }
     close() { this.open = false; this.listeners.close?.(); }
     async fire(event, detail = {}) { return this.listeners[event]?.({preventDefault() {}, ...detail}); }
@@ -27,7 +29,7 @@ function setup(responses, initialStorage = {}) {
   const calls = [];
   const timers = new Map();
   let nextTimer = 1;
-  const document = {getElementById: id => elements[id], createElement: tag => new Element(tag)};
+  const document = {getElementById: id => elements[id], createElement: tag => new Element(tag), execCommand: command => command === "copy"};
   const context = {
     document, console, crypto: {getRandomValues: bytes => bytes.fill(42)},
     sessionStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)},
@@ -51,6 +53,24 @@ function setup(responses, initialStorage = {}) {
 
 const status = {available: true, active: {ui: "1", backend: "2"}, previous: null, currentJob: null, lastJob: null, csrfToken: "csrf"};
 const packageData = {type: "ui", version: "<img src=x onerror=alert(1)>", checksum: "sha", notes: "<script>bad</script>", compatible: true, reason: ""};
+
+test("shows and copies the supervisor's actual release share", async () => {
+  const share = "\\\\Saigon\\osv\\Operations\\public_folder\\TRINH_CAO\\SharedApps\\NPI_DATA_COLLECTION\\releases";
+  const app = setup([{body: {...status, share}}]);
+  await app.updates.open();
+  assert.equal(app.elements.updatesShare.value, share);
+  await app.elements.updatesShareCopy.fire("click");
+  assert.equal(app.elements.updatesShare.selected, true);
+  assert.match(app.elements.updatesMessage.textContent, /copied/i);
+});
+
+test("does not show a stale share when supervisor status has no share", async () => {
+  const app = setup([{body: {...status, share: "custom share"}}, {body: status}]);
+  await app.updates.open();
+  await app.updates.open();
+  assert.equal(app.elements.updatesShare.value, "");
+  assert.equal(app.elements.updatesShareCopy.disabled, true);
+});
 
 test("check uses CSRF, explicit selection and renders hostile text as text", async () => {
   const app = setup([{body: status}, {body: {packages: [packageData]}}]);

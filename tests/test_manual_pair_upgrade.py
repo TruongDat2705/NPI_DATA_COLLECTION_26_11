@@ -76,3 +76,13 @@ class ManualPairUpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upgrade(self.root, self.bundle)
         self.assertEqual(state_path.read_bytes(), before)
+
+    def test_new_upgrade_record_does_not_replace_previous_pair_record(self):
+        state_directory = self.runtime / ".npi-supervisor"
+        old_record = state_directory / "manual-workspace-pair.json"
+        old_record.write_text("previous upgrade record")
+        with patch("scripts.upgrade_host_pair.RECORD_NAME", "manual-smb-share-pair.json"):
+            upgrade(self.root, self.bundle)
+            self.assertTrue((state_directory / "manual-smb-share-pair.json").exists())
+            upgrade(self.root, self.bundle, rollback=True)
+        self.assertEqual(old_record.read_text(), "previous upgrade record")
