@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import threading
 
 from flask import Blueprint, jsonify
 from flask_login import current_user, login_required
@@ -12,28 +13,57 @@ notification_blueprint = Blueprint(
     __name__,
 )
 
+# shortcut: in-process throttle, per Waitress process; move to a scheduled job if running multiple processes
+_MAINTENANCE_INTERVAL = timedelta(minutes=10)
+_maintenance_lock = threading.Lock()
+_last_reminder_run = {}
+_last_cleanup_run = {"at": None}
+
 
 @notification_blueprint.get("/api/notifications")
 @login_required
 def list_notifications():
-    retention_cutoff = (
-        datetime.now(timezone.utc) - timedelta(days=3)
-    ).isoformat()
+    now = datetime.now(timezone.utc)
+    with _maintenance_lock:
+        last_reminder = _last_reminder_run.get(current_user.user_id)
+        should_run_reminders = (
+            current_user.approved_role == "OWNER"
+            and (
+                last_reminder is None
+                or (now - last_reminder) >= _MAINTENANCE_INTERVAL
+            )
+        )
+        if should_run_reminders:
+            _last_reminder_run[current_user.user_id] = now
+
+        last_cleanup = _last_cleanup_run["at"]
+        should_run_cleanup = (
+            last_cleanup is None
+            or (now - last_cleanup) >= _MAINTENANCE_INTERVAL
+        )
+        if should_run_cleanup:
+            _last_cleanup_run["at"] = now
+
     with get_connection() as connection:
-        if current_user.approved_role == "OWNER":
+        mutated = False
+        if should_run_reminders:
             create_overdue_review_reminders(
                 connection,
                 current_user.user_id,
             )
-        connection.execute(
-            """
-            DELETE FROM notifications
-            WHERE is_read = 1
-              AND read_at_utc IS NOT NULL
-              AND read_at_utc <= ?
-            """,
-            (retention_cutoff,),
-        )
+            mutated = True
+        if should_run_cleanup:
+            retention_cutoff = (now - timedelta(days=3)).isoformat()
+            connection.execute(
+                """
+                DELETE FROM notifications
+                WHERE is_read = 1
+                  AND read_at_utc IS NOT NULL
+                  AND read_at_utc <= ?
+                """,
+                (retention_cutoff,),
+            )
+            mutated = True
         rows = connection.execute(
             """
             SELECT
@@ -65,7 +95,8 @@ def list_notifications():
             """,
             (current_user.user_id,),
         ).fetchone()[0]
-        connection.commit()
+        if mutated:
+            connection.commit()
 
     return jsonify({
         "status": "COMPLETED",

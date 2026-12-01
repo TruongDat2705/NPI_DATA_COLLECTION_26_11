@@ -28,16 +28,16 @@
       <input id="ticketAttachments" type="file" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,.doc,.docx,.ppt,.pptx">
     </label>
     <ul id="ticketAttachmentList" class="ticket-attachment-selection" aria-live="polite"></ul>
-    <div id="ticketFormMessage" class="hide" role="status"></div>
+    <div id="ticketFormMessage" class="hide"></div>
     <div class="actions"><button class="primary" type="submit">Send Ticket</button></div>
   </form>
   <hr>
   <h3>My Request Tickets</h3>
   <div id="myTicketList"><div class="empty">Loading tickets...</div></div>
 </dialog>
-<dialog id="profileDialog" aria-labelledby="profileDialogTitle" style="width:min(680px,94vw);max-height:85vh;overflow:auto;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
+<dialog id="profileDialog" style="width:min(680px,94vw);max-height:85vh;overflow:auto;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-    <h2 id="profileDialogTitle" style="margin:0">My Profile</h2>
+    <h2 style="margin:0">My Profile</h2>
     <button type="button" onclick="document.getElementById('profileDialog').close()">Close</button>
   </div>
   <form id="profileChangeForm">
@@ -70,7 +70,7 @@
     <label style="display:flex;flex-direction:column;gap:6px;margin:12px 0">Confirm New Password
       <input id="confirmNewPassword" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
     </label>
-    <div id="passwordChangeFeedback" class="hide" role="status"></div>
+    <div id="passwordChangeFeedback" class="hide"></div>
     <div class="actions">
       <button class="primary" type="submit">Change Password</button>
     </div>
@@ -78,22 +78,23 @@
   </details>
 </dialog>
 <main id="workspaceContent" tabindex="-1"><section id="dashboard"><div class="panel"><div id="roleDashboard"></div></div></section>
-<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" value="AHPM4_SIC" placeholder="Product Code or Name" aria-label="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button onclick="reqSearch()">Search</button></div><div id="ro"></div></div></section>
+<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" placeholder="Product Code or Name" aria-label="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button onclick="reqSearch()">Search</button></div><div id="ro"></div></div></section>
 <section id="workflow" class="hide"><div class="panel"><div class="sub" id="roleNav"></div><div id="work"></div></div></section>
 </main></div>
-<script src="/static/js/index-state.js"></script>
+<script src="/static/js/csrf.js"></script>
+<script src="/static/js/index-state.js?v=2"></script>
 <script src="/static/js/app-version.js"></script>
 <script src="/static/js/ticket-attachments.js"></script>
-<script src="/static/js/index-core.js"></script>
+<script src="/static/js/index-core.js?v=2"></script>
 <script src="/static/js/template-download.js?v=2"></script>
 <script src="/static/js/workflow-status.js"></script>
 <script src="/static/js/workspace-requests.js"></script>
 <script src="/static/js/dashboard.js"></script>
-<script src="/static/js/requirements.js?v=3"></script>
+<script src="/static/js/requirements.js?v=4"></script>
 <script src="/static/js/owner-workflow.js?v=2"></script>
-<script src="/static/js/combined-requests.js?v=4"></script>
+<script src="/static/js/combined-requests.js?v=5"></script>
 <script src="/static/js/combined-request-wizard.js"></script>
-<script src="/static/js/request-details.js?v=3"></script>
+<script src="/static/js/request-details.js?v=4"></script>
 <script src="/static/js/analysis.js"></script>
 <script src="/static/js/submissions.js"></script>
 </body></html>

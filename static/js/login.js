@@ -108,24 +108,24 @@ const loginForm = document.getElementById(
         setLoading(true);
 
         try {
-          const response = await fetch(
-            "/api/auth/login",
-            {
-              method: "POST",
+          const loginOptions = {
+            method: "POST",
 
-              headers: {
-                "Content-Type":
-                  "application/json",
-              },
+            headers: {
+              "Content-Type":
+                "application/json",
+            },
 
-              credentials: "same-origin",
+            credentials: "same-origin",
 
-              body: JSON.stringify({
-                username,
-                password,
-              }),
-            }
-          );
+            body: JSON.stringify({
+              username,
+              password,
+            }),
+          };
+          const response = typeof csrfFetch === "function"
+            ? await csrfFetch("/api/auth/login", loginOptions)
+            : await fetch("/api/auth/login", loginOptions);
 
           let result = {};
 
@@ -148,6 +148,10 @@ const loginForm = document.getElementById(
             showMessage(errorMessage);
             setLoading(false);
             return;
+          }
+
+          if (result.csrfToken && typeof setCsrfToken === "function") {
+            setCsrfToken(result.csrfToken);
           }
 
           showMessage(

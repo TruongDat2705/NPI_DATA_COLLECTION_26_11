@@ -1,20 +1,24 @@
-import base64
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     request,
     send_file,
 )
 from flask_login import (
     current_user,
-    login_required,
 )
 
 from app.decorators import require_role
-from src.database import DATABASE_PATH, PROJECT_ROOT, Database
+from app.routes.requests import (
+    forbidden_other_owner_response,
+    owner_owns_request_in_connection,
+)
+from app.security import resolve_path_within, sanitize_download_name
+from src.database import DATABASE_PATH, Database, get_application_root
 from src.activity import (
     notify_request_participants,
     operator_assigned_to_group,
@@ -22,12 +26,15 @@ from src.activity import (
     record_audit,
     utc_now_text,
 )
+from src.excel_safety import safe_load_workbook, validate_ooxml_archive
 from src.submission_engine import (
     SubmissionEngine,
+    legacy_submission_tail,
 )
-from openpyxl import load_workbook
 from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
 
+
+PROJECT_ROOT = get_application_root()
 
 STORAGE_PATH = (
     PROJECT_ROOT
@@ -61,8 +68,15 @@ submission_blueprint = Blueprint(
 
 
 def get_authorized_submission_request(submission):
+    role = getattr(current_user, "approved_role", None)
+    if role not in ("ADMIN", "OWNER", "OPERATOR"):
+        return None, (jsonify({
+            "status": "FORBIDDEN",
+            "message": "Permission denied.",
+        }), 403)
+
     if (
-        current_user.approved_role == "OWNER"
+        role == "OWNER"
         and submission.get("status") != "SUBMITTED"
     ):
         return None, (jsonify({
@@ -78,14 +92,20 @@ def get_authorized_submission_request(submission):
             "SELECT * FROM requests WHERE request_id = ?",
             (submission["request_id"],),
         ).fetchone()
+        if request_row is not None and role == "OWNER":
+            if not owner_owns_request_in_connection(connection, dict(request_row)):
+                return None, forbidden_other_owner_response()
         authorized = (
             request_row is not None
             and (
-                current_user.approved_role != "OPERATOR"
-                or operator_assigned_to_request(
-                    connection,
-                    dict(request_row),
-                    current_user.user_id,
+                role in ("ADMIN", "OWNER")
+                or (
+                    role == "OPERATOR"
+                    and operator_assigned_to_request(
+                        connection,
+                        dict(request_row),
+                        current_user.user_id,
+                    )
                 )
             )
         )
@@ -134,11 +154,27 @@ def analyze_submission(submission_id):
         for key in (item["data_code"], item["data_name"]):
             if key:
                 item_by_header[str(key).strip().upper()] = item
-    workbook = load_workbook(
-        submission["stored_path"],
-        data_only=True,
-        read_only=True,
-    )
+    stored_file = resolve_submission_file(submission)
+    if stored_file is None or not stored_file.is_file():
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": "The Excel submission file was not found on the server.",
+        }), 404
+    try:
+        workbook = safe_load_workbook(
+            stored_file,
+            data_only=True,
+            read_only=True,
+        )
+    except Exception:
+        current_app.logger.exception(
+            "Unable to open submission %s for analysis.",
+            submission_id,
+        )
+        return jsonify({
+            "status": "ANALYSIS_FAILED",
+            "message": "Unable to read the submitted Excel workbook.",
+        }), 422
     sheets = []
     warnings = []
     try:
@@ -471,28 +507,22 @@ def upload_submission(request_id):
             ),
         }), 413
 
-    mime_type = (
-        uploaded_file.mimetype
-        or (
-            "application/vnd.openxmlformats-"
-            "officedocument.spreadsheetml.sheet"
+    try:
+        validate_ooxml_archive(
+            file_bytes,
+            allow_macros=(file_extension == ".xlsm"),
         )
-    )
-
-    encoded_file = base64.b64encode(
-        file_bytes
-    ).decode("ascii")
-
-    data_url = (
-        f"data:{mime_type};base64,"
-        f"{encoded_file}"
-    )
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_FILE_TYPE",
+            "message": str(error),
+        }), 400
 
     try:
         result = submission_engine.upload(
             request_id,
             original_file_name,
-            data_url,
+            file_bytes,
             current_user.display_name,
         )
     except ValueError as error:
@@ -754,7 +784,7 @@ def submit_request_group(group_id):
     "/api/submissions/"
     "<string:submission_id>/preview"
 )
-@login_required
+@require_role("OWNER", "OPERATOR", "ADMIN")
 def preview_submission(
     submission_id,
 ):
@@ -833,13 +863,15 @@ def preview_submission(
                 "was not found on the server."
             ),
         }), 404
-    except Exception as error:
+    except Exception:
+        current_app.logger.exception(
+            "Unable to preview submission %s.",
+            submission_id,
+        )
         return jsonify({
             "status": "PREVIEW_FAILED",
             "message": (
-                "Unable to preview the "
-                "Excel workbook: "
-                + str(error)
+                "Unable to preview the Excel workbook."
             ),
         }), 422
 
@@ -858,7 +890,7 @@ def preview_submission(
 @submission_blueprint.get(
     "/api/submissions/<string:submission_id>/preview/images/<int:image_index>"
 )
-@login_required
+@require_role("OWNER", "OPERATOR", "ADMIN")
 def preview_submission_image(submission_id, image_index):
     submission = submission_engine.get(submission_id)
     if submission is None:
@@ -897,21 +929,29 @@ def preview_submission_image(submission_id, image_index):
             "status": "FILE_NOT_FOUND",
             "message": "The Excel submission file was not found on the server.",
         }), 404
-    except Exception as error:
+    except Exception:
+        current_app.logger.exception(
+            "Unable to preview image %s for submission %s.",
+            image_index,
+            submission_id,
+        )
         return jsonify({
             "status": "IMAGE_PREVIEW_FAILED",
-            "message": f"Unable to preview the embedded image: {error}",
+            "message": "Unable to preview the embedded image.",
         }), 422
     if image is None:
         return jsonify({
             "status": "NOT_FOUND",
             "message": "Submission was not found.",
         }), 404
-    return send_file(
+    response = send_file(
         BytesIO(image["data"]),
         mimetype=image["mimetype"],
         max_age=0,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def resolve_submission_file(
@@ -941,9 +981,10 @@ def resolve_submission_file(
     if not stored_value:
         return None
 
-    file_path = Path(
-        stored_value
+    allowed_root = Path(
+        getattr(submission_engine, "storage", STORAGE_PATH)
     )
+    file_path = Path(stored_value)
 
     if not file_path.is_absolute():
         possible_project_path = (
@@ -952,24 +993,28 @@ def resolve_submission_file(
         )
 
         possible_storage_path = (
-            STORAGE_PATH
+            allowed_root
             / file_path
         )
 
-        if possible_project_path.exists():
-            file_path = (
-                possible_project_path
-            )
-        elif possible_storage_path.exists():
-            file_path = (
-                possible_storage_path
-            )
+        if possible_storage_path.exists():
+            file_path = possible_storage_path
+        elif possible_project_path.exists():
+            file_path = possible_project_path
         else:
-            file_path = (
-                possible_project_path
-            )
+            file_path = possible_storage_path
 
-    return file_path.resolve()
+    try:
+        return resolve_path_within(allowed_root, file_path)
+    except ValueError:
+        if file_path.is_absolute() or PureWindowsPath(str(stored_value)).is_absolute():
+            tail = legacy_submission_tail(stored_value)
+            if tail is not None:
+                try:
+                    return resolve_path_within(allowed_root, allowed_root / tail)
+                except ValueError:
+                    return None
+        return None
 
 
 def get_original_file_name(
@@ -988,18 +1033,19 @@ def get_original_file_name(
             field_name in submission
             and submission[field_name]
         ):
-            return submission[
-                field_name
-            ]
+            return sanitize_download_name(
+                submission[field_name],
+                file_path.name,
+            )
 
-    return file_path.name
+    return sanitize_download_name(file_path.name, "submission.xlsx")
 
 
 @submission_blueprint.get(
     "/api/submissions/"
     "<string:submission_id>/download"
 )
-@login_required
+@require_role("OWNER", "OPERATOR", "ADMIN")
 def download_submission(
     submission_id,
 ):
@@ -1037,7 +1083,7 @@ def download_submission(
             ),
         }), 404
 
-    return send_file(
+    response = send_file(
         file_path,
         as_attachment=True,
         download_name=(
@@ -1047,3 +1093,6 @@ def download_submission(
             )
         ),
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response

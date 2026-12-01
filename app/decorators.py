@@ -27,6 +27,14 @@ def require_role(*allowed_roles):
                     ),
                 }), 403
 
+            if getattr(current_user, "must_change_password", False):
+                return jsonify({
+                    "status": "PASSWORD_CHANGE_REQUIRED",
+                    "message": (
+                        "Change your temporary password before continuing."
+                    ),
+                }), 403
+
             if (
                 current_user.approved_role
                 not in allowed_roles

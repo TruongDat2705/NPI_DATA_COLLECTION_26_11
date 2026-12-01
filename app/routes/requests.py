@@ -1,4 +1,4 @@
-from flask import Blueprint
+from flask import Blueprint, jsonify
 from flask_login import current_user
 
 from src.activity import (
@@ -14,20 +14,67 @@ database = Database(DATABASE_PATH)
 request_engine = RequestEngine(database)
 request_blueprint = Blueprint("requests", __name__)
 
+
 def current_user_display_name():
     return (
         current_user.display_name
         or current_user.username
     )
 
+
+def forbidden_other_owner_response():
+    return (
+        jsonify({
+            "status": "FORBIDDEN",
+            "message": "This request belongs to another Project Owner.",
+        }),
+        403,
+    )
+
+
+def owner_can_access(created_by_user_id):
+    if getattr(current_user, "approved_role", None) != "OWNER":
+        return True
+    return (
+        created_by_user_id is not None
+        and str(created_by_user_id) != ""
+        and str(created_by_user_id) == str(current_user.user_id)
+    )
+
+
+def owner_owns_request_in_connection(connection, request_data):
+    if getattr(current_user, "approved_role", None) != "OWNER":
+        return True
+    owner_id = request_data.get("created_by_user_id")
+    if (
+        (owner_id is None or str(owner_id) == "")
+        and request_data.get("request_group_id")
+    ):
+        group_row = connection.execute(
+            "SELECT created_by_user_id FROM request_groups WHERE group_id = ?",
+            (request_data["request_group_id"],),
+        ).fetchone()
+        if group_row is not None:
+            owner_id = group_row["created_by_user_id"]
+    return owner_can_access(owner_id)
+
+
 def operator_owns_request(
     request_data,
 ):
-    if (
-        current_user.approved_role
-        != "OPERATOR"
-    ):
+    role = getattr(current_user, "approved_role", None)
+    if role == "ADMIN":
         return True
+    if role == "OWNER":
+        owner_id = request_data.get("created_by_user_id")
+        if owner_id is not None and str(owner_id) != "":
+            return owner_can_access(owner_id)
+        if not request_data.get("request_group_id"):
+            return False
+        with database.connect() as connection:
+            return owner_owns_request_in_connection(connection, request_data)
+    if role != "OPERATOR":
+        return False
 
     with database.connect() as connection:
         return operator_assigned_to_request(

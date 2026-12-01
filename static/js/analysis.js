@@ -362,7 +362,7 @@ function exportAnalysisCsv() {
       return String(value);
     }
     const text = value == null ? "" : String(value);
-    const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+    const safeText = /^(?:[\t\r]|[\s]*[=+\-@])/.test(text) ? `'${text}` : text;
     return `"${safeText.replaceAll('"', '""')}"`;
   };
   const summary = [
@@ -409,9 +409,10 @@ function exportAnalysisCsv() {
   const blobUrl = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"}));
   const link = document.createElement("a");
   const safeRequestId = String(currentAnalysisData.requestId || "request").replaceAll(/[^a-zA-Z0-9_-]/g, "_");
+  const safeVersion = String(metadata.version ?? "unknown").replaceAll(/[^a-zA-Z0-9_-]/g, "_");
   const safeDataCode = String(column.dataCode || column.header || "analysis").replaceAll(/[^a-zA-Z0-9_-]/g, "_");
   link.href = blobUrl;
-  link.download = `${safeRequestId}-v${metadata.version || "unknown"}-${safeDataCode}.csv`;
+  link.download = `${safeRequestId}-v${safeVersion}-${safeDataCode}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -511,9 +512,10 @@ function controlChartSvg(values, column, zoomScale = 1) {
       {name: "LCL", value: stats.lower, color: "var(--npi-danger)", dash: "7 5"},
     ];
     const ticks = Array.from({length: 5}, (_, index) => min + (max - min) * index / 4);
+    const escapedLabel = escapeHtml(label);
     return `
       <defs><clipPath id="control-panel-clip-${top}"><rect x="${margin.left}" y="${top}" width="${plotWidth + margin.right}" height="${panelHeight}"/></clipPath></defs>
-      <text class="trend-title" x="${margin.left}" y="${top - 38}">${label}</text>
+      <text class="trend-title" x="${margin.left}" y="${top - 38}">${escapedLabel}</text>
       ${ticks.map(value => `
         <line class="trend-grid" x1="${margin.left}" y1="${y(value)}" x2="${width - margin.right}" y2="${y(value)}"/>
         <text class="trend-tick" x="${margin.left - 10}" y="${y(value) + 4}" text-anchor="end">${value.toPrecision(4)}</text>
@@ -526,7 +528,7 @@ function controlChartSvg(values, column, zoomScale = 1) {
         <polyline class="trend-series" points="${points}"/>
         ${series.map((value, index) => {
           const outside = value > stats.upper || value < stats.lower;
-          return `<circle class="control-point ${outside ? "control-point-out" : ""}" cx="${x(index + xOffset)}" cy="${y(value)}" r="4"><title>${label} ${index + 1 + xOffset}: ${value.toPrecision(5)}</title></circle>`;
+          return `<circle class="control-point ${outside ? "control-point-out" : ""}" cx="${x(index + xOffset)}" cy="${y(value)}" r="4"><title>${escapedLabel} ${index + 1 + xOffset}: ${value.toPrecision(5)}</title></circle>`;
         }).join("")}
       </g>
       <line class="trend-axis" x1="${margin.left}" y1="${top + panelHeight}" x2="${width - margin.right}" y2="${top + panelHeight}"/>
@@ -611,6 +613,8 @@ function boxPlotSvg(values, column, axisIndex, zoomScale = 1) {
       ${showCategoryLabel ? `<text class="trend-x-tick" x="${centerX}" y="${height - margin.bottom + 22}" text-anchor="middle">${escapeHtml(group.name.length > 18 ? `${group.name.slice(0, 17)}…` : group.name)}</text><text class="trend-tick" x="${centerX}" y="${height - margin.bottom + 42}" text-anchor="middle">n=${group.items.length}</text>` : ""}
     `;
   }).join("");
+  const boxUsl = parseSpecLimit(column.usl);
+  const boxLsl = parseSpecLimit(column.lsl);
   return `
     <svg class="trend-chart" style="width:${baseWidth}px;height:${height}px" viewBox="0 0 ${width} ${height}" role="img" aria-label="Box plot grouped by ${escapeHtml(axis.column)}">
       <defs><clipPath id="box-plot-data-clip"><rect x="${margin.left}" y="${margin.top}" width="${plotWidth}" height="${height - margin.top - margin.bottom + 50}"/></clipPath></defs>
@@ -621,8 +625,8 @@ function boxPlotSvg(values, column, axisIndex, zoomScale = 1) {
         <text class="trend-tick" x="${margin.left - 10}" y="${y(value) + 4}" text-anchor="end">${value.toPrecision(4)}</text>
       `).join("")}
       <g clip-path="url(#box-plot-data-clip)">
-        ${column.usl != null ? `<line class="capability-spec-line" x1="${margin.left}" y1="${y(Number(column.usl))}" x2="${width - margin.right}" y2="${y(Number(column.usl))}"/><text class="capability-spec-label" x="${width - margin.right - 4}" y="${y(Number(column.usl)) - 5}" text-anchor="end">USL ${column.usl}</text>` : ""}
-        ${column.lsl != null ? `<line class="capability-spec-line" x1="${margin.left}" y1="${y(Number(column.lsl))}" x2="${width - margin.right}" y2="${y(Number(column.lsl))}"/><text class="capability-spec-label" x="${width - margin.right - 4}" y="${y(Number(column.lsl)) - 5}" text-anchor="end">LSL ${column.lsl}</text>` : ""}
+        ${boxUsl !== null ? `<line class="capability-spec-line" x1="${margin.left}" y1="${y(boxUsl)}" x2="${width - margin.right}" y2="${y(boxUsl)}"/><text class="capability-spec-label" x="${width - margin.right - 4}" y="${y(boxUsl) - 5}" text-anchor="end">USL ${boxUsl}</text>` : ""}
+        ${boxLsl !== null ? `<line class="capability-spec-line" x1="${margin.left}" y1="${y(boxLsl)}" x2="${width - margin.right}" y2="${y(boxLsl)}"/><text class="capability-spec-label" x="${width - margin.right - 4}" y="${y(boxLsl) - 5}" text-anchor="end">LSL ${boxLsl}</text>` : ""}
         ${boxes}
       </g>
       <line class="trend-axis" x1="${margin.left}" y1="${height - margin.bottom}" x2="${width - margin.right}" y2="${height - margin.bottom}"/>

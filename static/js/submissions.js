@@ -26,7 +26,7 @@ async function uploadExcel(
     );
 
     const result = await fetchJson(
-      `/api/requests/${requestId}/upload`,
+      `/api/requests/${encodeURIComponent(requestId)}/upload`,
       {
         method: "POST",
         body: formData,
@@ -75,10 +75,10 @@ function submissionActionsId(requestId) {
 }
 
 function submissionActionButtons(submissionId) {
-  const encodedId = encodeURIComponent(submissionId);
+  const downloadUrl = `/api/submissions/${encodeURIComponent(submissionId)}/download`;
   return `
     <button type="button" onclick="openPreview(${J(submissionId)})">Preview Excel</button>
-    <button type="button" onclick="location.href='/api/submissions/${encodedId}/download'">Download Original</button>
+    <button type="button" onclick="location.href=${J(downloadUrl)}">Download Original</button>
   `;
 }
 
@@ -98,7 +98,7 @@ async function submitExcel(
 ) {
   try {
     await fetchJson(
-      `/api/submissions/${submissionId}/submit`,
+      `/api/submissions/${encodeURIComponent(submissionId)}/submit`,
       {
         method: "POST",
       }
@@ -119,6 +119,7 @@ async function submitExcel(
 
 
 async function review(action) {
+  if (action !== "approve" && action !== "reject") return;
   const latestSubmission = currentRequest?.submissions?.[0];
   if (!latestSubmission) {
     alert("An Excel submission is required before review.");
@@ -149,7 +150,7 @@ async function review(action) {
   try {
     await fetchJson(
       `/api/requests/`
-      + `${currentRequest.request_id}/`
+      + `${encodeURIComponent(currentRequest.request_id)}/`
       + action,
       {
         method: "POST",
@@ -291,25 +292,25 @@ async function openPreview(
 
           <tbody>
             ${preview.rows.map(
-              (row, rowIndex) => `
+              (row, rowIndex) => {
+                const rowNumber = (Number(preview.startRow) || 1) + rowIndex;
+                return `
                 <tr>
                   <th class="row-number">
-                    ${
-                      preview.startRow
-                      + rowIndex
-                    }
+                    ${rowNumber}
                   </th>
 
                   ${row.map((value, columnIndex) => {
-                    const rowNumber = preview.startRow + rowIndex;
                     const cellImages = (preview.images || []).filter(
                       image => image.row === rowNumber
                         && image.column === columnIndex + 1
                     );
                     const imageMarkup = cellImages.map(image => {
+                      const imageIndex = Number(image.index);
+                      if (!Number.isInteger(imageIndex) || imageIndex < 0) return "";
                       const imageUrl = `/api/submissions/${encodeURIComponent(submissionId)}`
-                        + `/preview/images/${image.index}?sheet=${encodeURIComponent(preview.sheetName)}`;
-                      return `<img class="workbook-cell-image" src="${imageUrl}" alt="Image in row ${rowNumber}" loading="lazy">`;
+                        + `/preview/images/${imageIndex}?sheet=${encodeURIComponent(preview.sheetName)}`;
+                      return `<img class="workbook-cell-image" src="${E(imageUrl)}" alt="Image in row ${rowNumber}" loading="lazy">`;
                     }).join("");
                     return `
                       <td
@@ -334,7 +335,8 @@ async function openPreview(
                     `;
                   }).join("")}
                 </tr>
-              `
+              `;
+              }
             ).join("")}
           </tbody>
         </table>

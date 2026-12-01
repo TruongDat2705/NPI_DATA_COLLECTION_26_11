@@ -11,7 +11,9 @@ let currentAdminId = null;
 let adminWorkQueueCounts = {pendingUsers: 0, pendingAccountChanges: 0, openTickets: 0};
 
 async function api(url, options = {}) {
-  const response = await fetch(url, {credentials: "same-origin", ...options});
+  const response = typeof csrfFetch === "function"
+    ? await csrfFetch(url, options)
+    : await fetch(url, {credentials: "same-origin", ...options});
   if (response.status === 401) {
     location.replace("/login");
     throw new Error("Authentication required.");
@@ -68,6 +70,13 @@ async function verifyAdmin() {
   const role = data.user?.role || data.user?.approved_role || data.user?.approvedRole;
   if (!data.user || role !== "ADMIN") {
     throw new Error("Administrator permission is required.");
+  }
+  if (data.user.mustChangePassword) {
+    window.location.replace("/");
+    return;
+  }
+  if (data.csrfToken && typeof setCsrfToken === "function") {
+    setCsrfToken(data.csrfToken);
   }
   currentAdminId = Number(data.user.userId);
 }
@@ -129,8 +138,8 @@ function accountChangeCard(item) {
   let current = {};
   let requested = {};
   try {
-    current = JSON.parse(item.current_profile_json || "{}");
-    requested = JSON.parse(item.requested_profile_json || "{}");
+    current = JSON.parse(item.current_profile_json || "{}") || {};
+    requested = JSON.parse(item.requested_profile_json || "{}") || {};
   } catch {
     return `<article class="card"><div class="message">Invalid profile data for request ${Number(item.change_request_id)}. Review is blocked.</div></article>`;
   }
@@ -170,7 +179,7 @@ async function decideAccountChange(id, decision) {
   if (!confirm(`${verb[0].toUpperCase() + verb.slice(1)} this account change request?`)) return;
   try {
     const note = decision === "REJECT" ? "Account change rejected by Administrator." : "";
-    const result = await api(`/api/admin/account-change-requests/${id}/decision`, {
+    const result = await api(`/api/admin/account-change-requests/${encodeURIComponent(id)}/decision`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({decision, note}),
@@ -323,7 +332,12 @@ function accountCard(user) {
   const status = user.account_status || "UNKNOWN";
   const isSelf = id === currentAdminId;
   const canPromote = !isSelf && status === "ACTIVE" && ["OWNER", "OPERATOR"].includes(role);
+  const canChangeRole = !isSelf && status === "ACTIVE" && ["OWNER", "OPERATOR"].includes(role);
+  const targetRole = role === "OWNER" ? "OPERATOR" : "OWNER";
+  const targetRoleLabel = targetRole === "OWNER" ? "Owner" : "Operator";
   const canReset = !isSelf && status === "ACTIVE";
+  const canSuspend = !isSelf && status === "ACTIVE";
+  const canReactivate = !isSelf && status === "SUSPENDED";
   return `<article class="card account-card">
     <div class="grid">
       <div><span class="muted">Display Name</span><br><b>${E(user.display_name)}</b></div>
@@ -333,7 +347,10 @@ function accountCard(user) {
     </div>
     <div class="actions">
       ${canPromote ? `<button type="button" onclick="promoteUserToAdmin(${id},${J(user.username)})">Promote to Admin</button>` : ""}
+      ${canChangeRole ? `<button type="button" onclick="changeUserRole(${id},${J(user.username)},${J(targetRole)})">Change to ${targetRoleLabel}</button>` : ""}
       ${canReset ? `<button type="button" onclick="resetUserPassword(${id},${J(user.username)})">Reset Password</button>` : ""}
+      ${canSuspend ? `<button type="button" onclick="suspendUserAccount(${id},${J(user.username)})">Suspend</button>` : ""}
+      ${canReactivate ? `<button type="button" onclick="reactivateUserAccount(${id},${J(user.username)})">Reactivate</button>` : ""}
       ${isSelf
         ? '<span class="muted">Use My Profile in the application to manage your account.</span>'
         : `<button class="danger" type="button" onclick="deleteUserAccount(${id})">Delete Account</button>`}
@@ -391,7 +408,10 @@ function showTemporaryPasswordDialog(username, temporaryPassword) {
   closeButton.textContent = "Close";
   closeButton.addEventListener("click", () => dialog.close());
   actions.append(copyButton, closeButton);
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("close", () => {
+    input.value = "";
+    dialog.remove();
+  });
   dialog.append(heading, message, label, feedback, actions);
   document.body.appendChild(dialog);
   dialog.showModal();
@@ -404,7 +424,7 @@ async function resetUserPassword(id, username) {
     return;
   }
   try {
-    const result = await api(`/api/admin/users/${id}/reset-password`, {method: "POST"});
+    const result = await api(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {method: "POST"});
     showTemporaryPasswordDialog(result.username, result.temporaryPassword);
   } catch (error) {
     alert(error.message);
@@ -416,8 +436,56 @@ async function promoteUserToAdmin(id, username) {
     return;
   }
   try {
-    const result = await api(`/api/admin/users/${id}/promote-admin`, {method: "POST"});
+    const result = await api(`/api/admin/users/${encodeURIComponent(id)}/promote-admin`, {method: "POST"});
     alert(result.message || "User promoted to Administrator.");
+    await Promise.all([loadPendingUsers(), loadAllUsers()]);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function suspendUserAccount(id, username) {
+  if (!confirm(`Suspend ${username}?\n\nTheir active sessions will be signed out immediately and they will not be able to sign in until reactivated.`)) {
+    return;
+  }
+  try {
+    const result = await api(`/api/admin/users/${encodeURIComponent(id)}/suspend`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({}),
+    });
+    alert(result.message || "User account suspended.");
+    await Promise.all([loadPendingUsers(), loadAllUsers()]);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function reactivateUserAccount(id, username) {
+  if (!confirm(`Reactivate ${username}?\n\nThey will be able to sign in again.`)) {
+    return;
+  }
+  try {
+    const result = await api(`/api/admin/users/${encodeURIComponent(id)}/reactivate`, {method: "POST"});
+    alert(result.message || "User account reactivated.");
+    await Promise.all([loadPendingUsers(), loadAllUsers()]);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function changeUserRole(id, username, newRole) {
+  const label = newRole === "OWNER" ? "Project Owner" : "Operator";
+  if (!confirm(`Change ${username}'s role to ${label}?\n\nTheir active sessions will be signed out.`)) {
+    return;
+  }
+  try {
+    const result = await api(`/api/admin/users/${encodeURIComponent(id)}/change-role`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({role: newRole}),
+    });
+    alert(result.message || "User role changed.");
     await Promise.all([loadPendingUsers(), loadAllUsers()]);
   } catch (error) {
     alert(error.message);
@@ -429,7 +497,7 @@ async function deleteUserAccount(id) {
     return;
   }
   try {
-    await api(`/api/admin/users/${id}/delete`, {method: "POST"});
+    await api(`/api/admin/users/${encodeURIComponent(id)}/delete`, {method: "POST"});
     await Promise.all([loadPendingUsers(), loadAllUsers()]);
   } catch (error) {
     alert(error.message);
@@ -438,7 +506,7 @@ async function deleteUserAccount(id) {
 
 async function approveUser(id) {
   try {
-    await api(`/api/admin/users/${id}/approve`, {
+    await api(`/api/admin/users/${encodeURIComponent(id)}/approve`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({approvedRole: $(`role-${id}`).value, note: ""}),
@@ -451,7 +519,7 @@ async function approveUser(id) {
 
 async function rejectUser(id) {
   try {
-    await api(`/api/admin/users/${id}/reject`, {
+    await api(`/api/admin/users/${encodeURIComponent(id)}/reject`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({note: "Account rejected by Administrator."}),

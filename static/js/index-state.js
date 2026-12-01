@@ -22,7 +22,7 @@ let currentQcTool = "histogram";
 let currentAnalysisGroupAxis = "0";
 let currentAnalysisZoomScale = 1;
 
-let ownerLastQuery = "AHPM4_SIC";
+let ownerLastQuery = "";
 
 let navigationState = {
   source: null,

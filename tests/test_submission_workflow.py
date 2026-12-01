@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as SpreadsheetImage
@@ -68,8 +69,12 @@ class SubmissionWorkflowTests(unittest.TestCase):
                 """
             )
         self.engine = SubmissionEngine(self.database, self.root / "submissions")
+        sample_wb = Workbook()
+        sample_buf = BytesIO()
+        sample_wb.save(sample_buf)
+        sample_wb.close()
         self.file_data = "data:application/octet-stream;base64," + base64.b64encode(
-            b"workbook bytes"
+            sample_buf.getvalue()
         ).decode("ascii")
 
     def tearDown(self):
@@ -213,6 +218,54 @@ class SubmissionWorkflowTests(unittest.TestCase):
 
         with self.assertRaisesRegex(IndexError, "Image was not found"):
             self.engine.preview_image(uploaded["submissionId"], "Sheet", 0)
+
+    def test_upload_stores_relative_path_supports_bytes_and_legacy_fallback(self):
+        raw_bytes = base64.b64decode(self.file_data.split(",")[-1])
+        uploaded = self.engine.upload("REQ-TEST", "bytes.xlsx", raw_bytes, "Operator")
+        with self.database.connect() as connection:
+            stored_path = connection.execute(
+                "SELECT stored_path FROM submissions WHERE submission_id=?",
+                (uploaded["submissionId"],),
+            ).fetchone()["stored_path"]
+        self.assertEqual(stored_path, "REQ-TEST/version_001/original.xlsx")
+        self.assertFalse(Path(stored_path).is_absolute())
+
+        legacy_path = r"D:\old_server\storage\submissions\REQ-TEST\version_001\original.xlsx"
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE submissions SET stored_path=? WHERE submission_id=?",
+                (legacy_path, uploaded["submissionId"]),
+            )
+        preview = self.engine.preview(uploaded["submissionId"])
+        self.assertEqual(preview["fileName"], "bytes.xlsx")
+
+        with self.assertRaises(FileNotFoundError):
+            self.engine._resolve_stored_path(
+                r"D:\old_server\storage\submissions\..\..\secret.xlsx"
+            )
+
+    def test_preview_reads_cached_formula_values_instead_of_formula_text(self):
+        wb = Workbook()
+        wb.active["A1"] = "=1+1"
+        raw_buf = BytesIO()
+        wb.save(raw_buf)
+        wb.close()
+
+        patched_buf = BytesIO()
+        with zipfile.ZipFile(BytesIO(raw_buf.getvalue()), "r") as src_zip, \
+             zipfile.ZipFile(patched_buf, "w", compression=zipfile.ZIP_DEFLATED) as dst_zip:
+            for item in src_zip.infolist():
+                content = src_zip.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    content = content.replace(
+                        b"<f>1+1</f>",
+                        b"<f>1+1</f><v>2</v>",
+                    )
+                dst_zip.writestr(item, content)
+
+        uploaded = self.engine.upload("REQ-TEST", "formula.xlsx", patched_buf.getvalue(), "Operator")
+        preview = self.engine.preview(uploaded["submissionId"])
+        self.assertEqual(preview["rows"][0][0], 2)
 
 
 if __name__ == "__main__":

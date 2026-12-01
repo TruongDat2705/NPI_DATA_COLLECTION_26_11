@@ -234,22 +234,40 @@ class RequestEngine:
         product="",
         status="",
     ):
-        sql = "SELECT * FROM requests WHERE 1=1"
-        args = []
-        if product:
-            sql += " AND (UPPER(product_code)=UPPER(?) OR UPPER(product_name) LIKE UPPER(?))"
-            args += [product, "%" + product + "%"]
-        if status:
-            statuses = [item.strip().upper() for item in status.split(",") if item.strip()]
-            if len(statuses) == 1:
-                sql += " AND status=?"
-                args.append(statuses[0])
-            elif statuses:
-                sql += f" AND status IN ({','.join('?' for _ in statuses)})"
-                args.extend(statuses)
-        sql += " ORDER BY created_at DESC, id DESC"
+        statuses = [
+            item.strip().upper()
+            for item in str(status or "").split(",")
+            if item.strip()
+        ]
+        product_text = str(product or "")
+        statuses_json = json.dumps(statuses)
         with self.db.connect() as c:
-            return [dict(r) for r in c.execute(sql, args)]
+            return [
+                dict(r)
+                for r in c.execute(
+                    """
+                    SELECT *
+                    FROM requests
+                    WHERE (
+                        ? = ''
+                        OR UPPER(product_code) = UPPER(?)
+                        OR UPPER(product_name) LIKE UPPER(?)
+                    )
+                      AND (
+                        ? = 0
+                        OR status IN (SELECT value FROM json_each(?))
+                    )
+                    ORDER BY created_at DESC, id DESC
+                    """,
+                    (
+                        product_text,
+                        product_text,
+                        "%" + product_text + "%",
+                        len(statuses),
+                        statuses_json,
+                    ),
+                )
+            ]
 
     def get(self, rid):
         with self.db.connect() as c:

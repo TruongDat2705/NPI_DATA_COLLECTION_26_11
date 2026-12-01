@@ -1,7 +1,8 @@
 import sqlite3
 import json
+import math
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -26,7 +27,17 @@ from flask_login import (
     logout_user,
 )
 
+from app.decorators import require_role
 from app.models import User
+from app.security import (
+    check_rate_limit,
+    clear_csrf_cookie,
+    clear_rate_limit_bucket,
+    database_path_from_connection,
+    get_csrf_token,
+    record_rate_limit_hit,
+    set_password_change_required,
+)
 from src.database import (
     get_connection,
 )
@@ -36,6 +47,7 @@ from src.activity import (
 )
 from src.session_management import (
     register_session,
+    revoke_all_user_sessions,
     revoke_session,
 )
 
@@ -54,6 +66,57 @@ auth_blueprint = Blueprint(
 )
 
 password_hasher = PasswordHasher()
+_DUMMY_PASSWORD_HASH = password_hasher.hash(
+    "npi-timing-equalizer-not-a-real-secret"
+)
+
+LOGIN_IP_RATE_LIMIT = 15
+REGISTER_IP_RATE_LIMIT = 10
+SENSITIVE_ACTION_RATE_LIMIT = 10
+RATE_LIMIT_WINDOW_SECONDS = 900
+MAX_FAILED_LOGIN_ATTEMPTS = 5
+ACCOUNT_LOCKOUT_SECONDS = 900
+
+
+def _client_ip():
+    return (request.remote_addr or "unknown").strip()
+
+
+def _parse_utc(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _is_valid_email(email):
+    if not email or len(email) > 254:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 for ch in email):
+        return False
+    local, sep, domain = email.partition("@")
+    return bool(sep and local and domain and "@" not in domain)
+
+
+def _rate_limited_response(retry_after, message=None):
+    response = make_response(
+        jsonify({
+            "status": "RATE_LIMITED",
+            "message": (
+                message
+                or "Too many attempts. Please wait and try again."
+            ),
+        }),
+        429,
+    )
+    response.headers["Retry-After"] = str(max(1, int(retry_after)))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def utc_now_text():
@@ -109,6 +172,7 @@ def session_device_label(user_agent):
 
 @auth_blueprint.get("/login")
 def login_page():
+    get_csrf_token()
     response = make_response(
         send_from_directory(
             str(STATIC_DIRECTORY),
@@ -129,6 +193,7 @@ def login_page():
 
 @auth_blueprint.get("/register")
 def register_page():
+    get_csrf_token()
     response = make_response(
         send_from_directory(
             str(STATIC_DIRECTORY),
@@ -147,8 +212,37 @@ def register_page():
     return response
 
 
+@auth_blueprint.get("/api/auth/csrf-token")
+def csrf_token_endpoint():
+    token = get_csrf_token()
+    response = make_response(
+        jsonify({
+            "status": "COMPLETED",
+            "csrfToken": token,
+        }),
+        200,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @auth_blueprint.post("/api/auth/register")
 def register():
+    register_bucket = f"register_ip:{_client_ip()}"
+    allowed, retry_after = check_rate_limit(
+        register_bucket,
+        REGISTER_IP_RATE_LIMIT,
+        RATE_LIMIT_WINDOW_SECONDS,
+        connection_factory=get_connection,
+    )
+    if not allowed:
+        return _rate_limited_response(retry_after)
+    record_rate_limit_hit(
+        register_bucket,
+        RATE_LIMIT_WINDOW_SECONDS,
+        connection_factory=get_connection,
+    )
+
     payload = request.get_json(
         silent=True
     ) or {}
@@ -182,19 +276,19 @@ def register():
         )
     ).strip().upper()
 
-    if not display_name:
+    if not display_name or len(display_name) > 120:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": (
-                "Display Name is required."
+                "Display Name must contain between 1 and 120 characters."
             ),
         }), 400
 
-    if not username:
+    if not username or len(username) > 80:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": (
-                "Username is required."
+                "Username must contain between 1 and 80 characters."
             ),
         }), 400
 
@@ -206,7 +300,7 @@ def register():
             ),
         }), 400
 
-    if "@" not in email:
+    if not _is_valid_email(email):
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": (
@@ -220,6 +314,14 @@ def register():
             "message": (
                 "Password must contain at least "
                 "10 characters."
+            ),
+        }), 400
+
+    if len(password) > 256:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": (
+                "Password cannot exceed 256 characters."
             ),
         }), 400
 
@@ -382,6 +484,19 @@ def register():
 
 @auth_blueprint.post("/api/auth/login")
 def login():
+    login_bucket = f"login_ip:{_client_ip()}"
+    allowed, retry_after = check_rate_limit(
+        login_bucket,
+        LOGIN_IP_RATE_LIMIT,
+        RATE_LIMIT_WINDOW_SECONDS,
+        connection_factory=get_connection,
+    )
+    if not allowed:
+        return _rate_limited_response(
+            retry_after,
+            "Too many failed sign-in attempts. Please wait and try again.",
+        )
+
     payload = request.get_json(
         silent=True
     ) or {}
@@ -405,7 +520,21 @@ def login():
             ),
         }), 400
 
+    if len(username) > 120 or len(password) > 256:
+        record_rate_limit_hit(
+            login_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
+        return jsonify({
+            "status": "INVALID_LOGIN",
+            "message": (
+                "Invalid username or password."
+            ),
+        }), 401
+
     with get_connection() as connection:
+        login_db_path = database_path_from_connection(connection)
         user_row = connection.execute(
             """
             SELECT
@@ -428,17 +557,59 @@ def login():
             FROM users
             WHERE username = ?
             COLLATE NOCASE
+              AND deleted_at_utc IS NULL
             """,
             (username,),
         ).fetchone()
 
     if user_row is None:
+        try:
+            password_hasher.verify(_DUMMY_PASSWORD_HASH, password)
+        except (VerifyMismatchError, InvalidHashError, VerificationError):
+            pass
+        record_rate_limit_hit(
+            login_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
         return jsonify({
             "status": "INVALID_LOGIN",
             "message": (
                 "Invalid username or password."
             ),
         }), 401
+
+    now_dt = datetime.now(timezone.utc)
+    locked_until = _parse_utc(user_row["locked_until_utc"])
+    if locked_until is not None and locked_until > now_dt:
+        lock_retry_after = max(
+            1,
+            int(math.ceil((locked_until - now_dt).total_seconds())),
+        )
+        with get_connection() as connection:
+            record_audit(
+                connection,
+                user_row["user_id"],
+                "LOGIN_BLOCKED_LOCKED",
+                "USER",
+                user_row["user_id"],
+                {"lockedUntilUtc": user_row["locked_until_utc"]},
+                now_dt.isoformat(),
+            )
+            connection.commit()
+        response = make_response(
+            jsonify({
+                "status": "ACCOUNT_LOCKED",
+                "message": (
+                    "Too many failed sign-in attempts. "
+                    "Please wait and try again."
+                ),
+            }),
+            429,
+        )
+        response.headers["Retry-After"] = str(lock_retry_after)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     try:
         password_is_valid = (
@@ -455,6 +626,10 @@ def login():
         InvalidHashError,
         VerificationError,
     ):
+        current_app.logger.exception(
+            "Unable to verify stored password hash for user %s.",
+            user_row["user_id"],
+        )
         return jsonify({
             "status": "PASSWORD_HASH_ERROR",
             "message": (
@@ -464,19 +639,63 @@ def login():
         }), 500
 
     if not password_is_valid:
+        record_rate_limit_hit(
+            login_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
         with get_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current_state = connection.execute(
+                """
+                SELECT failed_login_count, locked_until_utc
+                FROM users
+                WHERE user_id = ?
+                """,
+                (user_row["user_id"],),
+            ).fetchone()
+            prior_lock = (
+                _parse_utc(current_state["locked_until_utc"])
+                if current_state is not None
+                else None
+            )
+            prior_count = (
+                0
+                if (prior_lock is not None and prior_lock <= now_dt)
+                else int((current_state["failed_login_count"] if current_state else 0) or 0)
+            )
+            new_count = prior_count + 1
+            new_locked_until = None
+            if new_count >= MAX_FAILED_LOGIN_ATTEMPTS:
+                new_locked_until = (
+                    now_dt + timedelta(seconds=ACCOUNT_LOCKOUT_SECONDS)
+                ).isoformat()
             connection.execute(
                 """
                 UPDATE users
-                SET failed_login_count =
-                    failed_login_count + 1
+                SET failed_login_count = ?,
+                    locked_until_utc = ?
                 WHERE user_id = ?
                 """,
                 (
+                    new_count,
+                    new_locked_until,
                     user_row["user_id"],
                 ),
             )
-
+            if new_locked_until is not None:
+                record_audit(
+                    connection,
+                    user_row["user_id"],
+                    "ACCOUNT_LOCKED",
+                    "USER",
+                    user_row["user_id"],
+                    {
+                        "failedAttempts": new_count,
+                        "lockedUntilUtc": new_locked_until,
+                    },
+                    now_dt.isoformat(),
+                )
             connection.commit()
 
         return jsonify({
@@ -541,7 +760,8 @@ def login():
         }), 403
 
     user = User.from_row(
-        user_row
+        user_row,
+        database_path=login_db_path,
     )
 
     if user is None:
@@ -559,6 +779,7 @@ def login():
             current_user.user_id,
         )
     session.clear()
+    session.permanent = True
     login_user(
         user,
         remember=False,
@@ -567,6 +788,7 @@ def login():
     session["auth_version"] = user.auth_version
     session_id = secrets.token_urlsafe(32)
     session["session_management_id"] = session_id
+    csrf_token = get_csrf_token(rotate=True)
 
     login_time = utc_now_text()
     with get_connection() as connection:
@@ -621,22 +843,33 @@ def login():
 
         connection.commit()
 
-    return jsonify({
-        "status": "COMPLETED",
-        "message": (
-            "Sign-in completed successfully."
-        ),
-        "user": {
-            "userId": user.user_id,
-            "username": user.username,
-            "displayName": user.display_name,
-            "email": user.email,
-            "role": user.approved_role,
-            "accountStatus": (
-                user.account_status
+    response = make_response(
+        jsonify({
+            "status": "COMPLETED",
+            "message": (
+                "Sign-in completed successfully."
             ),
-        },
-    }), 200
+            "csrfToken": csrf_token,
+            "user": {
+                "userId": user.user_id,
+                "username": user.username,
+                "displayName": user.display_name,
+                "email": user.email,
+                "role": user.approved_role,
+                "accountStatus": (
+                    user.account_status
+                ),
+                "mustChangePassword": bool(
+                    getattr(user, "must_change_password", False)
+                ),
+            },
+        }),
+        200,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @auth_blueprint.get("/api/me")
 def current_user_information():
     if not current_user.is_authenticated:
@@ -645,18 +878,28 @@ def current_user_information():
             "message": "Authentication is required.",
         }), 401
 
-    return jsonify({
-        "status": "COMPLETED",
-        "user": {
-            "userId": current_user.user_id,
-            "username": current_user.username,
-            "displayName": current_user.display_name,
-            "email": current_user.email,
-            "requestedRole": current_user.requested_role,
-            "role": current_user.approved_role,
-            "accountStatus": current_user.account_status,
-        },
-    }), 200
+    csrf_token = get_csrf_token()
+    response = make_response(
+        jsonify({
+            "status": "COMPLETED",
+            "csrfToken": csrf_token,
+            "user": {
+                "userId": current_user.user_id,
+                "username": current_user.username,
+                "displayName": current_user.display_name,
+                "email": current_user.email,
+                "requestedRole": current_user.requested_role,
+                "role": current_user.approved_role,
+                "accountStatus": current_user.account_status,
+                "mustChangePassword": bool(
+                    getattr(current_user, "must_change_password", False)
+                ),
+            },
+        }),
+        200,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @auth_blueprint.post("/api/auth/logout")
@@ -667,17 +910,33 @@ def logout():
             current_user.user_id,
         )
         logout_user()
-        session.clear()
+    session.clear()
 
-    return jsonify({
-        "status": "COMPLETED",
-        "message": "Sign-out completed successfully.",
-    }), 200
+    response = make_response(
+        jsonify({
+            "status": "COMPLETED",
+            "message": "Sign-out completed successfully.",
+        }),
+        200,
+    )
+    clear_csrf_cookie(response)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @auth_blueprint.post("/api/auth/change-password")
 @login_required
 def change_password():
+    rate_bucket = f"change_pw:{current_user.user_id}"
+    allowed, retry_after = check_rate_limit(
+        rate_bucket,
+        SENSITIVE_ACTION_RATE_LIMIT,
+        RATE_LIMIT_WINDOW_SECONDS,
+        connection_factory=get_connection,
+    )
+    if not allowed:
+        return _rate_limited_response(retry_after)
+
     payload = request.get_json(silent=True) or {}
     current_password = str(payload.get("currentPassword") or "")
     new_password = str(payload.get("newPassword") or "")
@@ -688,6 +947,16 @@ def change_password():
             "status": "INVALID_REQUEST",
             "message": "Enter your current password.",
         }), 400
+    if len(current_password) > 256:
+        record_rate_limit_hit(
+            rate_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
+        return jsonify({
+            "status": "INVALID_PASSWORD",
+            "message": "The current password is incorrect.",
+        }), 403
     if len(new_password) < 10:
         return jsonify({
             "status": "INVALID_REQUEST",
@@ -709,6 +978,7 @@ def change_password():
             "message": "New password must be different from your current password.",
         }), 400
 
+    new_session_id = secrets.token_urlsafe(32)
     try:
         with get_connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -735,10 +1005,12 @@ def change_password():
             )
             new_password_hash = password_hasher.hash(new_password)
             new_auth_version = int(user_row["auth_version"]) + 1
+            now = utc_now_text()
             connection.execute(
                 """
                 UPDATE users
-                SET password_hash = ?, auth_version = ?
+                SET password_hash = ?,
+                    auth_version = ?
                 WHERE user_id = ?
                 """,
                 (
@@ -747,19 +1019,16 @@ def change_password():
                     current_user.user_id,
                 ),
             )
-            connection.execute(
-                """
-                UPDATE user_sessions
-                SET revoked_at_utc = ?
-                WHERE user_id = ?
-                  AND session_id != ?
-                  AND revoked_at_utc IS NULL
-                """,
-                (
-                    utc_now_text(),
-                    current_user.user_id,
-                    session.get("session_management_id") or "",
-                ),
+            revoke_all_user_sessions(
+                current_user.user_id,
+                connection=connection,
+                now=now,
+            )
+            register_session(
+                new_session_id,
+                current_user.user_id,
+                session_device_label(request.headers.get("User-Agent")),
+                connection=connection,
             )
             record_audit(
                 connection,
@@ -768,9 +1037,20 @@ def change_password():
                 "USER",
                 current_user.user_id,
                 {"sessionsRevoked": True},
+                now,
             )
             connection.commit()
+            set_password_change_required(
+                current_user.user_id,
+                False,
+                connection=connection,
+            )
     except VerifyMismatchError:
+        record_rate_limit_hit(
+            rate_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
         return jsonify({
             "status": "INVALID_PASSWORD",
             "message": "The current password is incorrect.",
@@ -784,11 +1064,20 @@ def change_password():
             "message": "The current password could not be verified.",
         }), 500
 
+    clear_rate_limit_bucket(rate_bucket, connection_factory=get_connection)
     session["auth_version"] = new_auth_version
-    return jsonify({
-        "status": "COMPLETED",
-        "message": "Your password was changed. Other active sessions were signed out.",
-    }), 200
+    session["session_management_id"] = new_session_id
+    csrf_token = get_csrf_token(rotate=True)
+    response = make_response(
+        jsonify({
+            "status": "COMPLETED",
+            "csrfToken": csrf_token,
+            "message": "Your password was changed. Other active sessions were signed out.",
+        }),
+        200,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @auth_blueprint.get("/api/auth/account-change-request")
@@ -829,7 +1118,7 @@ def request_profile_change():
             "status": "INVALID_REQUEST",
             "message": "Display Name must contain between 1 and 120 characters.",
         }), 400
-    if len(email) > 254 or "@" not in email:
+    if not _is_valid_email(email):
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Enter a valid email address.",
@@ -1037,12 +1326,17 @@ def cancel_account_change_request():
 
 
 @auth_blueprint.post("/api/auth/delete-account")
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def delete_own_account():
-    if not current_user.is_authenticated:
-        return jsonify({
-            "status": "UNAUTHORIZED",
-            "message": "Authentication is required.",
-        }), 401
+    rate_bucket = f"delete_acct:{current_user.user_id}"
+    allowed, retry_after = check_rate_limit(
+        rate_bucket,
+        SENSITIVE_ACTION_RATE_LIMIT,
+        RATE_LIMIT_WINDOW_SECONDS,
+        connection_factory=get_connection,
+    )
+    if not allowed:
+        return _rate_limited_response(retry_after)
 
     payload = request.get_json(silent=True) or {}
     password = str(payload.get("password", ""))
@@ -1051,10 +1345,20 @@ def delete_own_account():
             "status": "INVALID_REQUEST",
             "message": "Enter your current password to delete the account.",
         }), 400
+    if len(password) > 256:
+        record_rate_limit_hit(
+            rate_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
+        return jsonify({
+            "status": "INVALID_PASSWORD",
+            "message": "The current password is incorrect.",
+        }), 403
 
     with get_connection() as connection:
         user_row = connection.execute(
-            "SELECT password_hash FROM users WHERE user_id = ?",
+            "SELECT password_hash FROM users WHERE user_id = ? AND deleted_at_utc IS NULL",
             (current_user.user_id,),
         ).fetchone()
 
@@ -1081,10 +1385,17 @@ def delete_own_account():
         }), 500
 
     if not password_is_valid:
+        record_rate_limit_hit(
+            rate_bucket,
+            RATE_LIMIT_WINDOW_SECONDS,
+            connection_factory=get_connection,
+        )
         return jsonify({
             "status": "INVALID_PASSWORD",
             "message": "The current password is incorrect.",
         }), 403
+
+    clear_rate_limit_bucket(rate_bucket, connection_factory=get_connection)
 
     now = utc_now_text()
     with get_connection() as connection:

@@ -91,7 +91,6 @@ class LauncherStartupTests(unittest.TestCase):
 
     def test_main_starts_server_when_local_host_is_unavailable(self):
         process = Mock()
-        response = Mock(status=200)
         with patch(
             "launcher.application_url",
             return_value="http://npi-host:9172",
@@ -107,15 +106,16 @@ class LauncherStartupTests(unittest.TestCase):
         ) as start_server, patch(
             "launcher.wait_for_local_server",
         ) as wait_for_server, patch(
-            "launcher.urllib.request.urlopen",
-        ) as urlopen, patch(
+            "launcher._probe_http_url",
+            return_value=200,
+        ) as probe_http_url, patch(
             "launcher.ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID",
         ), patch(
             "launcher.open_desktop_window",
         ) as open_window:
-            urlopen.return_value.__enter__.return_value = response
-
             launcher.main()
+
+        probe_http_url.assert_called_once_with("http://npi-host:9172", timeout=8)
 
         start_server.assert_called_once_with()
         wait_for_server.assert_called_once_with(

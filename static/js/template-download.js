@@ -1,7 +1,23 @@
+function _safeTemplateUrl(url) {
+  const value = String(url ?? "").trim();
+  if (
+    !value
+    || !value.startsWith("/")
+    || value.startsWith("//")
+    || value.startsWith("/\\")
+    || /[\u0000-\u001F\u007F]/.test(value)
+  ) {
+    return "";
+  }
+  return value;
+}
+
 async function downloadProcessTemplate(url, event) {
   event?.preventDefault();
   event?.stopPropagation();
-  window.location.assign(url);
+  const safeUrl = _safeTemplateUrl(url);
+  if (!safeUrl) return false;
+  window.location.assign(safeUrl);
   return false;
 }
 
@@ -19,10 +35,12 @@ async function _templateFetchJson(url, options = {}) {
   if (typeof fetchJson === "function") {
     return fetchJson(url, options);
   }
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    ...options,
-  });
+  const response = typeof csrfFetch === "function"
+    ? await csrfFetch(url, options)
+    : await fetch(url, {
+        credentials: "same-origin",
+        ...options,
+      });
   if (response.status === 401) {
     window.location?.replace?.("/login");
     throw new Error("Authentication required.");
@@ -57,9 +75,10 @@ function _renderTemplatePreviewBody(dialog, data) {
     subtitle.textContent = parts.join(" · ");
   }
   if (downloadButton) {
-    if (data.downloadUrl) {
+    const safeDownloadUrl = _safeTemplateUrl(data.downloadUrl);
+    if (safeDownloadUrl) {
       downloadButton.hidden = false;
-      downloadButton.onclick = event => downloadProcessTemplate(data.downloadUrl, event);
+      downloadButton.onclick = event => downloadProcessTemplate(safeDownloadUrl, event);
     } else {
       downloadButton.hidden = true;
       downloadButton.onclick = null;
@@ -109,8 +128,10 @@ function _renderTemplatePreviewBody(dialog, data) {
                     image => image.row === rowNumber && image.column === colIndex + 1
                   );
                   const imageMarkup = cellImages.map(image => {
-                    if (!data.imageBaseUrl) return "";
-                    const imageUrl = `${data.imageBaseUrl}/${image.index}?sheet=${encodeURIComponent(data.sheetName || "")}${requestSuffix}`;
+                    const safeImageBaseUrl = _safeTemplateUrl(data.imageBaseUrl);
+                    const imageIndex = Number(image.index);
+                    if (!safeImageBaseUrl || !Number.isInteger(imageIndex) || imageIndex < 0) return "";
+                    const imageUrl = `${safeImageBaseUrl}/${imageIndex}?sheet=${encodeURIComponent(data.sheetName || "")}${requestSuffix}`;
                     return `<img class="workbook-cell-image" src="${esc(imageUrl)}" alt="Template image in row ${rowNumber}" loading="lazy">`;
                   }).join("");
                   return `

@@ -4,7 +4,14 @@ from pathlib import Path
 import re
 import threading
 
-from openpyxl import load_workbook
+from src.excel_safety import safe_load_workbook
+
+
+def _load_safe_workbook(path, **kwargs):
+    return safe_load_workbook(path, allow_macros=False, **kwargs)
+
+
+load_workbook = _load_safe_workbook
 
 
 _WORKSHEET_NAMES = (
@@ -54,7 +61,11 @@ def _as_date(value):
 
 
 def _load_records(path):
-    workbook = load_workbook(path, data_only=True, read_only=True)
+    workbook = load_workbook(
+        path,
+        data_only=True,
+        read_only=True,
+    )
     try:
         records = {}
         for name in _WORKSHEET_NAMES:

@@ -7,16 +7,20 @@ from numbers import Number
 from pathlib import Path
 from uuid import uuid4
 
-from openpyxl import load_workbook
+from src.database import get_application_root
+from src.excel_safety import safe_load_workbook
 
 
-from src.database import PROJECT_ROOT
+def resolve_path_within(*args, **kwargs):
+    from app.security import resolve_path_within as _resolve
+    return _resolve(*args, **kwargs)
+
+
+PROJECT_ROOT = get_application_root()
 
 CONFIG_ROOT = Path(
-    os.getenv(
-        "NPI_CONFIG_ROOT",
-        str(PROJECT_ROOT / "config"),
-    )
+    os.getenv("NPI_CONFIG_ROOT", "").strip()
+    or str(PROJECT_ROOT / "config")
 ).expanduser().resolve()
 
 ACTIVE_DIRECTORY = CONFIG_ROOT / "active"
@@ -930,16 +934,18 @@ def validate_excel_file(file_path, product_code=None):
     warnings = []
 
     try:
-        workbook = load_workbook(
+        workbook = safe_load_workbook(
             file_path,
+            allow_macros=False,
             read_only=True,
             data_only=False,
             keep_links=False,
         )
+    except ValueError:
+        raise
     except Exception as error:
         raise ValueError(
-            "The uploaded file is not a valid Excel workbook: "
-            f"{error}"
+            "The uploaded file is not a valid Excel workbook."
         ) from error
 
     try:
@@ -1193,23 +1199,27 @@ def normalize_product_code(product_code):
 
 def product_requirement_paths(product_code):
     safe_product_code = normalize_product_code(product_code)
-    active_path = (
-        PRODUCT_ACTIVE_DIRECTORY
-        / f"{safe_product_code}.xlsx"
+    active_path = resolve_path_within(
+        PRODUCT_ACTIVE_DIRECTORY,
+        PRODUCT_ACTIVE_DIRECTORY / f"{safe_product_code}.xlsx",
     )
-    metadata_path = active_path.with_suffix(".metadata.json")
-    archive_directory = (
-        PRODUCT_ARCHIVE_DIRECTORY
-        / safe_product_code
+    metadata_path = resolve_path_within(
+        PRODUCT_ACTIVE_DIRECTORY,
+        active_path.with_suffix(".metadata.json"),
+    )
+    archive_directory = resolve_path_within(
+        PRODUCT_ARCHIVE_DIRECTORY,
+        PRODUCT_ARCHIVE_DIRECTORY / safe_product_code,
     )
     return active_path, metadata_path, archive_directory
 
 
 def read_product_catalog():
-    if not PRODUCT_CATALOG_PATH.is_file():
+    if not PRODUCT_CATALOG_PATH.is_file() or PRODUCT_CATALOG_PATH.is_symlink():
         return []
-    workbook = load_workbook(
+    workbook = safe_load_workbook(
         PRODUCT_CATALOG_PATH,
+        allow_macros=False,
         data_only=True,
         read_only=True,
     )
@@ -1327,8 +1337,11 @@ def replace_product_catalog(uploaded_file, uploaded_by=None):
             uploaded_file.save(staging_path)
             if staging_path.stat().st_size <= 0:
                 raise ValueError("The Product Library file is empty.")
-            workbook = load_workbook(
+            if staging_path.stat().st_size > MAXIMUM_FILE_SIZE:
+                raise ValueError("The Product Library file exceeds the 50 MB limit.")
+            workbook = safe_load_workbook(
                 staging_path,
+                allow_macros=False,
                 read_only=True,
                 data_only=True,
             )
@@ -1619,11 +1632,6 @@ def replace_requirement_file(
                 "originalFileName":
                     original_name,
 
-                "activeFilePath":
-                    str(
-                        active_file_path
-                    ),
-
                 "fileSize":
                     file_size,
 
@@ -1685,12 +1693,10 @@ def delete_requirement_file(product_code, deleted_by=None):
     active_file_path, active_metadata_path, archive_directory = (
         product_requirement_paths(product_code)
     )
-    try:
-        active_file_path.resolve().relative_to(
-            PRODUCT_ACTIVE_DIRECTORY.resolve()
-        )
-    except ValueError as error:
-        raise ValueError("Invalid product code.") from error
+    active_file_path = resolve_path_within(
+        PRODUCT_ACTIVE_DIRECTORY,
+        active_file_path,
+    )
 
     with _file_update_lock:
         if not active_file_path.exists() or not active_file_path.is_file():

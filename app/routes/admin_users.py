@@ -5,9 +5,11 @@ from argon2 import PasswordHasher
 from flask import jsonify, make_response, request
 from flask_login import current_user
 from app.decorators import require_role
+from app.security import set_password_change_required
 from src.database import get_connection
 from src.account_deletion import anonymize_account, anonymize_account_in_connection
 from src.activity import notify_user, record_audit
+from src.session_management import revoke_all_user_sessions
 from app.routes.admin import ALLOWED_ACCOUNT_ROLES, admin_blueprint, utc_now_text
 
 password_hasher = PasswordHasher()
@@ -49,6 +51,7 @@ def reset_user_password(user_id):
                 "message": "Only active accounts can have their password reset.",
             }), 409
 
+        new_auth_version = int(user_row["auth_version"]) + 1
         connection.execute(
             """
             UPDATE users
@@ -60,7 +63,7 @@ def reset_user_password(user_id):
             """,
             (
                 password_hasher.hash(temporary_password),
-                int(user_row["auth_version"]) + 1,
+                new_auth_version,
                 user_id,
             ),
         )
@@ -82,6 +85,12 @@ def reset_user_password(user_id):
             now,
         )
         connection.commit()
+        set_password_change_required(
+            user_id,
+            True,
+            auth_version=new_auth_version,
+            connection=connection,
+        )
 
     response = make_response(jsonify({
         "status": "COMPLETED",
@@ -387,7 +396,10 @@ def decide_account_change_request(change_request_id):
                 "status": "CONFLICT",
                 "message": "The requested email address is already in use.",
             }), 409
-        raise
+        return jsonify({
+            "status": "CONFLICT",
+            "message": "The account change could not be applied due to a conflict.",
+        }), 409
 
     return jsonify({
         "status": "COMPLETED",
@@ -470,6 +482,27 @@ def delete_user(user_id):
             "were anonymized. Request and audit history is retained."
         ),
     }), 200
+def _load_existing_user(connection, user_id):
+    user_row = connection.execute(
+        """
+        SELECT user_id, username, display_name, approved_role,
+               account_status, is_active, deleted_at_utc
+        FROM users
+        WHERE user_id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    if user_row is None or user_row["deleted_at_utc"] is not None:
+        return None, (
+            jsonify({
+                "status": "NOT_FOUND",
+                "message": "User was not found.",
+            }),
+            404,
+        )
+    return user_row, None
+
+
 @admin_blueprint.post("/api/admin/users/<int:user_id>/promote-admin")
 @require_role("ADMIN")
 def promote_user_to_admin(user_id):
@@ -481,20 +514,10 @@ def promote_user_to_admin(user_id):
 
     now = utc_now_text()
     with get_connection() as connection:
-        user_row = connection.execute(
-            """
-            SELECT user_id, username, display_name, approved_role,
-                   account_status, is_active, deleted_at_utc
-            FROM users
-            WHERE user_id = ?
-            """,
-            (user_id,),
-        ).fetchone()
-        if user_row is None or user_row["deleted_at_utc"] is not None:
-            return jsonify({
-                "status": "NOT_FOUND",
-                "message": "User was not found.",
-            }), 404
+        connection.execute("BEGIN IMMEDIATE")
+        user_row, error_response = _load_existing_user(connection, user_id)
+        if error_response is not None:
+            return error_response
 
         if (
             user_row["account_status"] != "ACTIVE"
@@ -509,14 +532,25 @@ def promote_user_to_admin(user_id):
                 ),
             }), 409
 
-        connection.execute(
+        cursor = connection.execute(
             """
             UPDATE users
-            SET approved_role = 'ADMIN'
+            SET approved_role = 'ADMIN',
+                auth_version = COALESCE(auth_version, 1) + 1
             WHERE user_id = ?
+              AND account_status = 'ACTIVE'
+              AND is_active = 1
+              AND approved_role = ?
+              AND deleted_at_utc IS NULL
             """,
-            (user_id,),
+            (user_id, user_row["approved_role"]),
         )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "The user account changed concurrently. Refresh and try again.",
+            }), 409
+        revoke_all_user_sessions(user_id, connection=connection, now=now)
         record_audit(
             connection,
             current_user.user_id,
@@ -528,6 +562,7 @@ def promote_user_to_admin(user_id):
                 "displayName": user_row["display_name"],
                 "previousRole": user_row["approved_role"],
                 "newRole": "ADMIN",
+                "sessionsRevoked": True,
             },
             now,
         )
@@ -536,6 +571,286 @@ def promote_user_to_admin(user_id):
     return jsonify({
         "status": "COMPLETED",
         "message": "User promoted to Administrator.",
+    }), 200
+
+
+@admin_blueprint.post("/api/admin/users/<int:user_id>/suspend")
+@require_role("ADMIN")
+def suspend_user(user_id):
+    if user_id == current_user.user_id:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "You cannot suspend your own account.",
+        }), 400
+
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) > 500:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Suspension reason cannot exceed 500 characters.",
+        }), 400
+
+    now = utc_now_text()
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        user_row, error_response = _load_existing_user(connection, user_id)
+        if error_response is not None:
+            return error_response
+
+        if user_row["account_status"] != "ACTIVE" or not user_row["is_active"]:
+            return jsonify({
+                "status": "INVALID_STATUS",
+                "message": "Only active accounts can be suspended.",
+            }), 409
+
+        if user_row["approved_role"] == "ADMIN":
+            other_admins = connection.execute(
+                """
+                SELECT COUNT(*)
+                FROM users
+                WHERE approved_role = 'ADMIN'
+                  AND account_status = 'ACTIVE'
+                  AND is_active = 1
+                  AND deleted_at_utc IS NULL
+                  AND user_id != ?
+                """,
+                (user_id,),
+            ).fetchone()[0]
+            if other_admins < 1:
+                return jsonify({
+                    "status": "LAST_ADMIN",
+                    "message": "The last active Administrator account cannot be suspended.",
+                }), 409
+
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET account_status = 'SUSPENDED',
+                auth_version = COALESCE(auth_version, 1) + 1
+            WHERE user_id = ?
+              AND account_status = 'ACTIVE'
+              AND is_active = 1
+              AND deleted_at_utc IS NULL
+            """,
+            (user_id,),
+        )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "The user account changed concurrently. Refresh and try again.",
+            }), 409
+
+        revoke_all_user_sessions(user_id, connection=connection, now=now)
+        record_audit(
+            connection,
+            current_user.user_id,
+            "USER_SUSPENDED",
+            "USER",
+            user_id,
+            {
+                "username": user_row["username"],
+                "displayName": user_row["display_name"],
+                "reason": reason,
+                "sessionsRevoked": True,
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "User account suspended.",
+    }), 200
+
+
+@admin_blueprint.post("/api/admin/users/<int:user_id>/reactivate")
+@require_role("ADMIN")
+def reactivate_user(user_id):
+    now = utc_now_text()
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        user_row, error_response = _load_existing_user(connection, user_id)
+        if error_response is not None:
+            return error_response
+
+        if user_row["account_status"] != "SUSPENDED":
+            return jsonify({
+                "status": "INVALID_STATUS",
+                "message": "Only suspended accounts can be reactivated.",
+            }), 409
+
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET account_status = 'ACTIVE',
+                is_active = 1,
+                failed_login_count = 0,
+                locked_until_utc = NULL,
+                auth_version = COALESCE(auth_version, 1) + 1
+            WHERE user_id = ?
+              AND account_status = 'SUSPENDED'
+              AND deleted_at_utc IS NULL
+            """,
+            (user_id,),
+        )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "The user account changed concurrently. Refresh and try again.",
+            }), 409
+
+        record_audit(
+            connection,
+            current_user.user_id,
+            "USER_REACTIVATED",
+            "USER",
+            user_id,
+            {
+                "username": user_row["username"],
+                "displayName": user_row["display_name"],
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "User account reactivated.",
+    }), 200
+
+
+@admin_blueprint.post("/api/admin/users/<int:user_id>/change-role")
+@require_role("ADMIN")
+def change_user_role(user_id):
+    if user_id == current_user.user_id:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "You cannot change your own role.",
+        }), 400
+
+    payload = request.get_json(silent=True) or {}
+    new_role = str(payload.get("role") or "").strip().upper()
+    if new_role not in ALLOWED_ACCOUNT_ROLES:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Role must be OWNER or OPERATOR.",
+        }), 400
+
+    now = utc_now_text()
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        user_row, error_response = _load_existing_user(connection, user_id)
+        if error_response is not None:
+            return error_response
+
+        current_role = user_row["approved_role"]
+        if (
+            user_row["account_status"] != "ACTIVE"
+            or not user_row["is_active"]
+            or current_role not in ALLOWED_ACCOUNT_ROLES
+        ):
+            return jsonify({
+                "status": "INVALID_STATUS",
+                "message": "Only an active Owner or Operator role can be changed.",
+            }), 409
+
+        if current_role == new_role:
+            return jsonify({
+                "status": "NO_CHANGE",
+                "message": f"User already has the {new_role} role.",
+            }), 409
+
+        if current_role == "OPERATOR":
+            has_open_direct = connection.execute(
+                """
+                SELECT 1 FROM requests
+                WHERE assigned_operator_user_id = ?
+                  AND status NOT IN ('APPROVED', 'CANCELLED')
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone() is not None
+            has_open_group = connection.execute(
+                """
+                SELECT 1
+                FROM request_group_operators AS o
+                JOIN request_group_processes AS p ON p.group_id = o.group_id
+                JOIN requests AS r ON r.request_id = p.request_id
+                WHERE o.operator_user_id = ?
+                  AND r.status NOT IN ('APPROVED', 'CANCELLED')
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone() is not None
+            has_open_work = has_open_direct or has_open_group
+        else:
+            has_open_req = connection.execute(
+                """
+                SELECT 1 FROM requests
+                WHERE created_by_user_id = ?
+                  AND status NOT IN ('APPROVED', 'CANCELLED')
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone() is not None
+            has_open_group = connection.execute(
+                """
+                SELECT 1 FROM request_groups
+                WHERE created_by_user_id = ?
+                  AND status NOT IN ('APPROVED', 'CANCELLED')
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone() is not None
+            has_open_work = has_open_req or has_open_group
+
+        if has_open_work:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Finish or reassign open requests before changing this user's role.",
+            }), 409
+
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET approved_role = ?,
+                auth_version = COALESCE(auth_version, 1) + 1
+            WHERE user_id = ?
+              AND account_status = 'ACTIVE'
+              AND is_active = 1
+              AND approved_role = ?
+              AND deleted_at_utc IS NULL
+            """,
+            (new_role, user_id, current_role),
+        )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "The user account changed concurrently. Refresh and try again.",
+            }), 409
+
+        revoke_all_user_sessions(user_id, connection=connection, now=now)
+        record_audit(
+            connection,
+            current_user.user_id,
+            "USER_ROLE_CHANGED",
+            "USER",
+            user_id,
+            {
+                "username": user_row["username"],
+                "displayName": user_row["display_name"],
+                "previousRole": current_role,
+                "newRole": new_role,
+                "sessionsRevoked": True,
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"User role changed to {new_role}.",
     }), 200
 @admin_blueprint.post("/api/admin/users/<int:user_id>/approve")
 @require_role("ADMIN")
@@ -549,10 +864,16 @@ def approve_user(user_id):
             "status": "INVALID_REQUEST",
             "message": "Approved Role must be OWNER or OPERATOR.",
         }), 400
+    if len(note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Approval note cannot exceed 1,000 characters.",
+        }), 400
 
     now = utc_now_text()
 
     with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         user_row = connection.execute(
             """
             SELECT
@@ -561,6 +882,7 @@ def approve_user(user_id):
                 account_status
             FROM users
             WHERE user_id = ?
+              AND deleted_at_utc IS NULL
             """,
             (user_id,),
         ).fetchone()
@@ -577,7 +899,7 @@ def approve_user(user_id):
                 "message": "This account is not waiting for approval.",
             }), 409
 
-        connection.execute(
+        cursor = connection.execute(
             """
             UPDATE users
             SET
@@ -589,9 +911,15 @@ def approve_user(user_id):
                 locked_until_utc = NULL,
                 is_active = 1
             WHERE user_id = ?
+              AND account_status = 'PENDING_APPROVAL'
             """,
             (approved_role, now, current_user.user_id, user_id),
         )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "INVALID_STATUS",
+                "message": "This account is no longer waiting for approval.",
+            }), 409
 
         connection.execute(
             """
@@ -631,15 +959,22 @@ def reject_user(user_id):
             "status": "INVALID_REQUEST",
             "message": "A rejection note is required.",
         }), 400
+    if len(note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Rejection note cannot exceed 1,000 characters.",
+        }), 400
 
     now = utc_now_text()
 
     with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         user_row = connection.execute(
             """
             SELECT user_id, requested_role, account_status
             FROM users
             WHERE user_id = ?
+              AND deleted_at_utc IS NULL
             """,
             (user_id,),
         ).fetchone()
@@ -656,7 +991,7 @@ def reject_user(user_id):
                 "message": "This account is not waiting for approval.",
             }), 409
 
-        connection.execute(
+        cursor = connection.execute(
             """
             UPDATE users
             SET
@@ -666,9 +1001,15 @@ def reject_user(user_id):
                 approved_by_user_id = ?,
                 is_active = 0
             WHERE user_id = ?
+              AND account_status = 'PENDING_APPROVAL'
             """,
             (now, current_user.user_id, user_id),
         )
+        if cursor.rowcount != 1:
+            return jsonify({
+                "status": "INVALID_STATUS",
+                "message": "This account is no longer waiting for approval.",
+            }), 409
 
         connection.execute(
             """

@@ -187,6 +187,7 @@ class ProcessTemplateImageTests(unittest.TestCase):
             "request_id": "REQ-TEST",
             "product_code": "PRODUCT",
             "process_code": "PROCESS",
+            "created_by_user_id": 1,
             "items": [
                 {"data_code": "KERF", "data_name": "Kerf width", "data_type": "NUMBER"},
                 {

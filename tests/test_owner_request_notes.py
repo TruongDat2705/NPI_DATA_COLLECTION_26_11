@@ -59,6 +59,7 @@ class OwnerRequestNoteTests(unittest.TestCase):
         self.request_engine.get.return_value = {
             "request_id": "REQ-1",
             "status": "PENDING_REQUEST",
+            "created_by_user_id": 1,
         }
         self.patches = [
             patch.object(request_records, "database", self.database),

@@ -198,11 +198,14 @@ def ensure_activity_schema(database_path):
                 "PRAGMA table_info(request_groups)"
             ).fetchall()
         }
-        for column_name in ("build", "priority"):
-            if column_name not in request_group_columns:
-                connection.execute(
-                    f"ALTER TABLE request_groups ADD COLUMN {column_name} TEXT NULL"
-                )
+        if "build" not in request_group_columns:
+            connection.execute(
+                "ALTER TABLE request_groups ADD COLUMN build TEXT NULL"
+            )
+        if "priority" not in request_group_columns:
+            connection.execute(
+                "ALTER TABLE request_groups ADD COLUMN priority TEXT NULL"
+            )
         request_columns = {
             row["name"]
             for row in connection.execute(
@@ -213,11 +216,14 @@ def ensure_activity_schema(database_path):
             connection.execute(
                 "ALTER TABLE requests ADD COLUMN request_group_id TEXT NULL"
             )
-        for column_name in ("build", "priority"):
-            if column_name not in request_columns:
-                connection.execute(
-                    f"ALTER TABLE requests ADD COLUMN {column_name} TEXT NULL"
-                )
+        if "build" not in request_columns:
+            connection.execute(
+                "ALTER TABLE requests ADD COLUMN build TEXT NULL"
+            )
+        if "priority" not in request_columns:
+            connection.execute(
+                "ALTER TABLE requests ADD COLUMN priority TEXT NULL"
+            )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS request_group_processes

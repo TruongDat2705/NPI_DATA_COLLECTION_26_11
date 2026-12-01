@@ -1,12 +1,26 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Response, jsonify, request, send_file, send_from_directory
+from flask import (
+    Response,
+    current_app,
+    jsonify,
+    make_response,
+    request,
+    send_file,
+    send_from_directory,
+)
 from flask_login import current_user
 
 from app.decorators import require_role
 from app.routes.admin import STATIC_DIRECTORY, admin_blueprint, current_admin_name
-from app.routes.requests import database, request_engine
+from app.routes.requests import (
+    database,
+    forbidden_other_owner_response,
+    owner_owns_request_in_connection,
+    request_engine,
+)
+from app.security import get_csrf_token, sanitize_download_name
 from src.activity import operator_assigned_to_request
 from src.process_template_engine import (
     add_request_items_to_template,
@@ -36,6 +50,10 @@ def _validated_request_for_template(product_code, process_code, request_id):
             "status": "INVALID_REQUEST",
             "message": "The request does not match this product and process.",
         }), 400)
+    if current_user.approved_role == "OWNER":
+        with database.connect() as connection:
+            if not owner_owns_request_in_connection(connection, request_data):
+                return None, forbidden_other_owner_response()
     if current_user.approved_role == "OPERATOR":
         with database.connect() as connection:
             authorized = operator_assigned_to_request(
@@ -83,10 +101,20 @@ def upload_process_template():
             process_code,
             current_admin_name(),
         )
-    except Exception as error:
+    except ValueError as error:
         return jsonify({
             "status": "TEMPLATE_ERROR",
-            "message": f"Unable to save the process template: {error}",
+            "message": str(error),
+        }), 422
+    except Exception:
+        current_app.logger.exception(
+            "Unable to save process template for %s / %s.",
+            product_code,
+            process_code,
+        )
+        return jsonify({
+            "status": "TEMPLATE_ERROR",
+            "message": "Unable to save the process template.",
         }), 422
     return jsonify({
         "status": "COMPLETED",
@@ -97,7 +125,14 @@ def upload_process_template():
 @admin_blueprint.delete("/api/admin/process-templates/<string:product_code>/<string:process_code>")
 @require_role("ADMIN", "OWNER")
 def delete_process_template_route(product_code, process_code):
-    if not delete_template(product_code, process_code):
+    try:
+        deleted = delete_template(product_code, process_code)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
+    if not deleted:
         return jsonify({
             "status": "NOT_FOUND",
             "message": "No uploaded template was found for this process.",
@@ -111,16 +146,27 @@ def delete_process_template_route(product_code, process_code):
 @admin_blueprint.get("/api/process-templates/<string:product_code>/<string:process_code>/download")
 @require_role("OWNER", "OPERATOR", "ADMIN")
 def download_process_template(product_code, process_code):
-    template_path, download_name = template_download_path(
-        product_code,
-        process_code,
-    )
+    request_id = request.args.get("requestId", "").strip()
+    if current_user.approved_role == "OPERATOR" and not request_id:
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "Operators can only download templates for an assigned request.",
+        }), 403
+    try:
+        template_path, download_name = template_download_path(
+            product_code,
+            process_code,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
     if not template_path.exists():
         return jsonify({
             "status": "NOT_FOUND",
             "message": "No template is available for this process.",
         }), 404
-    request_id = request.args.get("requestId", "").strip()
     if request_id:
         request_data, error_response = _validated_request_for_template(
             product_code,
@@ -144,18 +190,27 @@ def download_process_template(product_code, process_code):
                 request_data.get("items") or [],
                 product_code=product_code,
             )
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError):
+            current_app.logger.exception(
+                "Unable to customize process template %s / %s for request %s.",
+                product_code,
+                process_code,
+                request_id,
+            )
             return jsonify({
                 "status": "TEMPLATE_ERROR",
-                "message": f"Unable to customize the process template: {error}",
+                "message": "Unable to customize the process template.",
             }), 422
         if download_file is None:
             return jsonify({
                 "status": "TEMPLATE_ERROR",
                 "message": "The process template has no measurement worksheet.",
             }), 422
-        download_name = f"{Path(download_name).stem}_{request_id}.xlsx"
-        return send_file(
+        download_name = sanitize_download_name(
+            f"{Path(download_name).stem}_{request_id}.xlsx",
+            "template.xlsx",
+        )
+        response = send_file(
             download_file,
             as_attachment=True,
             download_name=download_name,
@@ -164,11 +219,17 @@ def download_process_template(product_code, process_code):
                 "spreadsheetml.sheet"
             ),
         )
-    return send_file(
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    response = send_file(
         template_path,
         as_attachment=True,
-        download_name=download_name,
+        download_name=sanitize_download_name(download_name, "template.xlsx"),
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @admin_blueprint.get("/api/process-templates/<string:product_code>/<string:process_code>/preview")
@@ -181,7 +242,13 @@ def preview_process_template(product_code, process_code):
             "status": "FORBIDDEN",
             "message": "Operators can only preview templates for an assigned request.",
         }), 403
-    source_path = existing_template_path(product_code, process_code)
+    try:
+        source_path = existing_template_path(product_code, process_code)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
     if source_path is None:
         return jsonify({
             "status": "NOT_FOUND",
@@ -220,10 +287,16 @@ def preview_process_template(product_code, process_code):
                 sheet=sheet,
                 skip_hidden_columns=True,
             )
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError):
+            current_app.logger.exception(
+                "Unable to preview process template %s / %s for request %s.",
+                product_code,
+                process_code,
+                request_id,
+            )
             return jsonify({
                 "status": "TEMPLATE_ERROR",
-                "message": f"Unable to preview the process template: {error}",
+                "message": "Unable to preview the process template.",
             }), 422
         return jsonify({
             "status": "COMPLETED",
@@ -245,10 +318,15 @@ def preview_process_template(product_code, process_code):
             sheet=sheet,
             skip_hidden_columns=False,
         )
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError):
+        current_app.logger.exception(
+            "Unable to preview process template %s / %s.",
+            product_code,
+            process_code,
+        )
         return jsonify({
             "status": "TEMPLATE_ERROR",
-            "message": f"Unable to preview the process template: {error}",
+            "message": "Unable to preview the process template.",
         }), 422
     return jsonify({
         "status": "COMPLETED",
@@ -266,12 +344,12 @@ def preview_process_template(product_code, process_code):
 def preview_process_template_image(product_code, process_code, image_index):
     request_id = request.args.get("requestId", "").strip()
     sheet = request.args.get("sheet", "").strip()
-    if current_user.approved_role == "OPERATOR":
-        if not request_id:
-            return jsonify({
-                "status": "FORBIDDEN",
-                "message": "Operators can only view template images for an assigned request.",
-            }), 403
+    if current_user.approved_role == "OPERATOR" and not request_id:
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "Operators can only view template images for an assigned request.",
+        }), 403
+    if request_id:
         _, error_response = _validated_request_for_template(
             product_code,
             process_code,
@@ -279,7 +357,13 @@ def preview_process_template_image(product_code, process_code, image_index):
         )
         if error_response is not None:
             return error_response
-    source_path = existing_template_path(product_code, process_code)
+    try:
+        source_path = existing_template_path(product_code, process_code)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
     if source_path is None:
         return jsonify({
             "status": "NOT_FOUND",
@@ -292,12 +376,21 @@ def preview_process_template_image(product_code, process_code, image_index):
             "status": "NOT_FOUND",
             "message": "Template image was not found.",
         }), 404
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError):
+        current_app.logger.exception(
+            "Unable to load template image %s for %s / %s.",
+            image_index,
+            product_code,
+            process_code,
+        )
         return jsonify({
             "status": "TEMPLATE_ERROR",
-            "message": f"Unable to load template image: {error}",
+            "message": "Unable to load template image.",
         }), 422
-    return Response(image["data"], mimetype=image["mimetype"])
+    response = Response(image["data"], mimetype=image["mimetype"])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @admin_blueprint.post("/api/process-templates/preview-draft")
@@ -313,7 +406,13 @@ def preview_process_template_draft():
             "status": "INVALID_REQUEST",
             "message": "Product and process codes are required.",
         }), 400
-    source_path = existing_template_path(product_code, process_code)
+    try:
+        source_path = existing_template_path(product_code, process_code)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
     if source_path is None:
         return jsonify({
             "status": "NOT_FOUND",
@@ -359,10 +458,15 @@ def preview_process_template_draft():
             draft_notice = (
                 "No data items selected yet — showing the full uploaded master template."
             )
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError):
+        current_app.logger.exception(
+            "Unable to preview draft template for %s / %s.",
+            product_code,
+            process_code,
+        )
         return jsonify({
             "status": "TEMPLATE_ERROR",
-            "message": f"Unable to preview draft template: {error}",
+            "message": "Unable to preview draft template.",
         }), 422
     return jsonify({
         "status": "COMPLETED",
@@ -378,7 +482,13 @@ def preview_process_template_draft():
 @admin_blueprint.get("/api/process-templates/<string:product_code>/<string:process_code>/availability")
 @require_role("OWNER", "OPERATOR", "ADMIN")
 def process_template_availability(product_code, process_code):
-    template_path, _ = template_download_path(product_code, process_code)
+    try:
+        template_path, _ = template_download_path(product_code, process_code)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
     available = template_path.is_file()
     response = {
         "status": "COMPLETED",
@@ -400,4 +510,9 @@ def process_template_availability(product_code, process_code):
 @admin_blueprint.get("/admin")
 @require_role("ADMIN")
 def admin_page():
-    return send_from_directory(str(STATIC_DIRECTORY), "admin.html")
+    get_csrf_token()
+    response = make_response(
+        send_from_directory(str(STATIC_DIRECTORY), "admin.html")
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    return response

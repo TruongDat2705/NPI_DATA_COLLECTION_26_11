@@ -7,6 +7,11 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function serializeJsAttr(value) {
+  if (typeof J === "function") return J(value);
+  return escapeHtml(JSON.stringify(value ?? ""));
+}
+
 function adminStatusEditor(requestData) {
   const statuses = [
     "PENDING_REQUEST",
@@ -112,7 +117,13 @@ function requestTimelineSection(events) {
 }
 
 function operatorTransferPanel(requestData) {
-  if (role !== "owner" && role !== "admin") return "";
+  if (
+    (role !== "owner" && role !== "admin")
+    || requestData?.request_group_id
+    || ["APPROVED", "CANCELLED"].includes(requestData?.status)
+  ) {
+    return "";
+  }
   return `
     <section class="panel">
       <h3>Transfer Operator</h3>
@@ -178,7 +189,9 @@ async function adminUpdateRequestStatus() {
   const newStatus = document.getElementById("adminNewStatus").value;
   const note = "Status updated by Administrator.";
   try {
-    const result = await fetchJson(`/api/admin/requests/${currentRequest.request_id}/status`, {
+    const result = await fetchJson(
+      `/api/admin/requests/${encodeURIComponent(currentRequest.request_id)}/status`,
+      {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
@@ -206,7 +219,7 @@ function combinedRequestSection(group) {
           <article>
             <div class="process-head">
               <span class="name">
-                ${process.process_order}. ${E(process.process_name)}
+                ${escapeHtml(process.process_order)}. ${E(process.process_name)}
               </span>
               ${
                 process.request_id
@@ -246,7 +259,7 @@ async function openRequest(
     const requestData =
       await fetchJson(
         "/api/requests/"
-        + requestId
+        + encodeURIComponent(requestId)
       );
 
     currentRequest = requestData;
@@ -439,10 +452,10 @@ async function openRequest(
           Product
 
           <b>
-            ${
+            ${escapeHtml(
               requestData.product_name
               || requestData.product_code
-            }
+            )}
           </b>
         </div>
 
@@ -450,7 +463,7 @@ async function openRequest(
           Process
 
           <b>
-            ${requestData.process_name}
+            ${escapeHtml(requestData.process_name)}
           </b>
         </div>
 
@@ -590,9 +603,9 @@ function uploadArea(
         type="button"
         onclick="
           uploadExcel(
-            '${requestId}',
-            '${fileId}',
-            '${resultId}',
+            ${serializeJsAttr(requestId)},
+            ${serializeJsAttr(fileId)},
+            ${serializeJsAttr(resultId)},
             ${isCombined ? "true" : "false"}
           )
         "
@@ -611,7 +624,7 @@ function uploadArea(
                class="primary"
                type="button"
                ${canSubmitExisting ? `data-submission-id="${escapeHtml(existingSubmissionId)}"` : "disabled"}
-               onclick="submitSingleRequest('${resultId}-submit-button')"
+               onclick="submitSingleRequest(${serializeJsAttr(`${resultId}-submit-button`)})"
              >
                Submit for Review
              </button>

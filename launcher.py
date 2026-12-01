@@ -1,12 +1,12 @@
+import http.client
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import time
 import ctypes
-import urllib.error
-import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -35,6 +35,33 @@ def application_resource_path(name):
     return application_directory() / name
 
 
+def validate_application_url(url):
+    text = str(url or "").strip()
+    if not text or any(ord(ch) <= 32 or ord(ch) == 127 for ch in text):
+        raise ValueError(
+            "NPI_URL.txt must contain a valid http:// or https:// URL."
+        )
+    parsed_url = urlsplit(text)
+    try:
+        port = parsed_url.port
+    except ValueError as error:
+        raise ValueError(
+            "NPI_URL.txt must contain a valid http:// or https:// URL."
+        ) from error
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or not parsed_url.hostname
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+        or parsed_url.fragment
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise ValueError(
+            "NPI_URL.txt must contain a valid http:// or https:// URL."
+        )
+    return text.rstrip("/")
+
+
 def application_url():
     config_path = application_directory() / "NPI_URL.txt"
     if not config_path.exists():
@@ -47,12 +74,7 @@ def application_url():
         encoding="utf-8-sig",
     ).strip()
 
-    parsed_url = urlsplit(url)
-    if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
-        raise ValueError(
-            "NPI_URL.txt must contain a valid http:// or https:// URL."
-        )
-    return url.rstrip("/")
+    return validate_application_url(url)
 
 
 def show_error(message):
@@ -162,19 +184,46 @@ def start_local_server():
 
 
 def login_url(url):
-    normalized_url = url.rstrip("/")
+    normalized_url = validate_application_url(url)
     if normalized_url.endswith("/login"):
         return normalized_url
     return f"{normalized_url}/login"
 
 
+def _probe_http_url(url, timeout):
+    target_url = login_url(url)
+    parsed = urlsplit(target_url)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    if parsed.scheme == "https":
+        connection = http.client.HTTPSConnection(
+            parsed.hostname,
+            parsed.port or 443,
+            timeout=timeout,
+            context=ssl.create_default_context(),
+        )
+    elif parsed.scheme == "http":
+        connection = http.client.HTTPConnection(
+            parsed.hostname,
+            parsed.port or 80,
+            timeout=timeout,
+        )
+    else:
+        raise ValueError("Only http:// and https:// URLs are permitted.")
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        response.read(0)
+        return response.status
+    finally:
+        connection.close()
+
+
 def local_server_is_available(url):
     try:
-        with urllib.request.urlopen(login_url(url), timeout=2) as response:
-            return response.status < 400
-    except urllib.error.HTTPError:
-        return False
-    except (OSError, urllib.error.URLError):
+        return _probe_http_url(url, timeout=2) < 400
+    except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
@@ -223,14 +272,9 @@ def main():
             if not local_server_is_available(url):
                 server_process = start_local_server()
                 wait_for_local_server(url, server_process)
-        with urllib.request.urlopen(
-            login_url(url),
-            timeout=8,
-        ) as response:
-            if response.status >= 400:
-                raise urllib.error.URLError(
-                    f"HTTP {response.status}"
-                )
+        status = _probe_http_url(url, timeout=8)
+        if status >= 400:
+            raise OSError(f"HTTP {status}")
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             APP_USER_MODEL_ID
@@ -245,7 +289,7 @@ def main():
                 "\n\n"
                 f"Details: {error}"
             )
-    except (OSError, RuntimeError, ValueError, urllib.error.URLError) as error:
+    except (OSError, RuntimeError, ValueError, http.client.HTTPException) as error:
         try:
             url = application_url()
         except (OSError, ValueError):

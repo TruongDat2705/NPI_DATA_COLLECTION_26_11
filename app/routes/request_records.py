@@ -1,8 +1,17 @@
 from flask import jsonify, request
-from flask_login import current_user, login_required
+from flask_login import current_user
 from app.decorators import require_role
 from src.activity import notify_request_participants, record_audit, utc_now_text
-from app.routes.requests import current_user_display_name, database, operator_owns_request, record_request_activity, request_blueprint, request_engine
+from app.routes.requests import (
+    current_user_display_name,
+    database,
+    forbidden_other_owner_response,
+    operator_owns_request,
+    owner_owns_request_in_connection,
+    record_request_activity,
+    request_blueprint,
+    request_engine,
+)
 from src.request_engine import RequestConflictError
 
 @request_blueprint.get(
@@ -46,7 +55,7 @@ def list_active_operators():
 @request_blueprint.get(
     "/api/requests"
 )
-@login_required
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def list_requests():
     """
     Owner and Admin can view requests normally.
@@ -72,7 +81,7 @@ def list_requests():
 
     if (
         current_user.approved_role
-        == "OPERATOR"
+        != "ADMIN"
     ):
         rows = [
             row
@@ -81,14 +90,21 @@ def list_requests():
         ]
 
     return jsonify(rows), 200
+
+
 @request_blueprint.get("/api/request-counts")
-@login_required
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def request_counts():
+    role = current_user.approved_role
+    user_id = current_user.user_id
     with database.connect() as connection:
-        if current_user.approved_role == "OPERATOR":
-            visibility = """
-                (
-                    r.assigned_operator_user_id = ?
+        rows = connection.execute(
+            """
+                SELECT r.status, COUNT(*) AS count
+                FROM requests AS r
+                WHERE (
+                    ? != 'OPERATOR'
+                    OR r.assigned_operator_user_id = ?
                     OR EXISTS (
                         SELECT 1
                         FROM request_group_operators AS assigned_operator
@@ -96,20 +112,10 @@ def request_counts():
                           AND assigned_operator.operator_user_id = ?
                     )
                 )
-            """
-            visibility_args = (
-                current_user.user_id,
-                current_user.user_id,
-            )
-        else:
-            visibility = "1 = 1"
-            visibility_args = ()
-
-        rows = connection.execute(
-            f"""
-                SELECT r.status, COUNT(*) AS count
-                FROM requests AS r
-                WHERE {visibility}
+                  AND (
+                      ? != 'OWNER'
+                      OR r.created_by_user_id = ?
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM request_tab_reads AS seen
@@ -119,13 +125,26 @@ def request_counts():
                   )
                 GROUP BY r.status
                 """,
-            (*visibility_args, current_user.user_id),
+            (role, user_id, user_id, role, user_id, user_id),
         ).fetchall()
         total = connection.execute(
-            f"""
+            """
                 SELECT COUNT(*) AS count
                 FROM requests AS r
-                WHERE {visibility}
+                WHERE (
+                    ? != 'OPERATOR'
+                    OR r.assigned_operator_user_id = ?
+                    OR EXISTS (
+                        SELECT 1
+                        FROM request_group_operators AS assigned_operator
+                        WHERE assigned_operator.group_id = r.request_group_id
+                          AND assigned_operator.operator_user_id = ?
+                    )
+                )
+                  AND (
+                      ? != 'OWNER'
+                      OR r.created_by_user_id = ?
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM request_tab_reads AS seen
@@ -134,8 +153,8 @@ def request_counts():
                         AND seen.request_id = r.request_id
                   )
                 """,
-                (*visibility_args, current_user.user_id),
-            ).fetchone()["count"]
+            (role, user_id, user_id, role, user_id, user_id),
+        ).fetchone()["count"]
 
     counts = {row["status"]: row["count"] for row in rows}
     return jsonify({
@@ -143,56 +162,61 @@ def request_counts():
         "counts": counts,
         "total": total,
     }), 200
+
+
+ALLOWED_TAB_KEYS = frozenset({
+    "TOTAL",
+    "PENDING_REQUEST",
+    "ASSIGNED",
+    "PENDING_REVIEW",
+    "APPROVED",
+    "REJECTED",
+    "CANCELLED",
+})
+
+
 @request_blueprint.post("/api/request-tabs/<string:tab_key>/read")
-@login_required
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def mark_request_tab_read(tab_key):
     normalized_tab_key = tab_key.strip().upper()
-    if normalized_tab_key != "TOTAL" and not normalized_tab_key.replace(
-        "_", ""
-    ).isalnum():
+    if normalized_tab_key not in ALLOWED_TAB_KEYS:
         return jsonify({
             "status": "ERROR",
             "message": "Invalid request tab.",
         }), 400
 
-    if current_user.approved_role == "OPERATOR":
-        visibility = """
-            (
-                assigned_operator_user_id = ?
+    role = current_user.approved_role
+    user_id = current_user.user_id
+    with database.connect() as connection:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO request_tab_reads
+                (user_id, tab_key, request_id, read_at_utc)
+            SELECT ?, ?, request_id, ?
+            FROM requests
+            WHERE (
+                ? != 'OPERATOR'
+                OR assigned_operator_user_id = ?
                 OR request_group_id IN (
                     SELECT group_id
                     FROM request_group_operators
                     WHERE operator_user_id = ?
                 )
             )
-        """
-        visibility_args = (
-            current_user.user_id,
-            current_user.user_id,
-        )
-    else:
-        visibility = "1 = 1"
-        visibility_args = ()
-
-    status_filter = ""
-    if normalized_tab_key != "TOTAL":
-        status_filter = " AND status = ?"
-        visibility_args = (*visibility_args, normalized_tab_key)
-
-    with database.connect() as connection:
-        connection.execute(
-            f"""
-            INSERT OR IGNORE INTO request_tab_reads
-                (user_id, tab_key, request_id, read_at_utc)
-            SELECT ?, ?, request_id, ?
-            FROM requests
-            WHERE {visibility}{status_filter}
+              AND (? != 'OWNER' OR created_by_user_id = ?)
+              AND (? = 'TOTAL' OR status = ?)
             """,
             (
-                current_user.user_id,
+                user_id,
                 normalized_tab_key,
                 utc_now_text(),
-                *visibility_args,
+                role,
+                user_id,
+                user_id,
+                role,
+                user_id,
+                normalized_tab_key,
+                normalized_tab_key,
             ),
         )
 
@@ -200,11 +224,13 @@ def mark_request_tab_read(tab_key):
         "status": "COMPLETED",
         "tab": normalized_tab_key,
     }), 200
+
+
 @request_blueprint.get(
     "/api/requests/"
     "<string:request_id>"
 )
-@login_required
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def get_request(request_id):
     """
     Get one Request and its requested Data items.
@@ -228,6 +254,8 @@ def get_request(request_id):
     if not operator_owns_request(
         result
     ):
+        if current_user.approved_role == "OWNER":
+            return forbidden_other_owner_response()
         return jsonify({
             "status": "FORBIDDEN",
             "message": (
@@ -237,260 +265,8 @@ def get_request(request_id):
         }), 403
 
     return jsonify(result), 200
-@request_blueprint.post(
-    "/api/requests"
-)
-@require_role("OWNER")
-def create_request():
-    """
-    Create a Data Collection Request.
 
-    Only an Owner can create a Request.
-    An active, approved Operator must be assigned.
-    """
 
-    payload = request.get_json(
-        silent=True
-    ) or {}
-
-    package_code = str(
-        payload.get(
-            "packageCode",
-            "",
-        )
-    ).strip()
-
-    product_code = str(
-        payload.get(
-            "productCode",
-            "",
-        )
-    ).strip()
-
-    process_code = str(
-        payload.get(
-            "processCode",
-            "",
-        )
-    ).strip()
-
-    product_name = str(
-        payload.get(
-            "productName",
-            "",
-        )
-    ).strip()
-
-    process_name = str(
-        payload.get(
-            "processName",
-            process_code,
-        )
-    ).strip()
-
-    lot_id = str(
-        payload.get(
-            "lotId",
-            "",
-        )
-    ).strip()
-
-    quantity = str(
-        payload.get(
-            "quantity",
-            "",
-        )
-    ).strip()
-
-    due_date = str(
-        payload.get(
-            "dueDate",
-            "",
-        )
-    ).strip()
-
-    request_note = str(
-        payload.get(
-            "note",
-            "",
-        )
-    ).strip()
-
-    items = payload.get(
-        "items",
-        [],
-    )
-
-    if not package_code:
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "Package Code is required."
-            ),
-        }), 400
-
-    if not product_code:
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "Product Code is required."
-            ),
-        }), 400
-
-    if not process_code:
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "Process Code is required."
-            ),
-        }), 400
-
-    if (
-        not isinstance(items, list)
-        or not items
-    ):
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "At least one Data item "
-                "must be selected."
-            ),
-        }), 400
-
-    assigned_operator_user_id = (
-        payload.get(
-            "assignedOperatorUserId"
-        )
-    )
-
-    if (
-        assigned_operator_user_id
-        is None
-        or assigned_operator_user_id
-        == ""
-    ):
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "An Operator must be assigned "
-                "to the Request."
-            ),
-        }), 400
-
-    try:
-        assigned_operator_user_id = int(
-            assigned_operator_user_id
-        )
-    except (TypeError, ValueError):
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "The selected Operator is invalid."
-            ),
-        }), 400
-
-    with database.connect() as connection:
-        operator_row = connection.execute(
-            """
-            SELECT
-                user_id,
-                username,
-                display_name,
-                email,
-                approved_role,
-                account_status,
-                is_active
-            FROM users
-            WHERE user_id = ?
-              AND approved_role = 'OPERATOR'
-              AND account_status = 'ACTIVE'
-              AND is_active = 1
-            """,
-            (
-                assigned_operator_user_id,
-            ),
-        ).fetchone()
-
-    if operator_row is None:
-        return jsonify({
-            "status": "INVALID_OPERATOR",
-            "message": (
-                "The selected Operator does not "
-                "exist, is not active, or has not "
-                "been approved as an Operator."
-            ),
-        }), 400
-
-    assigned_operator_name = (
-        operator_row["display_name"]
-        or operator_row["username"]
-    )
-
-    clean_payload = {
-        "packageCode": package_code,
-        "productCode": product_code,
-        "productName": product_name,
-        "processCode": process_code,
-        "processName": process_name,
-        "lotId": lot_id,
-        "quantity": quantity,
-        "dueDate": due_date,
-        "note": request_note,
-        "items": items,
-
-        # Do not trust createdBy from frontend.
-        "createdBy": (
-            current_user_display_name()
-        ),
-        "createdByUserId": current_user.user_id,
-
-        # Use the Operator verified by backend.
-        "assignedOperatorUserId": (
-            operator_row["user_id"]
-        ),
-        "assignedOperatorName": (
-            assigned_operator_name
-        ),
-    }
-
-    result = request_engine.create(
-        clean_payload
-    )
-
-    now = utc_now_text()
-    with database.connect() as connection:
-        request_data = connection.execute(
-            "SELECT * FROM requests WHERE request_id = ?",
-            (result["request_id"],),
-        ).fetchone()
-        request_data = dict(request_data)
-        record_audit(
-            connection,
-            current_user.user_id,
-            "REQUEST_CREATED",
-            "REQUEST",
-            result["request_id"],
-            {
-                "status": "PENDING_REQUEST",
-                "assignedOperator": assigned_operator_name,
-            },
-            now,
-        )
-        notify_request_participants(
-            connection,
-            request_data,
-            "REQUEST_CREATED",
-            "New request assigned",
-            f"{result['request_id']} has been assigned to you.",
-            exclude_user_id=current_user.user_id,
-            include_owner=False,
-            include_operator=True,
-            include_admins=False,
-            created_at=now,
-        )
-        connection.commit()
-
-    return jsonify(result), 201
 @request_blueprint.post(
     "/api/requests/<string:request_id>/assign-operator"
 )
@@ -517,6 +293,18 @@ def reassign_operator(request_id):
                 "status": "NOT_FOUND",
                 "message": "Request was not found.",
             }), 404
+        if not owner_owns_request_in_connection(connection, dict(request_row)):
+            return forbidden_other_owner_response()
+        if request_row["request_group_id"]:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Use the Combined Request operator editor.",
+            }), 409
+        if request_row["status"] in ("APPROVED", "CANCELLED"):
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Only open requests can be reassigned.",
+            }), 409
 
         expected_operator_id = payload.get("expectedOperatorUserId")
         if (
@@ -641,7 +429,7 @@ def reassign_operator(request_id):
 @request_blueprint.get(
     "/api/requests/<string:request_id>/timeline"
 )
-@login_required
+@require_role("ADMIN", "OWNER", "OPERATOR")
 def request_timeline(request_id):
     request_data = request_engine.get(request_id)
     if request_data is None:
@@ -650,6 +438,8 @@ def request_timeline(request_id):
             "message": "Request was not found.",
         }), 404
     if not operator_owns_request(request_data):
+        if current_user.approved_role == "OWNER":
+            return forbidden_other_owner_response()
         return jsonify({
             "status": "FORBIDDEN",
             "message": "This Request is assigned to another Operator.",
@@ -694,6 +484,8 @@ def add_request_note(request_id):
             "status": "NOT_FOUND",
             "message": "Request was not found.",
         }), 404
+    if not operator_owns_request(request_data):
+        return forbidden_other_owner_response()
 
     author = current_user_display_name()
     now = utc_now_text()
@@ -751,6 +543,11 @@ def approve_request(request_id):
             "",
         )
     ).strip()
+    if len(note) > 2000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Review Note cannot exceed 2,000 characters.",
+        }), 400
 
     existing_request = request_engine.get(
         request_id
@@ -763,6 +560,8 @@ def approve_request(request_id):
                 "Request was not found."
             ),
         }), 404
+    if not operator_owns_request(existing_request):
+        return forbidden_other_owner_response()
 
     if (
         existing_request["status"]
@@ -841,6 +640,11 @@ def reject_request(request_id):
                 "for rejection."
             ),
         }), 400
+    if len(note) > 2000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Review Note cannot exceed 2,000 characters.",
+        }), 400
 
     existing_request = request_engine.get(
         request_id
@@ -853,6 +657,8 @@ def reject_request(request_id):
                 "Request was not found."
             ),
         }), 404
+    if not operator_owns_request(existing_request):
+        return forbidden_other_owner_response()
 
     if (
         existing_request["status"]

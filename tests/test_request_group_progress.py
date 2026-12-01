@@ -621,6 +621,27 @@ class RequestGroupProgressTests(unittest.TestCase):
         )
         self.assertEqual(unchanged.status_code, 409)
 
+    def test_owner_approval_with_one_submitted_process_approves_remaining_open_process(self):
+        # P0-1 policy: 1 process submitted (PENDING_REVIEW) + 1 process without file (PENDING_REQUEST)
+        # -> Owner approval marks both child processes and the group APPROVED.
+        response = self.client.post(
+            "/api/request-groups/GRP-1/review",
+            json={"decision": "APPROVED", "note": "No data needed for Process Two."},
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        with request_groups.database.connect() as connection:
+            statuses = connection.execute(
+                "SELECT request_id, status FROM requests WHERE request_group_id='GRP-1' ORDER BY request_id"
+            ).fetchall()
+            group_status = connection.execute(
+                "SELECT status FROM request_groups WHERE group_id='GRP-1'"
+            ).fetchone()["status"]
+        self.assertEqual(
+            [(row["request_id"], row["status"]) for row in statuses],
+            [("REQ-1", "APPROVED"), ("REQ-2", "APPROVED")],
+        )
+        self.assertEqual(group_status, "APPROVED")
+
 
 if __name__ == "__main__":
     unittest.main()

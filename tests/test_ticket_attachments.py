@@ -154,8 +154,9 @@ class TicketAttachmentTests(unittest.TestCase):
         self.assertEqual(ticket["message"], "")
 
     def test_owner_attaches_image_and_admin_can_view_it(self):
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"image-bytes"
         response = self.create_ticket(
-            files=[(BytesIO(b"image-bytes"), "issue.png")]
+            files=[(BytesIO(png_bytes), "issue.png")]
         )
         self.assertEqual(response.status_code, 201)
         ticket_id = response.get_json()["ticketId"]
@@ -164,7 +165,7 @@ class TicketAttachmentTests(unittest.TestCase):
         attachment = listing.get_json()["tickets"][0]["attachments"][0]
         self.assertEqual(attachment["fileName"], "issue.png")
         self.assertEqual(attachment["mimeType"], "image/png")
-        self.assertEqual(attachment["fileSize"], len(b"image-bytes"))
+        self.assertEqual(attachment["fileSize"], len(png_bytes))
 
         view_response = self.request_as(2, "GET", attachment["viewUrl"])
         self.assertEqual(view_response.status_code, 200)
@@ -176,7 +177,7 @@ class TicketAttachmentTests(unittest.TestCase):
 
         file_response = self.request_as(2, "GET", attachment["url"])
         self.assertEqual(file_response.status_code, 200)
-        self.assertEqual(file_response.data, b"image-bytes")
+        self.assertEqual(file_response.data, png_bytes)
         self.assertIn("inline", file_response.headers.get("Content-Disposition", ""))
         self.assertEqual(
             file_response.headers["X-Content-Type-Options"],
@@ -186,7 +187,7 @@ class TicketAttachmentTests(unittest.TestCase):
 
     def test_only_ticket_owner_or_admin_can_access_attachment(self):
         response = self.create_ticket(
-            files=[(BytesIO(b"document"), "details.pdf")]
+            files=[(BytesIO(b"%PDF-1.4\n%test\n"), "details.pdf")]
         )
         attachment = self.request_as(
             1, "GET", "/api/tickets"

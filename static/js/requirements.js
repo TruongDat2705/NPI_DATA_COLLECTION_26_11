@@ -75,6 +75,11 @@ async function reqSearch() {
     "ro"
   );
 
+  if (!query) {
+    output.innerHTML = '<div class="system-message">Enter a Product Code or Name.</div>';
+    return;
+  }
+
   try {
     const data = await getRequirement(
       query
@@ -369,6 +374,20 @@ function setProcessDocumentsFeedback(dialog, message = "", type = "") {
     : "process-documents-feedback";
 }
 
+function safeProcessDocumentUrl(url) {
+  const value = String(url ?? "").trim();
+  if (
+    !value
+    || !value.startsWith("/")
+    || value.startsWith("//")
+    || value.startsWith("/\\")
+    || /[\u0000-\u001F\u007F]/.test(value)
+  ) {
+    return "";
+  }
+  return value;
+}
+
 function renderProcessDocumentsDialogList(dialog, documents) {
   const heading = dialog.querySelector(".process-documents-list-heading");
   const list = dialog.querySelector(".process-documents-list");
@@ -382,6 +401,7 @@ function renderProcessDocumentsDialogList(dialog, documents) {
   const canDelete = currentUser?.role === "OWNER";
   list.innerHTML = items.map(doc => {
     const fileName = String(doc.fileName || "");
+    const safeDownloadUrl = safeProcessDocumentUrl(doc.downloadUrl);
     const ext = fileName.includes(".")
       ? fileName.split(".").pop().slice(0, 6).toUpperCase()
       : "FILE";
@@ -400,9 +420,11 @@ function renderProcessDocumentsDialogList(dialog, documents) {
           </div>
         </div>
         <div class="process-document-item-actions">
-          <a class="process-document-item-download"
-            href="${escapeHtml(doc.downloadUrl)}"
-            download="${escapeHtml(fileName)}">Download</a>
+          ${safeDownloadUrl
+            ? `<a class="process-document-item-download"
+                href="${escapeHtml(safeDownloadUrl)}"
+                download="${escapeHtml(fileName)}">Download</a>`
+            : `<button type="button" class="process-document-item-download" disabled>Unavailable</button>`}
           ${canDelete ? `<button type="button" class="process-document-item-delete danger"
             data-document-id="${escapeHtml(doc.documentId)}"
             data-file-name="${escapeHtml(fileName)}">Delete</button>` : ""}
@@ -725,7 +747,7 @@ function processRequirement(processes, productCode) {
             >
               <span class="name">
                 ${index + 1}.
-                ${process.ProcessName}
+                ${escapeHtml(process.ProcessName)}
               </span>
             </div>
 

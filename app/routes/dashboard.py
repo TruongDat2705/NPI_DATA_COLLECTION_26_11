@@ -22,77 +22,209 @@ REPORT_STATUSES = {
 
 def _csv_safe(value):
     text = "" if value is None else str(value)
-    if text.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+    if (
+        text.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+        or text.lstrip().startswith(("=", "+", "-", "@"))
+    ):
         return "'" + text
     return text
 
 
+_OWNER_WORKLOAD_SQL = """
+    SELECT *
+    FROM (
+        SELECT r.status,
+               r.request_id AS group_id,
+               r.request_id,
+               r.process_name AS group_name,
+               r.product_code,
+               r.product_name,
+               r.lot_id,
+               r.due_date,
+               r.priority,
+               1 AS process_count
+        FROM requests AS r
+        WHERE r.request_group_id IS NULL
+          AND r.created_by_user_id = ?
+        UNION ALL
+        SELECT g.status,
+               g.group_id,
+               g.group_id AS request_id,
+               g.group_name,
+               g.product_code,
+               g.product_name,
+               g.lot_id,
+               g.due_date,
+               g.priority,
+               (
+                   SELECT COUNT(*)
+                   FROM request_group_processes AS process
+                   WHERE process.group_id = g.group_id
+               ) AS process_count
+        FROM request_groups AS g
+        WHERE g.created_by_user_id = ?
+    )
+    WHERE priority IN ('High', 'Medium', 'Low')
+    ORDER BY priority, group_name, group_id
+"""
+
+_OPERATOR_WORKLOAD_SQL = """
+    SELECT *
+    FROM (
+        SELECT r.status,
+               r.request_id AS group_id,
+               r.request_id,
+               r.process_name AS group_name,
+               r.product_code,
+               r.product_name,
+               r.lot_id,
+               r.due_date,
+               r.priority,
+               1 AS process_count
+        FROM requests AS r
+        WHERE r.request_group_id IS NULL
+          AND (
+              r.assigned_operator_user_id = ?
+              OR r.request_group_id IN (
+                  SELECT group_id
+                  FROM request_group_operators
+                  WHERE operator_user_id = ?
+              )
+          )
+        UNION ALL
+        SELECT g.status,
+               g.group_id,
+               g.group_id AS request_id,
+               g.group_name,
+               g.product_code,
+               g.product_name,
+               g.lot_id,
+               g.due_date,
+               g.priority,
+               (
+                   SELECT COUNT(*)
+                   FROM request_group_processes AS process
+                   WHERE process.group_id = g.group_id
+               ) AS process_count
+        FROM request_groups AS g
+        WHERE EXISTS (
+            SELECT 1
+            FROM request_group_operators AS assigned
+            WHERE assigned.group_id = g.group_id
+              AND assigned.operator_user_id = ?
+        )
+    )
+    WHERE priority IN ('High', 'Medium', 'Low')
+    ORDER BY priority, group_name, group_id
+"""
+
+_OWNER_ACTION_ITEMS_SQL = """
+    WITH actionable AS (
+        SELECT r.request_id,
+               COALESCE(r.request_group_id, r.request_id) AS group_id,
+               r.process_name,
+               g.group_name,
+               r.product_code,
+               r.product_name,
+               r.lot_id,
+               r.due_date,
+               r.priority,
+               r.status
+        FROM requests AS r
+        LEFT JOIN request_groups AS g
+          ON g.group_id = r.request_group_id
+        WHERE r.created_by_user_id = ?
+          AND r.status = 'PENDING_REVIEW'
+    )
+    SELECT group_id,
+           MIN(request_id) AS request_id,
+           COALESCE(MAX(group_name), MAX(process_name)) AS request_name,
+           MAX(product_code) AS product_code,
+           MAX(product_name) AS product_name,
+           MAX(lot_id) AS lot_id,
+           MIN(due_date) AS due_date,
+           MAX(priority) AS priority,
+           CASE WHEN COUNT(DISTINCT status) = 1
+                THEN MIN(status) ELSE 'MULTIPLE' END AS status,
+           COUNT(*) AS process_count,
+           COUNT(*) OVER() AS total_count
+    FROM actionable
+    GROUP BY group_id
+    ORDER BY
+        CASE WHEN MIN(due_date) IS NULL OR MIN(due_date) = '' THEN 1 ELSE 0 END,
+        MIN(due_date),
+        CASE MAX(priority)
+            WHEN 'High' THEN 0
+            WHEN 'Medium' THEN 1
+            WHEN 'Low' THEN 2
+            ELSE 3
+        END,
+        group_id
+"""
+
+_OPERATOR_ACTION_ITEMS_SQL = """
+    WITH actionable AS (
+        SELECT r.request_id,
+               COALESCE(r.request_group_id, r.request_id) AS group_id,
+               r.process_name,
+               g.group_name,
+               r.product_code,
+               r.product_name,
+               r.lot_id,
+               r.due_date,
+               r.priority,
+               r.status
+        FROM requests AS r
+        LEFT JOIN request_groups AS g
+          ON g.group_id = r.request_group_id
+        WHERE (
+            r.assigned_operator_user_id = ?
+            OR r.request_group_id IN (
+                SELECT group_id
+                FROM request_group_operators
+                WHERE operator_user_id = ?
+            )
+        )
+          AND r.status IN ('PENDING_REQUEST', 'REJECTED')
+          AND (g.status IS NULL OR g.status IN ('PENDING_REQUEST', 'REJECTED'))
+    )
+    SELECT group_id,
+           MIN(request_id) AS request_id,
+           COALESCE(MAX(group_name), MAX(process_name)) AS request_name,
+           MAX(product_code) AS product_code,
+           MAX(product_name) AS product_name,
+           MAX(lot_id) AS lot_id,
+           MIN(due_date) AS due_date,
+           MAX(priority) AS priority,
+           CASE WHEN COUNT(DISTINCT status) = 1
+                THEN MIN(status) ELSE 'MULTIPLE' END AS status,
+           COUNT(*) AS process_count,
+           COUNT(*) OVER() AS total_count
+    FROM actionable
+    GROUP BY group_id
+    ORDER BY
+        CASE WHEN MIN(due_date) IS NULL OR MIN(due_date) = '' THEN 1 ELSE 0 END,
+        MIN(due_date),
+        CASE MAX(priority)
+            WHEN 'High' THEN 0
+            WHEN 'Medium' THEN 1
+            WHEN 'Low' THEN 2
+            ELSE 3
+        END,
+        group_id
+"""
+
 def _dashboard_request_workload(connection, role, user_id):
     if role == "OWNER":
-        request_scope = "r.created_by_user_id = ?"
-        group_scope = "g.created_by_user_id = ?"
-        arguments = (user_id, user_id)
+        rows = connection.execute(
+            _OWNER_WORKLOAD_SQL,
+            (user_id, user_id),
+        ).fetchall()
     else:
-        request_scope = """
-            (
-                r.assigned_operator_user_id = ?
-                OR r.request_group_id IN (
-                    SELECT group_id
-                    FROM request_group_operators
-                    WHERE operator_user_id = ?
-                )
-            )
-        """
-        group_scope = """
-            EXISTS (
-                SELECT 1
-                FROM request_group_operators AS assigned
-                WHERE assigned.group_id = g.group_id
-                  AND assigned.operator_user_id = ?
-            )
-        """
-        arguments = (user_id, user_id, user_id)
-
-    rows = connection.execute(
-        f"""
-        SELECT *
-        FROM (
-            SELECT r.status,
-                   r.request_id AS group_id,
-                   r.request_id,
-                   r.process_name AS group_name,
-                   r.product_code,
-                   r.product_name,
-                   r.lot_id,
-                   r.due_date,
-                   r.priority,
-                   1 AS process_count
-            FROM requests AS r
-            WHERE r.request_group_id IS NULL
-              AND {request_scope}
-            UNION ALL
-            SELECT g.status,
-                   g.group_id,
-                   g.group_id AS request_id,
-                   g.group_name,
-                   g.product_code,
-                   g.product_name,
-                   g.lot_id,
-                   g.due_date,
-                   g.priority,
-                   (
-                       SELECT COUNT(*)
-                       FROM request_group_processes AS process
-                       WHERE process.group_id = g.group_id
-                   ) AS process_count
-            FROM request_groups AS g
-            WHERE {group_scope}
-        )
-        WHERE priority IN ('High', 'Medium', 'Low')
-        ORDER BY priority, group_name, group_id
-        """,
-        arguments,
-    ).fetchall()
+        rows = connection.execute(
+            _OPERATOR_WORKLOAD_SQL,
+            (user_id, user_id, user_id),
+        ).fetchall()
     requests_by_priority = {}
     for row in rows:
         requests_by_priority.setdefault(
@@ -112,76 +244,18 @@ def _dashboard_request_workload(connection, role, user_id):
 
 
 def _dashboard_action_items(connection, role, user_id):
-    clauses = []
-    arguments = []
     if role == "OWNER":
-        clauses.append("r.created_by_user_id = ?")
-        arguments.append(user_id)
-        clauses.append("r.status = 'PENDING_REVIEW'")
+        rows = connection.execute(
+            _OWNER_ACTION_ITEMS_SQL,
+            (user_id,),
+        ).fetchall()
     elif role == "OPERATOR":
-        clauses.extend([
-            """
-            (
-                r.assigned_operator_user_id = ?
-                OR r.request_group_id IN (
-                    SELECT group_id
-                    FROM request_group_operators
-                    WHERE operator_user_id = ?
-                )
-            )
-            """,
-            "r.status IN ('PENDING_REQUEST', 'REJECTED')",
-            "(g.status IS NULL OR g.status IN ('PENDING_REQUEST', 'REJECTED'))",
-        ])
-        arguments.extend((user_id, user_id))
+        rows = connection.execute(
+            _OPERATOR_ACTION_ITEMS_SQL,
+            (user_id, user_id),
+        ).fetchall()
     else:
-        clauses.append("r.status IN ('PENDING_REQUEST', 'PENDING_REVIEW', 'REJECTED')")
-
-    rows = connection.execute(
-        f"""
-        WITH actionable AS (
-            SELECT r.request_id,
-                   COALESCE(r.request_group_id, r.request_id) AS group_id,
-                   r.process_name,
-                   g.group_name,
-                   r.product_code,
-                   r.product_name,
-                   r.lot_id,
-                   r.due_date,
-                   r.priority,
-                   r.status
-            FROM requests AS r
-            LEFT JOIN request_groups AS g
-              ON g.group_id = r.request_group_id
-            WHERE {" AND ".join(clauses)}
-        )
-        SELECT group_id,
-               MIN(request_id) AS request_id,
-               COALESCE(MAX(group_name), MAX(process_name)) AS request_name,
-               MAX(product_code) AS product_code,
-               MAX(product_name) AS product_name,
-               MAX(lot_id) AS lot_id,
-               MIN(due_date) AS due_date,
-               MAX(priority) AS priority,
-               CASE WHEN COUNT(DISTINCT status) = 1
-                    THEN MIN(status) ELSE 'MULTIPLE' END AS status,
-               COUNT(*) AS process_count,
-               COUNT(*) OVER() AS total_count
-        FROM actionable
-        GROUP BY group_id
-        ORDER BY
-            CASE WHEN MIN(due_date) IS NULL OR MIN(due_date) = '' THEN 1 ELSE 0 END,
-            MIN(due_date),
-            CASE MAX(priority)
-                WHEN 'High' THEN 0
-                WHEN 'Medium' THEN 1
-                WHEN 'Low' THEN 2
-                ELSE 3
-            END,
-            group_id
-        """,
-        arguments,
-    ).fetchall()
+        return {"items": [], "total": 0}
     return {
         "items": [dict(row) for row in rows],
         "total": rows[0]["total_count"] if rows else 0,
@@ -199,23 +273,9 @@ def export_request_report():
             "message": "The requested status is not valid.",
         }), 400
 
-    clauses = []
-    arguments = []
-    if product:
-        clauses.append("product_code = ?")
-        arguments.append(product)
-    if status:
-        clauses.append("status = ?")
-        arguments.append(status)
-    where_clause = (
-        "WHERE " + " AND ".join(clauses)
-        if clauses
-        else ""
-    )
-
     with database.connect() as connection:
         rows = connection.execute(
-            f"""
+            """
             SELECT
                 request_id,
                 request_group_id,
@@ -256,10 +316,11 @@ def export_request_report():
                       LIMIT 1
                   )
             )
-            {where_clause}
+            WHERE (? = '' OR product_code = ?)
+              AND (? = '' OR status = ?)
             ORDER BY created_at, request_id
             """,
-            arguments,
+            (product, product, status, status),
         ).fetchall()
 
     output = io.StringIO(newline="")
@@ -298,6 +359,8 @@ def export_request_report():
         mimetype="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": 'attachment; filename="npi-request-report.csv"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
         },
     )
 
@@ -324,16 +387,10 @@ def admin_dashboard():
             ORDER BY status
             """
         ).fetchall()
-        action_items = _dashboard_action_items(
-            connection,
-            "ADMIN",
-            current_user.user_id,
-        )
     return jsonify({
         "status": "COMPLETED",
         "roles": {row["role"]: row["count"] for row in role_rows},
         "tickets": {row["status"]: row["count"] for row in ticket_rows},
-        "actionItems": action_items,
     })
 
 

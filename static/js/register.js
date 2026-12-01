@@ -83,7 +83,7 @@ const registerForm = document.getElementById("registerForm");
       setLoading(true);
 
       try {
-        const response = await fetch("/api/auth/register", {
+        const registerOptions = {
           method: "POST",
           credentials: "same-origin",
           headers: {
@@ -96,7 +96,10 @@ const registerForm = document.getElementById("registerForm");
             password,
             requestedRole
           })
-        });
+        };
+        const response = typeof csrfFetch === "function"
+          ? await csrfFetch("/api/auth/register", registerOptions)
+          : await fetch("/api/auth/register", registerOptions);
 
         let result = {};
 

@@ -1,16 +1,28 @@
+import json
 import uuid
 from pathlib import Path
 
-from flask import Blueprint, jsonify, render_template_string, request, send_file, url_for
+from flask import (
+    Blueprint,
+    jsonify,
+    make_response,
+    render_template_string,
+    request,
+    send_file,
+    url_for,
+)
 from flask_login import current_user
 from werkzeug.utils import secure_filename
 
 from app.decorators import require_role
+from app.security import resolve_path_within, sanitize_download_name
 from src.activity import notify_user, record_audit, utc_now_text
-from src.database import PROJECT_ROOT, get_connection
+from src.database import get_application_root, get_connection
+from src.excel_safety import validate_ooxml_archive
 
 
 ticket_blueprint = Blueprint("tickets", __name__)
+PROJECT_ROOT = get_application_root()
 TICKET_ATTACHMENT_DIRECTORY = PROJECT_ROOT / "storage" / "ticket_attachments"
 ALLOWED_ATTACHMENT_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp",
@@ -24,8 +36,30 @@ IMAGE_MIME_TYPES = {
     ".gif": "image/gif",
     ".webp": "image/webp",
 }
+OOXML_ATTACHMENT_EXTENSIONS = {".xlsx", ".docx", ".pptx"}
 MAX_ATTACHMENT_COUNT = 5
 MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
+
+
+def _validate_attachment_content(extension, content):
+    if extension == ".png":
+        if not content.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Invalid PNG image content.")
+    elif extension in {".jpg", ".jpeg"}:
+        if not content.startswith(b"\xff\xd8\xff"):
+            raise ValueError("Invalid JPEG image content.")
+    elif extension == ".gif":
+        if not (content.startswith(b"GIF87a") or content.startswith(b"GIF89a")):
+            raise ValueError("Invalid GIF image content.")
+    elif extension == ".webp":
+        if not (len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"):
+            raise ValueError("Invalid WebP image content.")
+    elif extension == ".pdf":
+        header = content[:1024].lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not header.startswith(b"%PDF-"):
+            raise ValueError("Invalid PDF document content.")
+    elif extension in OOXML_ATTACHMENT_EXTENSIONS:
+        validate_ooxml_archive(content, allow_macros=False)
 
 
 @ticket_blueprint.get("/api/tickets")
@@ -75,16 +109,15 @@ def list_tickets():
         ticket_ids = [row["ticket_id"] for row in rows]
         attachments = {}
         if ticket_ids:
-            placeholders = ",".join("?" for _ in ticket_ids)
             attachment_rows = connection.execute(
-                f"""
+                """
                 SELECT attachment_id, ticket_id, original_name, mimetype,
                        file_size
                 FROM request_ticket_attachments
-                WHERE ticket_id IN ({placeholders})
+                WHERE ticket_id IN (SELECT value FROM json_each(?))
                 ORDER BY created_at_utc, attachment_id
                 """,
-                ticket_ids,
+                (json.dumps(ticket_ids),),
             ).fetchall()
             for attachment in attachment_rows:
                 attachments.setdefault(attachment["ticket_id"], []).append({
@@ -167,6 +200,13 @@ def create_ticket():
             return jsonify({
                 "status": "FILE_TOO_LARGE",
                 "message": f"{original_name} exceeds the 10 MB limit.",
+            }), 400
+        try:
+            _validate_attachment_content(extension, content)
+        except ValueError as error:
+            return jsonify({
+                "status": "INVALID_FILE_TYPE",
+                "message": f"{original_name}: {error}",
             }), 400
         attachments.append({
             "attachment_id": uuid.uuid4().hex,
@@ -315,37 +355,47 @@ def view_ticket_attachment(ticket_id, attachment_id):
         attachment_id=attachment_id,
     )
     is_image = row["mimetype"].startswith("image/")
-    return render_template_string(
-        """
-        <!doctype html>
-        <html lang="en">
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>{{ file_name }} · Ticket attachment</title>
-          <style>
-            body { margin: 0; padding: 32px 16px; color: #1f2937; font: 16px Arial, sans-serif; background: #f3f6fa; }
-            main { box-sizing: border-box; max-width: 760px; margin: auto; padding: 24px; border: 1px solid #d7e0ea; border-radius: 10px; background: white; }
-            h1 { margin-top: 0; font-size: 20px; overflow-wrap: anywhere; }
-            img { display: block; max-width: 100%; max-height: 65vh; margin: 20px auto; object-fit: contain; }
-            a { display: inline-block; margin-top: 12px; padding: 10px 16px; border-radius: 5px; background: #087e9d; color: white; text-decoration: none; font-weight: 600; }
-          </style>
-        </head>
-        <body>
-          <main>
-            <h1>{{ file_name }}</h1>
-            {% if is_image %}<img src="{{ download_url }}" alt="{{ file_name }}">{% else %}
-            <p>This file is ready to open in a compatible application.</p>
-            {% endif %}
-            <a href="{{ download_url }}" download>Download file</a>
-          </main>
-        </body>
-        </html>
-        """,
-        file_name=row["original_name"],
-        download_url=download_url,
-        is_image=is_image,
+    response = make_response(
+        render_template_string(
+            """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>{{ file_name }} · Ticket attachment</title>
+              <style>
+                body { margin: 0; padding: 32px 16px; color: #1f2937; font: 16px Arial, sans-serif; background: #f3f6fa; }
+                main { box-sizing: border-box; max-width: 760px; margin: auto; padding: 24px; border: 1px solid #d7e0ea; border-radius: 10px; background: white; }
+                h1 { margin-top: 0; font-size: 20px; overflow-wrap: anywhere; }
+                img { display: block; max-width: 100%; max-height: 65vh; margin: 20px auto; object-fit: contain; }
+                a { display: inline-block; margin-top: 12px; padding: 10px 16px; border-radius: 5px; background: #087e9d; color: white; text-decoration: none; font-weight: 600; }
+              </style>
+            </head>
+            <body>
+              <main>
+                <h1>{{ file_name }}</h1>
+                {% if is_image %}<img src="{{ download_url }}" alt="{{ file_name }}">{% else %}
+                <p>This file is ready to open in a compatible application.</p>
+                {% endif %}
+                <a href="{{ download_url }}" download>Download file</a>
+              </main>
+            </body>
+            </html>
+            """,
+            file_name=row["original_name"],
+            download_url=download_url,
+            is_image=is_image,
+        )
     )
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    )
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @ticket_blueprint.get(
@@ -379,7 +429,16 @@ def download_ticket_attachment(ticket_id, attachment_id):
             "message": "This ticket belongs to another account.",
         }), 403
 
-    path = TICKET_ATTACHMENT_DIRECTORY / row["stored_name"]
+    try:
+        path = resolve_path_within(
+            TICKET_ATTACHMENT_DIRECTORY,
+            TICKET_ATTACHMENT_DIRECTORY / row["stored_name"],
+        )
+    except ValueError:
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": "The ticket attachment is no longer available.",
+        }), 404
     if not path.is_file():
         return jsonify({
             "status": "FILE_NOT_FOUND",
@@ -390,11 +449,12 @@ def download_ticket_attachment(ticket_id, attachment_id):
         path,
         mimetype=row["mimetype"],
         as_attachment=not is_image,
-        download_name=row["original_name"],
+        download_name=sanitize_download_name(row["original_name"], "attachment"),
         conditional=True,
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "sandbox"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -417,6 +477,7 @@ def update_ticket(ticket_id):
 
     now = utc_now_text()
     with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         ticket = connection.execute(
             """
             SELECT ticket_id, created_by_user_id, subject, status,

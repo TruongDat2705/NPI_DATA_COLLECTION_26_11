@@ -10,6 +10,7 @@ from src.database import (
     ensure_core_schema,
     get_connection,
 )
+from src.session_management import revoke_all_user_sessions
 
 
 password_hasher = PasswordHasher()
@@ -178,6 +179,7 @@ def anonymize_account_in_connection(
         "DELETE FROM notifications WHERE user_id = ?",
         (user_id,),
     )
+    revoke_all_user_sessions(user_id, connection=connection, now=now)
 
     anonymized_id = (
         f"{user_id}-{secrets.token_hex(8)}"
@@ -191,6 +193,7 @@ def anonymize_account_in_connection(
             display_name = 'Deleted account',
             password_hash = ?,
             is_active = 0,
+            auth_version = COALESCE(auth_version, 1) + 1,
             deleted_at_utc = ?
         WHERE user_id = ?
         """,

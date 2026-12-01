@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -7,6 +8,7 @@ import base64
 
 from flask import Flask
 from flask_login import LoginManager, UserMixin
+from openpyxl import Workbook
 
 from app.routes import (
     request_groups,
@@ -16,6 +18,16 @@ from app.routes import (
 )
 from src.request_engine import RequestEngine
 from src.submission_engine import SubmissionEngine
+
+
+def _sample_xlsx_data_url():
+    workbook = Workbook()
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return "data:application/octet-stream;base64," + base64.b64encode(
+        buffer.getvalue()
+    ).decode("ascii")
 
 
 class GroupCreationUser(UserMixin):
@@ -43,6 +55,24 @@ class UnassignedOperatorUser(UserMixin):
     account_status = "ACTIVE"
     display_name = "Unassigned Operator"
     username = "operator-three"
+
+
+class SecondOwnerUser(UserMixin):
+    id = "12"
+    user_id = 12
+    approved_role = "OWNER"
+    account_status = "ACTIVE"
+    display_name = "Other Owner"
+    username = "other-owner"
+
+
+class GroupAdminUser(UserMixin):
+    id = "13"
+    user_id = 13
+    approved_role = "ADMIN"
+    account_status = "ACTIVE"
+    display_name = "Test Admin"
+    username = "test-admin"
 
 
 class ClosingDatabase:
@@ -418,9 +448,7 @@ class RequestGroupCreationTests(unittest.TestCase):
             [1, 0],
         )
 
-        file_data = "data:application/octet-stream;base64," + base64.b64encode(
-            b"required workbook"
-        ).decode("ascii")
+        file_data = _sample_xlsx_data_url()
         self.auth_user = GroupCreationUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupCreationUser.id
@@ -681,9 +709,7 @@ class RequestGroupCreationTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.get_json())
         group_id = created.get_json()["groupId"]
         request_ids = created.get_json()["requestIds"]
-        file_data = "data:application/octet-stream;base64," + base64.b64encode(
-            b"uploaded workbook"
-        ).decode("ascii")
+        file_data = _sample_xlsx_data_url()
         self.auth_user = GroupOperatorUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupOperatorUser.id
@@ -753,6 +779,229 @@ class RequestGroupCreationTests(unittest.TestCase):
         )
         self.assertIn("1 process file(s) submitted for review.", notices[0]["message"])
         self.assertIn("all processes ready for review.", notices[-1]["message"])
+
+    def test_other_owner_cannot_view_or_mutate_another_owners_group(self):
+        with self.database.connect() as connection:
+            connection.execute("DROP TRIGGER fail_second_child")
+        created = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG",
+                "productCode": "PRODUCT",
+                "assignedOperatorUserIds": [22],
+                "build": "Qual",
+                "priority": "High",
+                "processes": [{
+                    "processCode": "P1",
+                    "processName": "Process 1",
+                    "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+                }],
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        group_id = created.get_json()["groupId"]
+        req_id = created.get_json()["requestIds"][0]
+
+        uploaded = submissions_route.submission_engine.upload(
+            req_id, "p1.xlsx", _sample_xlsx_data_url(), "Test Operator"
+        )
+        submissions_route.submission_engine.submit(uploaded["submissionId"], "Test Operator")
+
+        # Owner B cannot see or mutate Owner A's group or preview its submission
+        self.auth_user = SecondOwnerUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = SecondOwnerUser.id
+        self.assertEqual(self.client.get("/api/request-groups").get_json(), [])
+        self.assertEqual(
+            self.client.get(f"/api/request-groups/{group_id}").status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/review",
+                json={"decision": "APPROVED", "note": ""},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/cancel",
+                json={"note": "Not mine"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/due-date",
+                json={"dueDate": "2027-02-01"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/submissions/{uploaded['submissionId']}/preview"
+            ).status_code,
+            403,
+        )
+
+        # Admin can list, view detail, and preview submission
+        self.auth_user = GroupAdminUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupAdminUser.id
+        self.assertEqual(
+            [g["group_id"] for g in self.client.get("/api/request-groups").get_json()],
+            [group_id],
+        )
+        self.assertEqual(
+            self.client.get(f"/api/request-groups/{group_id}").status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/submissions/{uploaded['submissionId']}/preview"
+            ).status_code,
+            200,
+        )
+
+        # Owner A retains full access
+        self.auth_user = GroupCreationUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupCreationUser.id
+        self.assertEqual(
+            [g["group_id"] for g in self.client.get("/api/request-groups").get_json()],
+            [group_id],
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/submissions/{uploaded['submissionId']}/preview"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/review",
+                json={"decision": "APPROVED", "note": ""},
+            ).status_code,
+            200,
+        )
+
+    def test_owner_can_reassign_multiple_operators_at_group_level(self):
+        with self.database.connect() as connection:
+            connection.execute("DROP TRIGGER fail_second_child")
+            connection.execute(
+                "INSERT INTO users VALUES (24, 'operator-three', 'Unassigned Operator', 'OPERATOR', 'ACTIVE', 1)"
+            )
+        created = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG",
+                "productCode": "PRODUCT",
+                "assignedOperatorUserIds": [22, 23],
+                "build": "Qual",
+                "priority": "High",
+                "processes": [
+                    {
+                        "processCode": "P1",
+                        "processName": "Process 1",
+                        "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+                    },
+                    {
+                        "processCode": "P2",
+                        "processName": "Process 2",
+                        "items": [{"DataCode": "D2", "DataName": "Data 2"}],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        group_id = created.get_json()["groupId"]
+        child_id = created.get_json()["requestIds"][0]
+
+        # Single-request reassign is blocked for group child requests
+        legacy_reassign = self.client.post(
+            f"/api/requests/{child_id}/assign-operator",
+            json={"operatorUserId": 24},
+        )
+        self.assertEqual(legacy_reassign.status_code, 409)
+
+        # Other owner gets 403
+        self.auth_user = SecondOwnerUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = SecondOwnerUser.id
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/operators",
+                json={"operatorUserIds": [24]},
+            ).status_code,
+            403,
+        )
+
+        # Inactive/non-existent operator gets 400
+        self.auth_user = GroupCreationUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupCreationUser.id
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/operators",
+                json={"operatorUserIds": [999]},
+            ).status_code,
+            400,
+        )
+
+        # Stale expectedOperatorUserIds gets 409
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/operators",
+                json={"operatorUserIds": [24], "expectedOperatorUserIds": [22]},
+            ).status_code,
+            409,
+        )
+
+        # Valid update replaces [22, 23] with [22, 24]
+        updated = self.client.post(
+            f"/api/request-groups/{group_id}/operators",
+            json={
+                "operatorUserIds": [22, 24],
+                "expectedOperatorUserIds": [22, 23],
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.get_json())
+
+        detail = self.client.get(f"/api/request-groups/{group_id}").get_json()
+        self.assertEqual(sorted(detail["assigned_operator_user_ids"]), [22, 24])
+
+        # Removed operator (23) loses GET group access; newly added (24) gains it
+        self.auth_user = GroupOperatorUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupOperatorUser.id
+        self.assertEqual(
+            self.client.get(f"/api/request-groups/{group_id}").status_code, 403
+        )
+        self.auth_user = UnassignedOperatorUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = UnassignedOperatorUser.id
+        self.assertEqual(
+            self.client.get(f"/api/request-groups/{group_id}").status_code, 200
+        )
+
+        # Closed (APPROVED) group returns 409 on operator change
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE request_groups SET status='APPROVED' WHERE group_id=?",
+                (group_id,),
+            )
+            connection.execute(
+                "UPDATE requests SET status='APPROVED' WHERE request_group_id=?",
+                (group_id,),
+            )
+        self.auth_user = GroupCreationUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupCreationUser.id
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/operators",
+                json={"operatorUserIds": [22]},
+            ).status_code,
+            409,
+        )
 
 
 if __name__ == "__main__":

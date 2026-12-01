@@ -2,13 +2,13 @@
 
 import hmac
 import logging
-import secrets
 from uuid import UUID
 
 from flask import Blueprint, jsonify, request, session
 from flask_login import current_user
 
 from app.decorators import require_role
+from app.security import get_csrf_token
 from scripts.release_app import HASH_PATTERN, check_version
 
 
@@ -22,15 +22,11 @@ def request_control(message, timeout=10):
 
 
 def _csrf():
-    token = session.get("update_csrf")
-    if not isinstance(token, str):
-        token = secrets.token_urlsafe(32)
-        session["update_csrf"] = token
-    return token
+    return get_csrf_token()
 
 
 def _protected_json():
-    expected = session.get("update_csrf")
+    expected = session.get("csrf_token")
     supplied = request.headers.get("X-CSRF-Token", "")
     if (not isinstance(expected, str) or not supplied.isascii() or len(supplied) > 256
             or not hmac.compare_digest(expected, supplied)):

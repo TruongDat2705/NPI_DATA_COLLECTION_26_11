@@ -2,20 +2,31 @@ from copy import copy
 from datetime import date, datetime, timezone
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+from uuid import uuid4
 
-from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from src.database import get_application_root
+from src.excel_safety import safe_load_workbook, validate_ooxml_archive
+from src.requirement_file_manager import (
+    ACTIVE_FILE_PATH,
+    PRODUCT_ACTIVE_DIRECTORY,
+)
 
-from src.database import PROJECT_ROOT
-from src.requirement_file_manager import CONFIG_ROOT
 
+def resolve_path_within(*args, **kwargs):
+    from app.security import resolve_path_within as _resolve
+    return _resolve(*args, **kwargs)
+
+
+PROJECT_ROOT = get_application_root()
 PROCESS_TEMPLATE_DIRECTORY = PROJECT_ROOT / "storage" / "process_templates"
 PROCESS_TEMPLATE_DIRECTORY.mkdir(parents=True, exist_ok=True)
 CONFIG_SHEET_NAME = "_AnalysisConfig"
@@ -30,10 +41,8 @@ CONFIG_HEADERS = (
     "GroupBy",
     "TrendOrder",
 )
-ACTIVE_REQUIREMENT_PATH = (
-    CONFIG_ROOT / "active" / "npi_collection_library.xlsx"
-)
-PRODUCT_REQUIREMENT_DIRECTORY = CONFIG_ROOT / "products"
+ACTIVE_REQUIREMENT_PATH = ACTIVE_FILE_PATH
+PRODUCT_REQUIREMENT_DIRECTORY = PRODUCT_ACTIVE_DIRECTORY
 X_AXIS_HEADERS = frozenset({
     "LOT_ID",
     "RUN_ID",
@@ -58,18 +67,29 @@ def _safe(value):
     return re.sub(r"[^A-Za-z0-9_-]+", "_", str(value or "").strip()).strip("_")
 
 
+def _require_safe_segment(value, label):
+    safe = _safe(value)
+    if not safe:
+        raise ValueError(f"Invalid {label}.")
+    return safe
+
+
 def is_image_sheet(sheet_name):
     return str(sheet_name or "").strip().casefold() == IMAGE_SHEET_NAME.casefold()
 
 
 def template_paths(product_code, process_code, create_dir=True):
-    product_directory = PROCESS_TEMPLATE_DIRECTORY / _safe(product_code)
+    product_segment = _require_safe_segment(product_code, "product code")
+    stem = _require_safe_segment(process_code, "process code")
+    product_directory = resolve_path_within(
+        PROCESS_TEMPLATE_DIRECTORY,
+        PROCESS_TEMPLATE_DIRECTORY / product_segment,
+    )
     if create_dir:
         product_directory.mkdir(parents=True, exist_ok=True)
-    stem = _safe(process_code)
     return (
-        product_directory / f"{stem}.xlsx",
-        product_directory / f"{stem}.json",
+        resolve_path_within(product_directory, product_directory / f"{stem}.xlsx"),
+        resolve_path_within(product_directory, product_directory / f"{stem}.json"),
     )
 
 
@@ -84,8 +104,9 @@ def template_download_path(product_code, process_code):
         original_name = metadata.get("originalFileName")
         extension = Path(original_name or "").suffix.lower()
         if extension in {".xlsx", ".xlsm"}:
-            original_path = xlsx_path.with_name(
-                f"{xlsx_path.stem}.original{extension}"
+            original_path = resolve_path_within(
+                xlsx_path.parent,
+                xlsx_path.with_name(f"{xlsx_path.stem}.original{extension}"),
             )
             if original_path.is_file():
                 return original_path, original_name
@@ -103,10 +124,14 @@ def existing_template_path(product_code, process_code):
 
 
 def delete_template(product_code, process_code):
-    product_directory = PROCESS_TEMPLATE_DIRECTORY / _safe(product_code)
+    product_segment = _require_safe_segment(product_code, "product code")
+    stem = _require_safe_segment(process_code, "process code")
+    product_directory = resolve_path_within(
+        PROCESS_TEMPLATE_DIRECTORY,
+        PROCESS_TEMPLATE_DIRECTORY / product_segment,
+    )
     if not product_directory.is_dir():
         return False
-    stem = _safe(process_code)
     deleted = False
     for filename in (
         f"{stem}.xlsx",
@@ -114,11 +139,18 @@ def delete_template(product_code, process_code):
         f"{stem}.original.xlsx",
         f"{stem}.original.xlsm",
     ):
-        candidate = product_directory / filename
+        candidate = resolve_path_within(
+            product_directory,
+            product_directory / filename,
+        )
         if candidate.is_file():
             candidate.unlink()
             deleted = True
-    if product_directory.is_dir() and not any(product_directory.iterdir()):
+    if (
+        product_directory.is_dir()
+        and product_directory != PROCESS_TEMPLATE_DIRECTORY.resolve()
+        and not any(product_directory.iterdir())
+    ):
         product_directory.rmdir()
     return deleted
 
@@ -265,7 +297,7 @@ def _open_workbook(source):
     is_path = isinstance(source, (str, Path))
     if isinstance(source, BytesIO):
         source.seek(0)
-    return load_workbook(
+    return safe_load_workbook(
         source,
         data_only=False,
         read_only=False,
@@ -286,7 +318,7 @@ def add_request_items_to_template(file_path, items, product_code=None):
         normalized_items.append(item)
         selected_by_code.setdefault(item["data_code"].casefold(), item)
 
-    workbook = load_workbook(file_path)
+    workbook = safe_load_workbook(file_path)
     try:
         config_sheet = (
             workbook[CONFIG_SHEET_NAME]
@@ -594,7 +626,7 @@ migrate_flat_templates()
 
 
 def inspect_workbook(file_path):
-    workbook = load_workbook(file_path, read_only=True, data_only=True)
+    workbook = safe_load_workbook(file_path, read_only=True, data_only=True)
     try:
         sheets = []
         for worksheet in workbook.worksheets:
@@ -631,14 +663,32 @@ def _header_role(header):
 
 def _resolve_requirement_workbook(product_code=None):
     if product_code:
-        candidates = (
-            PRODUCT_REQUIREMENT_DIRECTORY / f"{_safe(product_code)}.xlsx",
-            PRODUCT_REQUIREMENT_DIRECTORY / f"{str(product_code).strip()}.xlsx",
-        )
-        for path in candidates:
+        raw_code = str(product_code).strip()
+        candidate_names = []
+        safe_code = _safe(raw_code)
+        if safe_code:
+            candidate_names.append(f"{safe_code}.xlsx")
+        if (
+            raw_code
+            and Path(raw_code).name == raw_code
+            and "/" not in raw_code
+            and "\\" not in raw_code
+            and ".." not in raw_code
+        ):
+            name = f"{raw_code}.xlsx"
+            if name not in candidate_names:
+                candidate_names.append(name)
+        for filename in candidate_names:
+            try:
+                path = resolve_path_within(
+                    PRODUCT_REQUIREMENT_DIRECTORY,
+                    PRODUCT_REQUIREMENT_DIRECTORY / filename,
+                )
+            except ValueError:
+                continue
             if path.is_file():
                 return path
-    if ACTIVE_REQUIREMENT_PATH.is_file():
+    if ACTIVE_REQUIREMENT_PATH.is_file() and not ACTIVE_REQUIREMENT_PATH.is_symlink():
         return ACTIVE_REQUIREMENT_PATH
     return None
 
@@ -647,7 +697,7 @@ def _product_data_catalog(product_code=None):
     workbook_path = _resolve_requirement_workbook(product_code)
     if workbook_path is None:
         return {}
-    source = load_workbook(workbook_path, read_only=True, data_only=True)
+    source = safe_load_workbook(workbook_path, read_only=True, data_only=True)
     try:
         if "DataCollectionLibrary" not in source.sheetnames:
             return {}
@@ -687,7 +737,7 @@ def _data_types(product_code=None):
 
 
 def write_template_config(file_path, product_code=None):
-    workbook = load_workbook(file_path)
+    workbook = safe_load_workbook(file_path)
     try:
         data_types = _data_types(product_code)
         for sheet_name in ("_Instructions", "_TemplateConfig"):
@@ -817,7 +867,7 @@ def write_template_config(file_path, product_code=None):
 
 
 def read_template_config(file_path):
-    workbook = load_workbook(file_path, read_only=True, data_only=True)
+    workbook = safe_load_workbook(file_path, read_only=True, data_only=True)
     try:
         sheet_name = CONFIG_SHEET_NAME
         if sheet_name not in workbook.sheetnames:
@@ -846,26 +896,46 @@ def save_template(uploaded_file, product_code, process_code, uploaded_by):
     if extension not in {".xlsx", ".xlsm"}:
         raise ValueError("Only .xlsx and .xlsm files are supported.")
     uploaded_bytes = uploaded_file.read()
-    original_path = xlsx_path.with_name(
-        f"{xlsx_path.stem}.original{extension}"
+    if not uploaded_bytes:
+        raise ValueError("The uploaded template file is empty.")
+    if len(uploaded_bytes) > 50 * 1024 * 1024:
+        raise ValueError("The uploaded template file exceeds the 50 MB limit.")
+    validate_ooxml_archive(
+        uploaded_bytes,
+        allow_macros=(extension == ".xlsm"),
     )
-    original_path.write_bytes(uploaded_bytes)
-    xlsx_path.write_bytes(uploaded_bytes)
-    write_template_config(xlsx_path, product_code=product_code)
-    metadata = {
-        "productCode": product_code,
-        "processCode": process_code,
-        "uploadedBy": uploaded_by,
-        "uploadedAtUtc": datetime.now(timezone.utc).isoformat(),
-        "fileName": original_name,
-        "originalFileName": original_name,
-        "storedFileName": xlsx_path.name,
-        "configSheet": CONFIG_SHEET_NAME,
-        "configuration": read_template_config(xlsx_path),
-        "sheets": inspect_workbook(xlsx_path),
-    }
-    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-    return metadata
+    original_path = resolve_path_within(
+        xlsx_path.parent,
+        xlsx_path.with_name(f"{xlsx_path.stem}.original{extension}"),
+    )
+    nonce = uuid4().hex
+    temp_original = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.orig{extension}"
+    temp_xlsx = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.xlsx"
+    temp_meta = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.json"
+    try:
+        temp_original.write_bytes(uploaded_bytes)
+        temp_xlsx.write_bytes(uploaded_bytes)
+        write_template_config(temp_xlsx, product_code=product_code)
+        metadata = {
+            "productCode": product_code,
+            "processCode": process_code,
+            "uploadedBy": uploaded_by,
+            "uploadedAtUtc": datetime.now(timezone.utc).isoformat(),
+            "fileName": original_name,
+            "originalFileName": original_name,
+            "storedFileName": xlsx_path.name,
+            "configSheet": CONFIG_SHEET_NAME,
+            "configuration": read_template_config(temp_xlsx),
+            "sheets": inspect_workbook(temp_xlsx),
+        }
+        temp_meta.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        os.replace(temp_original, original_path)
+        os.replace(temp_xlsx, xlsx_path)
+        os.replace(temp_meta, metadata_path)
+        return metadata
+    finally:
+        for temp_path in (temp_original, temp_xlsx, temp_meta):
+            temp_path.unlink(missing_ok=True)
 
 
 def load_template_metadata(product_code, process_code):

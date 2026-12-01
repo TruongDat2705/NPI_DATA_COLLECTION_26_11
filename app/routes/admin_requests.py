@@ -24,6 +24,11 @@ def update_request_status(request_id):
             "status": "INVALID_REQUEST",
             "message": "Change Note is required.",
         }), 400
+    if len(note) > 2000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Change Note cannot exceed 2,000 characters.",
+        }), 400
 
     now = datetime.now().isoformat(timespec="seconds")
     changed_by = current_admin_name()
@@ -153,6 +158,11 @@ def update_request_group_status(group_id):
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Change Note is required.",
+        }), 400
+    if len(note) > 2000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Change Note cannot exceed 2,000 characters.",
         }), 400
     now = datetime.now().isoformat(timespec="seconds")
     changed_by = current_admin_name()

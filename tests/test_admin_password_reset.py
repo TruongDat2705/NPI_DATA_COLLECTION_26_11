@@ -9,6 +9,7 @@ from flask_login import LoginManager, UserMixin
 
 from app.routes import admin_users
 from app.routes.admin import admin_blueprint
+from app.security import is_password_change_required
 
 
 class ClosingDatabase:
@@ -126,8 +127,8 @@ class AdminPasswordResetTests(unittest.TestCase):
             connection.row_factory = sqlite3.Row
             user = connection.execute(
                 """
-                SELECT password_hash, auth_version, failed_login_count,
-                       locked_until_utc
+                SELECT password_hash, auth_version,
+                       failed_login_count, locked_until_utc
                 FROM users WHERE user_id = 2
                 """
             ).fetchone()
@@ -149,6 +150,13 @@ class AdminPasswordResetTests(unittest.TestCase):
             temporary_password,
         )
         self.assertEqual(user["auth_version"], 5)
+        self.assertTrue(
+            is_password_change_required(
+                2,
+                auth_version=user["auth_version"],
+                database_path=self.path,
+            )
+        )
         self.assertEqual(user["failed_login_count"], 0)
         self.assertIsNone(user["locked_until_utc"])
         self.assertIsNotNone(sessions[0]["revoked_at_utc"])

@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     request,
     send_file,
@@ -21,7 +22,8 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 from app.decorators import require_role
-from src.database import PROJECT_ROOT
+from app.security import resolve_path_within, sanitize_download_name
+from src.database import get_application_root
 from src.requirement_engine import (
     RequirementEngine,
 )
@@ -35,6 +37,7 @@ requirement_blueprint = Blueprint(
     "requirement",
     __name__,
 )
+PROJECT_ROOT = get_application_root()
 PROCESS_DOCUMENT_DIRECTORY = PROJECT_ROOT / "storage" / "process_documents"
 _PROCESS_DOCUMENT_LOCK = threading.Lock()
 _DOCUMENT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -164,7 +167,10 @@ def _read_documents_unlocked(product_code, process_code):
             or secure_filename(file_name) != file_name
         ):
             continue
-        document_path = directory / stored_name
+        try:
+            document_path = resolve_path_within(directory, directory / stored_name)
+        except ValueError:
+            continue
         if not document_path.is_file():
             continue
         file_size = item.get("fileSize")
@@ -207,23 +213,31 @@ def _serialize_process_document(product_code, process_code, entry):
 
 
 def _send_process_document(directory, entry):
-    document_path = (directory / entry["storedName"]).resolve()
     try:
-        document_path.relative_to(directory.resolve())
+        document_path = resolve_path_within(
+            directory,
+            directory / entry["storedName"],
+        )
     except ValueError:
         return jsonify({
             "status": "NOT_FOUND",
             "message": "The requested Process Document was not found.",
         }), 404
-    return send_file(
+    if not document_path.is_file():
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested Process Document was not found.",
+        }), 404
+    response = send_file(
         document_path,
         as_attachment=True,
-        download_name=entry["fileName"],
-        mimetype=(
-            mimetypes.guess_type(entry["fileName"])[0]
-            or "application/octet-stream"
-        ),
+        download_name=sanitize_download_name(entry["fileName"], "document"),
+        mimetype="application/octet-stream",
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "sandbox"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @requirement_blueprint.get(
@@ -275,6 +289,13 @@ def upload_process_document(product_code, process_code):
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
         uploaded_file.save(temporary_path)
+        if temporary_path.stat().st_size <= 0:
+            temporary_path.unlink(missing_ok=True)
+            temporary_path = None
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "The uploaded Process Document is empty.",
+            }), 400
         os.replace(temporary_path, document_path)
         temporary_path = None
         entry = {
@@ -294,14 +315,15 @@ def upload_process_document(product_code, process_code):
             updated = [*existing, entry]
             _write_process_documents_metadata(directory, updated)
             metadata_written = True
-    except OSError as error:
+    except OSError:
+        current_app.logger.exception("Unable to save Process Document.")
         if temporary_path and temporary_path.exists():
             temporary_path.unlink(missing_ok=True)
         if not metadata_written and document_path.exists():
             document_path.unlink(missing_ok=True)
         return jsonify({
             "status": "PROCESS_DOCUMENT_ERROR",
-            "message": f"Unable to save the Process Document: {error}",
+            "message": "Unable to save the Process Document.",
         }), 500
 
     serialized = [
@@ -382,14 +404,17 @@ def delete_process_document(product_code, process_code, document_id):
         ]
         try:
             _write_process_documents_metadata(directory, remaining)
-        except OSError as error:
+        except OSError:
+            current_app.logger.exception("Unable to delete Process Document.")
             return jsonify({
                 "status": "PROCESS_DOCUMENT_ERROR",
-                "message": f"Unable to delete the Process Document: {error}",
+                "message": "Unable to delete the Process Document.",
             }), 500
-        target_path = (directory / target["storedName"]).resolve()
         try:
-            target_path.relative_to(directory.resolve())
+            target_path = resolve_path_within(
+                directory,
+                directory / target["storedName"],
+            )
             target_path.unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
@@ -497,18 +522,9 @@ def create_requirement_engine():
     without restarting the Flask server.
     """
 
-    if not ACTIVE_FILE_PATH.exists():
+    if not ACTIVE_FILE_PATH.exists() or not ACTIVE_FILE_PATH.is_file():
         raise FileNotFoundError(
-            "The active Data Requirement Excel "
-            "file was not found at: "
-            f"{ACTIVE_FILE_PATH}"
-        )
-
-    if not ACTIVE_FILE_PATH.is_file():
-        raise FileNotFoundError(
-            "The active Data Requirement path "
-            "is not a file: "
-            f"{ACTIVE_FILE_PATH}"
+            "The active Data Requirement Excel file was not found."
         )
 
     return RequirementEngine(
@@ -520,15 +536,10 @@ def create_product_requirement_engine(product_code):
     active_file_path, _, _ = product_requirement_paths(
         product_code
     )
-    if not active_file_path.exists():
+    if not active_file_path.exists() or not active_file_path.is_file():
         raise FileNotFoundError(
             "No active Data Requirement library exists "
             f"for product {product_code}."
-        )
-    if not active_file_path.is_file():
-        raise FileNotFoundError(
-            "The product Data Requirement path is not "
-            f"a file: {active_file_path}"
         )
     return RequirementEngine(
         active_file_path,
@@ -606,13 +617,16 @@ def search_requirement():
 
             "message": str(error),
         }), 422
-    except Exception as error:
+    except Exception:
+        current_app.logger.exception(
+            "Unable to read Data Requirement library for %s.",
+            product_code,
+        )
         return jsonify({
             "status": "REQUIREMENT_ERROR",
             "message": (
                 "Unable to read the active "
-                "Data Requirement library: "
-                f"{error}"
+                "Data Requirement library."
             ),
         }), 500
 

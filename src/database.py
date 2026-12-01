@@ -45,7 +45,7 @@ def get_application_root():
     if configured_root:
         return Path(
             configured_root
-        ).resolve()
+        ).expanduser().resolve()
 
     if getattr(
         sys,

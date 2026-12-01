@@ -1,5 +1,6 @@
 from flask_login import UserMixin
 
+from app.security import database_path_from_connection, is_password_change_required
 from src.database import get_connection
 
 
@@ -15,6 +16,7 @@ class User(UserMixin):
         account_status,
         is_active=True,
         auth_version=1,
+        must_change_password=False,
     ):
         self.user_id = int(user_id)
         self.id = str(user_id)
@@ -31,6 +33,7 @@ class User(UserMixin):
             is_active
         )
         self.auth_version = int(auth_version)
+        self.must_change_password = bool(must_change_password)
 
     @property
     def is_active(self):
@@ -40,9 +43,19 @@ class User(UserMixin):
         )
 
     @classmethod
-    def from_row(cls, row):
+    def from_row(cls, row, *, database_path=None):
         if row is None:
             return None
+
+        must_change = (
+            bool(row["must_change_password"])
+            if "must_change_password" in row.keys()
+            else is_password_change_required(
+                row["user_id"],
+                auth_version=row["auth_version"],
+                database_path=database_path,
+            )
+        )
 
         return cls(
             user_id=row["user_id"],
@@ -54,6 +67,7 @@ class User(UserMixin):
             account_status=row["account_status"],
             is_active=row["is_active"],
             auth_version=row["auth_version"],
+            must_change_password=must_change,
         )
 
     @classmethod
@@ -64,6 +78,7 @@ class User(UserMixin):
             return None
 
         with get_connection() as connection:
+            db_path = database_path_from_connection(connection)
             row = connection.execute(
                 """
                 SELECT
@@ -83,7 +98,7 @@ class User(UserMixin):
                 (numeric_user_id,),
             ).fetchone()
 
-        return cls.from_row(row)
+        return cls.from_row(row, database_path=db_path)
 
     @classmethod
     def get_by_username(
@@ -91,6 +106,7 @@ class User(UserMixin):
         username,
     ):
         with get_connection() as connection:
+            db_path = database_path_from_connection(connection)
             row = connection.execute(
                 """
                 SELECT
@@ -111,4 +127,4 @@ class User(UserMixin):
                 (username,),
             ).fetchone()
 
-        return cls.from_row(row)
+        return cls.from_row(row, database_path=db_path)

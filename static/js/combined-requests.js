@@ -154,20 +154,22 @@ function resizeCombinedDataFields(container) {
 }
 
 function combinedDataRow(item, processIndex, itemIndex, custom = false) {
+  const safeProcessIndex = Number(processIndex);
+  const safeItemIndex = Number(itemIndex);
   const field = (name, value) => {
     const editable = custom || !["DataCode", "DataName"].includes(name);
     const text = String(value ?? "");
     return `<textarea rows="1" class="combined-data-field" data-field="${name}"${editable ? " data-editable" : ""} maxlength="200" title="${E(text)}" oninput="resizeCombinedDataField(this)" onkeydown="if(event.key==='Enter')event.preventDefault()"${custom ? "" : " readonly"}>${E(text)}</textarea>`;
   };
-  return `<tr class="combined-data-row" data-process-index="${processIndex}" data-index="${itemIndex}" data-custom="${custom}">
-    <td><input type="checkbox" class="combined-item-check" data-process-index="${processIndex}" data-index="${itemIndex}"${custom ? " checked" : ""}></td>
+  return `<tr class="combined-data-row" data-process-index="${safeProcessIndex}" data-index="${safeItemIndex}" data-custom="${Boolean(custom)}">
+    <td><input type="checkbox" class="combined-item-check" data-process-index="${safeProcessIndex}" data-index="${safeItemIndex}"${custom ? " checked" : ""}></td>
     <td>${field("DataCode", item.DataCode)}</td><td>${field("DataName", item.DataName)}</td>
     <td>${field("SampleSize", item.SampleSize)}</td><td>${field("LSL", item.LSL)}</td>
     <td>${field("Target", item.Target)}</td><td>${field("USL", item.USL)}</td>
     <td>${field("ExpectedValue", item.ExpectedValue)}</td><td>${field("StandardUnit", item.StandardUnit)}</td>
     <td class="combined-data-actions">
       <button type="button" onclick="toggleCombinedDataEdit(this)">${custom ? "Done" : "Edit"}</button>
-      ${custom ? `<button type="button" onclick="this.closest('tr').remove();syncCombinedProcessSelection(${processIndex})">Remove</button>` : ""}
+      ${custom ? `<button type="button" onclick="this.closest('tr').remove();syncCombinedProcessSelection(${safeProcessIndex})">Remove</button>` : ""}
     </td>
   </tr>`;
 }
@@ -764,7 +766,7 @@ async function openRequestGroup(groupId, targetId = null) {
       }
       ${group.processes.map(process => `
         <section class="panel">
-          <h3>${process.process_order}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status))}</span></h3>
+          <h3>${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status))}</span></h3>
           <div class="workflow-next-step">
             <b>Next step:</b> ${E(workflowNextStep(process.status, role))}
           </div>
@@ -856,6 +858,9 @@ async function openRequestGroup(groupId, targetId = null) {
     `;
     checkProcessTemplateAvailability();
     updateCombinedSubmitButton();
+    if (role === "owner" && isCombinedRequest && document.getElementById("groupOperatorEditor")) {
+      void loadGroupOperatorEditor(group);
+    }
   } catch (error) {
     if (detailRequest !== requestDetailSequence) return;
     work.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
@@ -968,8 +973,80 @@ function ownerRequestManageActions(group) {
       <div class="actions">
         <button type="button" onclick="cancelRequestGroup(${J(group.group_id)})">Cancel Request</button>
       </div>
+      ${group.is_single_request ? "" : `
+        <hr>
+        <fieldset class="operator-checkbox-field">
+          <legend>Assigned Operators</legend>
+          <div id="groupOperatorEditor" class="operator-checkbox-list">Loading Operators...</div>
+        </fieldset>
+        <div class="actions">
+          <button type="button" onclick="updateRequestGroupOperators(${J(group.group_id)})">Update Operators</button>
+        </div>
+      `}
     </section>
   `;
+}
+
+let currentGroupOperatorIds = [];
+
+async function loadGroupOperatorEditor(group) {
+  const container = document.getElementById("groupOperatorEditor");
+  if (!container) return;
+  currentGroupOperatorIds = Array.isArray(group?.assigned_operator_user_ids)
+    ? group.assigned_operator_user_ids.map(Number).filter(Number.isInteger)
+    : [];
+  const selected = new Set(currentGroupOperatorIds);
+  try {
+    const operators = await loadActiveOperators();
+    if (!operators.length) {
+      container.innerHTML = '<span class="muted">No active Operators available.</span>';
+      return;
+    }
+    container.innerHTML = operators.map(operator => {
+      const id = Number(operator.user_id);
+      const checked = selected.has(id) ? " checked" : "";
+      const label = operator.display_name || operator.username || "";
+      return `
+        <label>
+          <input type="checkbox" class="group-operator-check" value="${id}"${checked}>
+          <span>${E(label)}</span>
+        </label>
+      `;
+    }).join("");
+  } catch (error) {
+    container.innerHTML = `<span class="muted">${E(error.message || "Unable to load Operators.")}</span>`;
+  }
+}
+
+async function updateRequestGroupOperators(groupId) {
+  if (role !== "owner") return;
+  const operatorUserIds = [...document.querySelectorAll(".group-operator-check:checked")]
+    .map(input => Number(input.value))
+    .filter(Number.isInteger);
+  if (!operatorUserIds.length) {
+    alert("Select at least one active Operator.");
+    return;
+  }
+  if (!confirmWorkflowAction(`Update assigned Operators for ${groupId}?`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/operators`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          operatorUserIds,
+          expectedOperatorUserIds: currentGroupOperatorIds,
+        }),
+      }
+    );
+    alert("Assigned Operators updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 async function refreshRequestAfterManage(groupId) {

@@ -39,7 +39,9 @@ function dashboardQuickActions() {
       ],
     },
   };
-  const view = definitions[currentUser?.role];
+  const view = Object.hasOwn(definitions, currentUser?.role)
+    ? definitions[currentUser.role]
+    : null;
   if (!view) return "";
   return `
     <section class="dashboard-welcome ${currentUser.role === "ADMIN" ? "dashboard-welcome-admin" : ""}" aria-labelledby="dashboardWelcomeTitle">
@@ -206,10 +208,11 @@ async function loadRoleDashboard() {
       fetchJson("/api/request-groups", {cache: "no-store"}),
     ]);
     if (sequence !== workspaceDashboardSequence || !output.isConnected) return;
+    const queue = currentUser.role === "ADMIN" ? "" : dashboardActionQueue(data.actionItems);
     const breakdown = currentUser.role === "ADMIN"
       ? `${roleBreakdown("Account Roles", data.roles)}${roleBreakdown("Ticket Status", data.tickets)}`
       : `${roleBreakdown("Workload by Priority — All Products", data.priorityCounts)}${dashboardRequestsByPriority(data.requestsByPriority)}`;
-    output.innerHTML = `${dashboardQuickActions()}${workspaceSummary(groups)}${dashboardActionQueue(data.actionItems)}
+    output.innerHTML = `${dashboardQuickActions()}${workspaceSummary(groups)}${queue}
       <details class="workspace-insights"><summary>Workload and statistics</summary><div class="dashboard-split">${breakdown}</div></details>`;
   } catch (error) {
     if (sequence !== workspaceDashboardSequence) return;
@@ -458,13 +461,15 @@ async function fetchJson(
   url,
   options = {}
 ) {
-  const response = await fetch(
-    url,
-    {
-      credentials: "same-origin",
-      ...options,
-    }
-  );
+  const response = typeof csrfFetch === "function"
+    ? await csrfFetch(url, options)
+    : await fetch(
+        url,
+        {
+          credentials: "same-origin",
+          ...options,
+        }
+      );
 
   if (response.status === 401) {
     window.location.replace("/login");

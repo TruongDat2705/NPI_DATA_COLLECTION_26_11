@@ -1,10 +1,31 @@
 import base64
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import uuid
 
-from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+
+from src.excel_safety import safe_load_workbook, validate_ooxml_archive
+
+
+def legacy_submission_tail(stored_path):
+    """Extract the relative tail after `storage/submissions` for legacy absolute paths."""
+    if not stored_path:
+        return None
+    parts = PureWindowsPath(str(stored_path)).parts
+    for index in range(len(parts) - 2, -1, -1):
+        if (
+            parts[index].lower() == "storage"
+            and parts[index + 1].lower() == "submissions"
+        ):
+            tail_parts = parts[index + 2:]
+            if not tail_parts or any(
+                part in ("", ".", "..") or "/" in part or "\\" in part or ":" in part
+                for part in tail_parts
+            ):
+                return None
+            return Path(*tail_parts)
+    return None
 
 
 class SubmissionEngine:
@@ -13,12 +34,47 @@ class SubmissionEngine:
         self.storage = Path(storage)
         self.storage.mkdir(parents=True, exist_ok=True)
 
+    def _resolve_stored_path(self, stored_path):
+        from app.security import resolve_path_within
+
+        if not stored_path:
+            raise FileNotFoundError("Submission file path is missing.")
+        raw_path = str(stored_path)
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = self.storage / candidate
+        try:
+            return resolve_path_within(self.storage, candidate)
+        except ValueError as error:
+            if candidate.is_absolute() or PureWindowsPath(raw_path).is_absolute():
+                tail = legacy_submission_tail(raw_path)
+                if tail is not None:
+                    try:
+                        return resolve_path_within(self.storage, self.storage / tail)
+                    except ValueError:
+                        pass
+            raise FileNotFoundError("Submission file is outside allowed storage.") from error
+
     def upload(self, rid, name, data, user):
-        ext = Path(name).suffix.lower()
-        if ext not in (".xlsx", ".xlsm"):
+        from app.security import resolve_path_within
+
+        safe_name = Path(str(name or "")).name.strip()
+        ext = Path(safe_name).suffix.lower()
+        if not safe_name or ext not in (".xlsx", ".xlsm"):
             raise ValueError("Only .xlsx and .xlsm files are supported.")
-        encoded = data.split(",")[-1]
-        file_bytes = base64.b64decode(encoded, validate=True)
+        if (
+            not rid
+            or "/" in str(rid)
+            or "\\" in str(rid)
+            or ".." in Path(str(rid)).parts
+        ):
+            raise ValueError("Invalid request identifier.")
+        if isinstance(data, (bytes, bytearray)):
+            file_bytes = bytes(data)
+        else:
+            encoded = str(data).split(",")[-1]
+            file_bytes = base64.b64decode(encoded, validate=True)
+        validate_ooxml_archive(file_bytes, allow_macros=(ext == ".xlsm"))
         sid = "SUB-" + uuid.uuid4().hex[:8].upper()
         now = datetime.now().isoformat(timespec="seconds")
         with self.db.connect() as c:
@@ -37,16 +93,20 @@ class SubmissionEngine:
                 "SELECT COALESCE(MAX(version),0)+1 v FROM submissions WHERE request_id=?",
                 (rid,),
             ).fetchone()["v"]
-            folder = self.storage / rid / f"version_{v:03d}"
+            folder = resolve_path_within(
+                self.storage,
+                self.storage / str(rid) / f"version_{v:03d}",
+            )
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / ("original" + ext)
+            path = resolve_path_within(folder, folder / ("original" + ext))
             path.write_bytes(file_bytes)
+            relative_stored_path = path.relative_to(self.storage.resolve()).as_posix()
             c.execute(
                 "INSERT INTO submissions("
                 "submission_id,request_id,version,original_name,"
                 "stored_path,uploaded_by,uploaded_at,status"
                 ") VALUES(?,?,?,?,?,?,?,?)",
-                (sid, rid, v, name, str(path), user, now, "UPLOADED"),
+                (sid, rid, v, safe_name, relative_stored_path, user, now, "UPLOADED"),
             )
             c.execute(
                 "INSERT INTO history("
@@ -58,10 +118,10 @@ class SubmissionEngine:
                     request_row["status"],
                     user,
                     now,
-                    f"Uploaded {name} (version {v}).",
+                    f"Uploaded {safe_name} (version {v}).",
                 ),
             )
-        return {"submissionId": sid, "version": v, "fileName": name}
+        return {"submissionId": sid, "version": v, "fileName": safe_name}
 
     def submit(self, sid, user):
         results = self.submit_many([sid], user)
@@ -152,12 +212,17 @@ class SubmissionEngine:
 
     def preview(self, sid, sheet=None, start=1, end=200):
         submission = self.get(sid)
-        stored_path = submission["stored_path"]
-        wb = load_workbook(
+        if not submission:
+            return None
+        stored_path = self._resolve_stored_path(submission["stored_path"])
+        if not stored_path.is_file():
+            raise FileNotFoundError("Submission file was not found.")
+        # shortcut: shows Excel cached values; formulas never recalculated by Excel show blank
+        wb = safe_load_workbook(
             stored_path,
-            data_only=False,
+            data_only=True,
             read_only=False,
-            keep_vba=Path(stored_path).suffix.lower() == ".xlsm",
+            keep_vba=stored_path.suffix.lower() == ".xlsm",
         )
         try:
             names = [
@@ -225,12 +290,14 @@ class SubmissionEngine:
         submission = self.get(sid)
         if not submission:
             return None
-        path = submission["stored_path"]
-        wb = load_workbook(
+        path = self._resolve_stored_path(submission["stored_path"])
+        if not path.is_file():
+            raise FileNotFoundError("Submission file was not found.")
+        wb = safe_load_workbook(
             path,
             data_only=False,
             read_only=False,
-            keep_vba=Path(path).suffix.lower() == ".xlsm",
+            keep_vba=path.suffix.lower() == ".xlsm",
         )
         try:
             if sheet not in wb.sheetnames or sheet.startswith("_"):

@@ -164,7 +164,7 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
   context.roleBreakdown = () => "<section>Workload</section>";
   context.dashboardRequestsByPriority = () => "<section>Priority list</section>";
 
-  for (const role of ["ADMIN", "OWNER", "OPERATOR"]) {
+  for (const role of ["OWNER", "OPERATOR"]) {
     context.currentUser = {role};
     context.role = role.toLowerCase();
     await context.loadRoleDashboard();
@@ -175,6 +175,11 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
       `${role} sees the primary action and summary before attention queue`,
     );
   }
+  context.currentUser = {role: "ADMIN"};
+  context.role = "admin";
+  await context.loadRoleDashboard();
+  assert.doesNotMatch(dashboardOutput.innerHTML, /Needs your attention/);
+  assert.match(dashboardOutput.innerHTML, /Manage the request queue/);
   let rejectOldDashboard;
   let dashboardCalls = 0;
   context.fetchJson = async url => {

@@ -6,8 +6,17 @@ from unittest.mock import Mock, patch
 
 from flask import Flask
 from flask_login import LoginManager, UserMixin
+from openpyxl import Workbook
 
 from app.routes import submissions
+
+
+def _minimal_xlsx_bytes():
+    wb = Workbook()
+    buf = BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
 
 
 class AccessTestUser(UserMixin):
@@ -29,12 +38,13 @@ class InMemoryDatabase:
             CREATE TABLE requests (
                 request_id TEXT PRIMARY KEY,
                 assigned_operator_user_id INTEGER,
+                created_by_user_id INTEGER,
                 status TEXT
             )
             """
         )
         self.connection.execute(
-            "INSERT INTO requests VALUES ('REQ-1', 3, 'PENDING_REQUEST')"
+            "INSERT INTO requests VALUES ('REQ-1', 3, 4, 'PENDING_REQUEST')"
         )
 
     @contextmanager
@@ -49,6 +59,7 @@ class SubmissionAccessTests(unittest.TestCase):
             "3": AccessTestUser(3, "OPERATOR"),
             "4": AccessTestUser(4, "OWNER"),
             "5": AccessTestUser(5, "ADMIN"),
+            "6": AccessTestUser(6, "OWNER"),
         }
         app = Flask(__name__)
         app.secret_key = "submission-access-test"
@@ -162,13 +173,28 @@ class SubmissionAccessTests(unittest.TestCase):
             3,
             "POST",
             "/api/requests/REQ-1/upload",
-            data={"file": (BytesIO(b"workbook"), "report.xlsx")},
+            data={"file": (BytesIO(_minimal_xlsx_bytes()), "report.xlsx")},
             content_type="multipart/form-data",
         )
 
         self.assertEqual(response.status_code, 201)
         submissions.record_audit.assert_called_once()
         submissions.notify_request_participants.assert_not_called()
+
+    def test_other_owner_cannot_access_submission_endpoints(self):
+        routes = (
+            ("GET", "/api/submissions/SUB-1/analysis"),
+            ("GET", "/api/submissions/SUB-1/preview"),
+            ("GET", "/api/submissions/SUB-1/preview/images/0?sheet=Data"),
+            ("GET", "/api/submissions/SUB-1/download"),
+        )
+        for method, path in routes:
+            with self.subTest(path=path):
+                response = self.request_as(6, method, path)
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("another Project Owner", response.get_json()["message"])
+        self.engine.preview.assert_not_called()
+        self.engine.preview_image.assert_not_called()
 
 
 if __name__ == "__main__":

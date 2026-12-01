@@ -1,7 +1,8 @@
 from pathlib import Path
-from flask import jsonify, request, send_file
+from flask import current_app, jsonify, request, send_file
 from flask_login import current_user
 from app.decorators import require_role
+from app.security import resolve_path_within
 from src.requirement_file_manager import ACTIVE_FILE_PATH, ARCHIVE_DIRECTORY, PRODUCT_ACTIVE_DIRECTORY, PRODUCT_ARCHIVE_DIRECTORY, create_archive_metadata_path, delete_requirement_file, product_requirement_paths, PRODUCT_CATALOG_PATH, PRODUCT_CATALOG_ARCHIVE_DIRECTORY, read_product_catalog, replace_product_catalog, read_active_metadata, read_json_file, replace_requirement_file
 from app.routes.admin import admin_blueprint, current_admin_name, requirement_file_information
 
@@ -143,16 +144,21 @@ def download_product_library():
     if (
         not PRODUCT_CATALOG_PATH.exists()
         or not PRODUCT_CATALOG_PATH.is_file()
+        or PRODUCT_CATALOG_PATH.is_symlink()
     ):
         return jsonify({
             "status": "NOT_FOUND",
             "message": "No active Product Library is available.",
         }), 404
-    return send_file(
+    response = send_file(
         PRODUCT_CATALOG_PATH,
         as_attachment=True,
         download_name="Product_Library.xlsx",
+        max_age=0,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 @admin_blueprint.post("/api/admin/product-library/upload")
 @require_role("ADMIN")
 def upload_product_library():
@@ -173,10 +179,11 @@ def upload_product_library():
             "status": "VALIDATION_FAILED",
             "message": str(error),
         }), 400
-    except OSError as error:
+    except OSError:
+        current_app.logger.exception("Unable to update Product Library.")
         return jsonify({
             "status": "FILE_SYSTEM_ERROR",
-            "message": f"Unable to update Product Library: {error}",
+            "message": "Unable to update Product Library.",
         }), 500
     return jsonify({
         "status": "COMPLETED",
@@ -253,32 +260,32 @@ def upload_requirement_library():
             "status": "VALIDATION_FAILED",
             "message": str(error),
         }), 400
-    except PermissionError as error:
+    except PermissionError:
+        current_app.logger.exception("PermissionError updating Data Requirement library.")
         return jsonify({
             "status": "FILE_LOCKED",
             "message": (
                 "The active Excel file may be "
                 "open in Microsoft Excel. "
-                "Close the file and try again. "
-                f"Details: {error}"
+                "Close the file and try again."
             ),
         }), 409
-    except OSError as error:
+    except OSError:
+        current_app.logger.exception("OSError updating Data Requirement library.")
         return jsonify({
             "status": "FILE_SYSTEM_ERROR",
             "message": (
                 "Unable to update the Data "
-                "Requirement library: "
-                f"{error}"
+                "Requirement library."
             ),
         }), 500
-    except Exception as error:
+    except Exception:
+        current_app.logger.exception("Unexpected error processing Data Requirement library.")
         return jsonify({
             "status": "UPDATE_FAILED",
             "message": (
                 "Unable to process the uploaded "
-                "Excel file: "
-                f"{error}"
+                "Excel file."
             ),
         }), 500
 
@@ -302,12 +309,21 @@ def download_active_requirement_library():
             active_path, _, _ = product_requirement_paths(
                 product_code
             )
+            active_path = resolve_path_within(
+                PRODUCT_ACTIVE_DIRECTORY,
+                active_path,
+            )
         except ValueError as error:
             return jsonify({
                 "status": "INVALID_REQUEST",
                 "message": str(error),
             }), 400
     else:
+        if ACTIVE_FILE_PATH.is_symlink():
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "Invalid active requirement path.",
+            }), 403
         active_path = ACTIVE_FILE_PATH
 
     if (
@@ -328,6 +344,7 @@ def download_active_requirement_library():
         download_name=active_path.name,
         max_age=0,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -362,18 +379,20 @@ def delete_active_requirement_library():
             "status": "NOT_FOUND",
             "message": str(error),
         }), 404
-    except PermissionError as error:
+    except PermissionError:
+        current_app.logger.exception("PermissionError deleting Data Requirement library.")
         return jsonify({
             "status": "FILE_LOCKED",
             "message": (
                 "The active Excel file may be open in Microsoft Excel. "
-                f"Close the file and try again. Details: {error}"
+                "Close the file and try again."
             ),
         }), 409
-    except OSError as error:
+    except OSError:
+        current_app.logger.exception("OSError deleting Data Requirement library.")
         return jsonify({
             "status": "FILE_SYSTEM_ERROR",
-            "message": f"Unable to delete the Data Requirement library: {error}",
+            "message": "Unable to delete the Data Requirement library.",
         }), 500
     return jsonify({
         "status": "COMPLETED",
@@ -421,16 +440,10 @@ def download_archived_requirement_library(
             "message": str(error),
         }), 400
 
-    archive_root = product_archive_directory.resolve()
-
-    file_path = (
-        product_archive_directory
-        / safe_file_name
-    ).resolve()
-
     try:
-        file_path.relative_to(
-            archive_root
+        file_path = resolve_path_within(
+            product_archive_directory,
+            product_archive_directory / safe_file_name,
         )
     except ValueError:
         return jsonify({
@@ -459,5 +472,6 @@ def download_archived_requirement_library(
         download_name=file_path.name,
         max_age=0,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store"
     return response

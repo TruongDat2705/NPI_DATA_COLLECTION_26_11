@@ -1,7 +1,13 @@
 import sqlite3
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
+from flask import Flask
+from flask_login import LoginManager, UserMixin
+
+from app.routes import notifications as notifications_route
 from src.activity import create_overdue_review_reminders
 
 
@@ -163,6 +169,36 @@ class NotificationReminderTests(unittest.TestCase):
             ),
             0,
         )
+
+    def test_get_notifications_throttles_maintenance_writes(self):
+        notifications_route._last_reminder_run.clear()
+        notifications_route._last_cleanup_run["at"] = None
+
+        class OwnerUser(UserMixin):
+            id = "1"
+            user_id = 1
+            approved_role = "OWNER"
+            account_status = "ACTIVE"
+
+        @contextmanager
+        def connect_ctx():
+            yield self.connection
+
+        app = Flask(__name__)
+        app.secret_key = "notif-throttle-test"
+        login_manager = LoginManager(app)
+        login_manager.user_loader(lambda _: OwnerUser())
+        app.register_blueprint(notifications_route.notification_blueprint)
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = "1"
+            session["_fresh"] = True
+
+        with patch.object(notifications_route, "get_connection", connect_ctx), \
+             patch.object(notifications_route, "create_overdue_review_reminders", return_value=0) as mock_remind:
+            self.assertEqual(client.get("/api/notifications").status_code, 200)
+            self.assertEqual(client.get("/api/notifications").status_code, 200)
+            self.assertEqual(mock_remind.call_count, 1)
 
 
 if __name__ == "__main__":

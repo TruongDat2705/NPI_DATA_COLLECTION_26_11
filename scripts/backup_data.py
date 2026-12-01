@@ -3,9 +3,15 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path, PurePosixPath
 import sqlite3
+import stat
 import sys
 import tempfile
 import zipfile
+
+MAX_BACKUP_ENTRIES = 50000
+MAX_BACKUP_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+MAX_BACKUP_COMPRESSION_RATIO = 100
+BACKUP_RATIO_THRESHOLD_BYTES = 10 * 1024 * 1024
 
 PROJECT_ROOT_PATH = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT_PATH) not in sys.path:
@@ -110,9 +116,16 @@ def restore_backup(archive_path, destination):
     for path in runtime_paths:
         path.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive_path, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_BACKUP_ENTRIES:
+            raise ValueError("Backup archive contains too many entries.")
+        total_uncompressed = 0
         members = []
-        for info in archive.infolist():
-            if "\\" in info.filename:
+        for info in infos:
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"Unsafe symlink in backup: {info.filename}")
+            if "\\" in info.filename or "\x00" in info.filename:
                 raise ValueError(f"Unsafe path in backup: {info.filename}")
             relative = PurePosixPath(info.filename)
             if (
@@ -122,6 +135,16 @@ def restore_backup(archive_path, destination):
                 or ":" in relative.parts[0]
             ):
                 raise ValueError(f"Unsafe path in backup: {info.filename}")
+            if info.file_size < 0 or info.compress_size < 0:
+                raise ValueError(f"Invalid size in backup: {info.filename}")
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_BACKUP_TOTAL_BYTES:
+                raise ValueError("Backup archive exceeds maximum safe restore size.")
+            if info.file_size > BACKUP_RATIO_THRESHOLD_BYTES and (
+                info.compress_size == 0
+                or (info.file_size / info.compress_size) > MAX_BACKUP_COMPRESSION_RATIO
+            ):
+                raise ValueError(f"Unsafe compression ratio in backup: {info.filename}")
             if info.filename == "manifest.json":
                 continue
             if info.filename != "data/npi_requests.db" and not any(
@@ -129,6 +152,9 @@ def restore_backup(archive_path, destination):
                 for directory in RUNTIME_DIRECTORIES
             ):
                 raise ValueError(f"Unexpected path in backup: {info.filename}")
+            target_path = (destination / Path(*relative.parts)).resolve()
+            if not target_path.is_relative_to(destination):
+                raise ValueError(f"Unsafe path in backup: {info.filename}")
             members.append(info)
         archive.extractall(destination, members=members)
         return database_path, destination / "storage"

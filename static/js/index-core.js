@@ -122,6 +122,9 @@ async function loadCurrentUser() {
     }
 
     currentUser = result.user;
+    if (result.csrfToken && typeof setCsrfToken === "function") {
+      setCsrfToken(result.csrfToken);
+    }
 
     const roleDashboardTab = document.getElementById("roleDashboardTab");
     if (roleDashboardTab) {
@@ -157,15 +160,19 @@ async function loadCurrentUser() {
     const userManagementButton = document.getElementById("userManagementButton");
     if (userManagementButton && currentUser.role === "ADMIN") {
       userManagementButton.classList.remove("hide");
-      refreshUserManagementCount();
-      window.setInterval(refreshUserManagementCount, 60000);
-      document.getElementById("workspaceAdminButton")?.classList.remove("hide");
+      if (!currentUser.mustChangePassword) {
+        refreshUserManagementCount();
+        window.setInterval(refreshUserManagementCount, 60000);
+        document.getElementById("workspaceAdminButton")?.classList.remove("hide");
+      }
     }
 
     const userArea = document.querySelector(".user-area");
     const accountMenu = document.getElementById("accountMenu");
     const logoutButton = document.getElementById("logoutButton");
-    initializeNotifications();
+    if (!currentUser.mustChangePassword) {
+      initializeNotifications();
+    }
     if (userArea && accountMenu && logoutButton) {
       try {
         initializeAccountMenu();
@@ -175,14 +182,34 @@ async function loadCurrentUser() {
           currentUser.username || "";
         document.getElementById("profileEmail").value =
           currentUser.email || "";
-        loadNotifications();
-        refreshMyTicketCount();
-        window.setInterval(loadNotifications, 60000);
-        window.setInterval(refreshMyTicketCount, 60000);
-        window.setInterval(refreshWorkflowTabCounts, 60000);
+        if (!currentUser.mustChangePassword) {
+          loadNotifications();
+          refreshMyTicketCount();
+          window.setInterval(loadNotifications, 60000);
+          window.setInterval(refreshMyTicketCount, 60000);
+          window.setInterval(refreshWorkflowTabCounts, 60000);
+        }
       } catch (error) {
         console.error("Unable to initialize account controls.", error);
       }
+    }
+
+    if (currentUser.mustChangePassword) {
+      const dialog = document.getElementById("profileDialog");
+      const feedback = document.getElementById("passwordChangeFeedback");
+      if (feedback) {
+        feedback.textContent = "You must change your temporary password before continuing.";
+        feedback.className = "system-message";
+      }
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+      }
+      const passwordDetails = dialog?.querySelector("details.profile-password");
+      if (passwordDetails) {
+        passwordDetails.open = true;
+      }
+      document.getElementById("currentPassword")?.focus();
+      return true;
     }
 
     applyRoleUI();
@@ -325,6 +352,10 @@ document.getElementById("passwordChangeForm")?.addEventListener("submit", async 
     form.reset();
     feedback.textContent = result.message;
     feedback.className = "system-message";
+    if (currentUser?.mustChangePassword) {
+      currentUser.mustChangePassword = false;
+      window.location.reload();
+    }
   } catch (error) {
     feedback.textContent = error.message;
     feedback.className = "system-message";
@@ -367,17 +398,17 @@ async function deleteOwnAccount() {
   }
 
   try {
-    const response = await fetch(
-      "/api/auth/delete-account",
-      {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ password }),
-      }
-    );
+    const deleteOptions = {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ password }),
+    };
+    const response = typeof csrfFetch === "function"
+      ? await csrfFetch("/api/auth/delete-account", deleteOptions)
+      : await fetch("/api/auth/delete-account", deleteOptions);
     const result = await response.json();
     if (!response.ok) {
       throw new Error(result.message || "Unable to delete the account.");
@@ -474,6 +505,7 @@ function closeNotifications() {
 
 async function openNotification(button) {
   const notificationId = Number(button.dataset.notificationId);
+  if (!Number.isInteger(notificationId) || notificationId <= 0) return;
   const requestId = button.dataset.requestId;
   const requestGroupId = button.dataset.requestGroupId;
   const ticketId = button.dataset.ticketId;
@@ -660,17 +692,16 @@ async function signOut() {
   logoutButton.textContent = "Logging Out...";
 
   try {
-    const response = await fetch(
-      "/api/auth/logout",
-      {
-        method: "POST",
-        credentials: "same-origin",
-
-        headers: {
-          "Content-Type": "application/json",
-        },
-      }
-    );
+    const logoutOptions = {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    };
+    const response = typeof csrfFetch === "function"
+      ? await csrfFetch("/api/auth/logout", logoutOptions)
+      : await fetch("/api/auth/logout", logoutOptions);
 
     if (!response.ok) {
       throw new Error(
