@@ -1,11 +1,47 @@
 const AdminUpdates = (() => {
   const base = "/api/admin/updates";
   const storageKey = "admin-update-intent";
+  const autoKey = "admin-update-auto";
   const terminal = new Set(["succeeded", "rolled_back", "failed", "blocked"]);
   const delays = [1000, 2000, 4000, 8000, 10000, 10000, 10000, 10000];
   const el = id => document.getElementById(id);
-  let token = "", available = false, busy = false, packages = [], intent = null;
+  let token = "", available = false, supervisorAvailable = false, busy = false, packages = [], intent = null;
   let job = null, timer = null, attempts = 0, generation = 0, initialized = false;
+  let supervisorVersion = "", plan = null, dialogOpener = "updatesApply";
+
+  function readAuto() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(autoKey) || "null");
+      return saved && Array.isArray(saved.done) ? saved : null;
+    } catch { return null; }
+  }
+  function saveAuto(value) {
+    try {
+      if (value) sessionStorage.setItem(autoKey, JSON.stringify(value));
+      else sessionStorage.removeItem(autoKey);
+      return true;
+    } catch { return false; }
+  }
+  function newer(left, right) {
+    const a = left.split(".").map(Number), b = right.split(".").map(Number);
+    for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index] > b[index];
+    return false;
+  }
+  function stepId(item) { return `${item.type}:${item.version}`; }
+  function nextStep(pair, done) {
+    // Supervisor first: a published supervisor declares the currently active pair as compatible.
+    const supervisor = supervisorAvailable && supervisorVersion ? packages
+      .filter(item => item.type === "supervisor" && item.compatible && newer(item.version, supervisorVersion)
+        && !done.includes(stepId(item)))
+      .sort((left, right) => newer(left.version, right.version) ? -1 : 1)[0] : null;
+    if (supervisor) return supervisor;
+    return pair && !done.includes(stepId(pair)) ? pair : null;
+  }
+  function describe(item) {
+    return item.type === "pair"
+      ? `release ${item.version} (UI ${item.ui.version}, Backend ${item.backend.version})`
+      : `${kindLabel(item.type)} ${item.version}`;
+  }
 
   function readIntent() {
     try {
@@ -27,7 +63,7 @@ const AdminUpdates = (() => {
   function tuple(value) {
     return value ? `UI: ${value.ui ?? "Unknown"} · Backend: ${value.backend ?? "Unknown"}` : "Unknown";
   }
-  function kindLabel(kind) { return kind === "pair" ? "Release" : kind === "ui" ? "UI" : "Backend"; }
+  function kindLabel(kind) { return kind === "pair" ? "Release" : kind === "ui" ? "UI" : kind === "supervisor" ? "Supervisor" : "Backend"; }
   function renderJob(value) {
     job = value || null;
     const actor = job && job.actor && typeof job.actor === "object"
@@ -44,6 +80,7 @@ const AdminUpdates = (() => {
     const running = Boolean(job && !terminal.has(job.state));
     const blocked = !available || !token || busy || running || Boolean(intent);
     el("updatesCheck").disabled = blocked;
+    el("updatesAll").disabled = blocked;
     el("updatesPackage").disabled = blocked || packages.length === 0;
     el("updatesApply").disabled = blocked || !selected() || selected().compatible !== true;
     el("updatesResolve").hidden = !intent || Boolean(intent.jobId);
@@ -129,45 +166,100 @@ const AdminUpdates = (() => {
       : "Select a package to view its notes and compatibility.";
     renderControls();
   }
+  async function loadCatalog() {
+    clearPackages();
+    const data = await request("/check", postOptions(supervisorAvailable ? {includeSupervisor: true} : {}));
+    if (!Array.isArray(data.packages) || data.packages.some(item =>
+      !item || !["ui", "backend", "supervisor"].includes(item.type) || typeof item.version !== "string" ||
+      typeof item.checksum !== "string" || typeof item.compatible !== "boolean")) throw invalidResponse();
+    const pair = data.recommendation;
+    const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+    const validVersion = value => typeof value === "string" && value.length <= 64 && versionPattern.test(value);
+    const validChecksum = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+    if (pair != null && (!pair || pair.format !== 1 || !validVersion(pair.version) ||
+        !validChecksum(pair.checksum) || !pair.ui || !pair.backend ||
+        !validVersion(pair.ui.version) || !validVersion(pair.backend.version) ||
+        !validChecksum(pair.ui.checksum) || !validChecksum(pair.backend.checksum))) throw invalidResponse();
+    if (data.invalidPairCount !== undefined && (!Number.isInteger(data.invalidPairCount) || data.invalidPairCount < 0)) throw invalidResponse();
+    packages = pair ? [{...pair, type: "pair", compatible: true}, ...data.packages] : data.packages;
+    packages.forEach((item, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = `${kindLabel(item.type)} — ${item.version}${item.compatible ? "" : " (incompatible)"}`;
+      el("updatesPackage").appendChild(option);
+    });
+    if (pair) {
+      el("updatesPackage").value = "0";
+      describeSelection();
+    }
+    return {pair: pair ? packages[0] : null, data};
+  }
   async function check() {
     if (el("updatesCheck").disabled) return;
     busy = true;
-    clearPackages();
+    plan = null;
     renderControls();
     message("Checking packages…");
     try {
-      const data = await request("/check", postOptions({}));
-      if (!Array.isArray(data.packages) || data.packages.some(item =>
-        !item || !["ui", "backend"].includes(item.type) || typeof item.version !== "string" ||
-        typeof item.checksum !== "string" || typeof item.compatible !== "boolean")) throw invalidResponse();
-      const pair = data.recommendation;
-      const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-      const validVersion = value => typeof value === "string" && value.length <= 64 && versionPattern.test(value);
-      const validChecksum = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-      if (pair != null && (!pair || pair.format !== 1 || !validVersion(pair.version) ||
-          !validChecksum(pair.checksum) || !pair.ui || !pair.backend ||
-          !validVersion(pair.ui.version) || !validVersion(pair.backend.version) ||
-          !validChecksum(pair.ui.checksum) || !validChecksum(pair.backend.checksum))) throw invalidResponse();
-        if (data.invalidPairCount !== undefined && (!Number.isInteger(data.invalidPairCount) || data.invalidPairCount < 0)) throw invalidResponse();
-      packages = pair ? [{...pair, type: "pair", compatible: true}, ...data.packages] : data.packages;
-      packages.forEach((item, index) => {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = `${kindLabel(item.type)} — ${item.version}${item.compatible ? "" : " (incompatible)"}`;
-        el("updatesPackage").appendChild(option);
-      });
+      const {pair, data} = await loadCatalog();
       if (pair) {
-        el("updatesPackage").value = "0";
-        describeSelection();
         message(data.invalidPairCount ? "A newer release is invalid or incompatible. Latest compatible release ready to review." :
           "Latest compatible release ready to review.");
       } else {
-        message(data.invalidPairCount ? "A release is invalid or incompatible. No newer compatible release found." :
-          "recommendation" in data ? "No newer compatible release found." :
-          packages.length ? "Select a package to review." : "No packages found.");
+        message(data.invalidPairCount ? "A release is invalid or incompatible. Review available packages." :
+          packages.length ? "Select a package to review." :
+          "recommendation" in data ? "No newer compatible release found." : "No packages found.");
       }
     } catch (error) { showError(error); }
     finally { busy = false; renderControls(); }
+  }
+  async function updateAll() {
+    if (el("updatesAll").disabled) return;
+    busy = true;
+    plan = null;
+    renderControls();
+    message("Checking for updates…");
+    try {
+      const {pair} = await loadCatalog();
+      const first = nextStep(pair, []);
+      if (!first) {
+        message("Everything is up to date.");
+        return;
+      }
+      plan = first.type === "supervisor" && pair ? [first, pair] : [first];
+      el("updatesConfirmText").textContent = `Install ${plan.map(describe).join(", then ")}?`;
+      dialogOpener = "updatesAll";
+      el("updatesDialog").showModal();
+      el("updatesCancel").focus();
+      message("Review the update plan.");
+    } catch (error) { showError(error); }
+    finally { busy = false; renderControls(); }
+  }
+  async function continueAuto(finished) {
+    const auto = readAuto();
+    if (!auto) return;
+    if (!finished || finished.state !== "succeeded") {
+      saveAuto(null);
+      message(`Update stopped: ${kindLabel(finished && finished.type)} ${finished && finished.version || ""} ended as ${finished && finished.state || "unknown"}. Remaining steps were not started.`);
+      return;
+    }
+    busy = true;
+    renderControls();
+    message("Checking for the next update…");
+    try {
+      const {pair} = await loadCatalog();
+      const item = nextStep(pair, auto.done);
+      busy = false;
+      if (!item) {
+        saveAuto(null);
+        message("All updates installed.");
+        return;
+      }
+      await start(item, auto);
+    } catch (error) {
+      saveAuto(null);
+      showError(error);
+    } finally { busy = false; renderControls(); }
   }
 
   function stopPolling() {
@@ -198,6 +290,7 @@ const AdminUpdates = (() => {
           saveIntent(null);
           message("Update finished. Refreshing actual versions…");
           await refreshStatus(false);
+          await continueAuto(data.job);
           return;
         }
         message("Update in progress. The application may temporarily restart.");
@@ -222,11 +315,14 @@ const AdminUpdates = (() => {
     if (typeof data.available !== "boolean" || typeof data.csrfToken !== "string" ||
         !("active" in data) || !("previous" in data) || !("currentJob" in data) || !("lastJob" in data)) throw invalidResponse();
     available = data.available;
+    supervisorAvailable = data.supervisorUpdateAvailable === true;
+    supervisorVersion = typeof data.supervisorVersion === "string" ? data.supervisorVersion : "";
     token = data.csrfToken;
     el("updatesSignIn").hidden = true;
     el("updatesShare").value = typeof data.share === "string" ? data.share : "";
     el("updatesShareCopy").disabled = !el("updatesShare").value;
-    el("updatesActive").textContent = tuple(data.active);
+    el("updatesActive").textContent = tuple(data.active) + ("supervisorVersion" in data
+      ? ` · Supervisor: ${data.supervisorVersion || "Unknown"}` : "");
     el("updatesPrevious").textContent = tuple(data.previous);
     const observed = data.currentJob || data.lastJob;
     renderJob(observed);
@@ -247,6 +343,8 @@ const AdminUpdates = (() => {
     stopPolling();
     attempts = 0;
     intent = readIntent();
+    if (!intent) saveAuto(null);
+    plan = null;
     available = false;
     token = "";
     el("updatesShare").value = "";
@@ -254,7 +352,10 @@ const AdminUpdates = (() => {
     clearPackages();
     renderControls();
     message("Loading update status…");
-    try { await refreshStatus(true); }
+    try {
+      await refreshStatus(true);
+      if (!intent && readAuto() && job && terminal.has(job.state)) await continueAuto(job);
+    }
     catch (error) {
       showError(error);
       if (intent && (error.kind === "network" || error.kind === "unavailable")) {
@@ -267,6 +368,8 @@ const AdminUpdates = (() => {
   function review() {
     const item = selected();
     if (el("updatesApply").disabled || !item) return;
+    plan = null;
+    dialogOpener = "updatesApply";
     el("updatesConfirmText").textContent = item.type === "pair"
       ? `Install release ${item.version} (UI ${item.ui.version}, Backend ${item.backend.version})?`
       : `Install ${kindLabel(item.type)} version ${item.version}?`;
@@ -274,9 +377,28 @@ const AdminUpdates = (() => {
     el("updatesCancel").focus();
   }
   async function apply() {
+    if (busy) return;
+    if (plan) {
+      const auto = {done: []};
+      if (!saveAuto(auto)) {
+        message("Cannot save update recovery information. Update was not submitted.");
+        return;
+      }
+      const item = plan[0];
+      plan = null;
+      el("updatesDialog").close();
+      await start(item, auto);
+      return;
+    }
     const item = selected();
-    if (!item || el("updatesApply").disabled || busy) return;
+    if (!item || el("updatesApply").disabled) return;
+    saveAuto(null);
+    el("updatesDialog").close();
+    await start(item, null);
+  }
+  async function start(item, auto) {
     if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== "function") {
+      saveAuto(null);
       message("Secure update submission is unavailable in this browser.");
       return;
     }
@@ -287,11 +409,15 @@ const AdminUpdates = (() => {
     const key = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     const pending = {idempotencyKey: key, type: item.type, version: item.version, checksum: item.checksum};
     if (!saveIntent(pending)) {
+      saveAuto(null);
       message("Cannot save update recovery information. Update was not submitted.");
       return;
     }
+    if (auto) {
+      auto.done.push(stepId(item));
+      saveAuto(auto);
+    }
     busy = true;
-    el("updatesDialog").close();
     await submit(pending, false);
   }
   async function submit(pending, retry) {
@@ -306,7 +432,10 @@ const AdminUpdates = (() => {
       attempts = 0;
       schedulePoll(true);
     } catch (error) {
-      if (!retry && (error.kind === "http" || error.kind === "auth")) saveIntent(null);
+      if (!retry && (error.kind === "http" || error.kind === "auth")) {
+        saveIntent(null);
+        saveAuto(null);
+      }
       if (error.kind === "network" || error.kind === "unavailable" || error.kind === "response") {
         message("Update submission outcome is uncertain. Reconnecting; it will not be resubmitted.");
         attempts = 0;
@@ -326,17 +455,19 @@ const AdminUpdates = (() => {
       }
     });
     el("updatesCheck").addEventListener("click", check);
+    el("updatesAll").addEventListener("click", updateAll);
     el("updatesPackage").addEventListener("change", describeSelection);
     el("updatesApply").addEventListener("click", review);
     el("updatesConfirm").addEventListener("click", apply);
-    el("updatesCancel").addEventListener("click", () => el("updatesDialog").close());
+    el("updatesCancel").addEventListener("click", () => { plan = null; el("updatesDialog").close(); });
     el("updatesDialog").addEventListener("keydown", event => {
       if (event.key === "Escape") {
         event.preventDefault();
+        plan = null;
         el("updatesDialog").close();
       }
     });
-    el("updatesDialog").addEventListener("close", () => el("updatesApply").focus());
+    el("updatesDialog").addEventListener("close", () => el(dialogOpener).focus());
     el("updatesResolve").addEventListener("click", () => {
       if (el("updatesResolve").disabled) return;
       el("updatesResolveDialog").showModal();

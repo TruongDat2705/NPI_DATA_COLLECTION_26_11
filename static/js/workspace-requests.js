@@ -38,10 +38,10 @@ function filterWorkspaceRequests(groups, filters = {}) {
   });
 }
 
-function workspaceSummary(groups, selected = "", handler = "openWorkspaceFilter") {
+function workspaceSummary(groups, selected = "", handler = "openWorkspaceFilter", compact = false) {
   const counts = workspaceCounts(groups);
   const labels = {active: "Active requests", review: "Awaiting review", overdue: "Overdue", approved: "Approved"};
-  return `<section class="workspace-stats" aria-label="Visible request summary">${Object.entries(counts).map(([filter, count]) =>
+  return `<section class="workspace-stats${compact ? " workspace-stats-compact" : ""}" aria-label="${compact ? "Quick filters" : "Visible request summary"}">${Object.entries(counts).map(([filter, count]) =>
     `<button type="button" class="workspace-stat" data-filter="${filter}" aria-pressed="${selected === filter}"
       onclick="${handler}(${J(filter)})"><span>${labels[filter]}</span><strong>${count}</strong></button>`
   ).join("")}</section>`;

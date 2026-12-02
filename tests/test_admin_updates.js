@@ -11,7 +11,7 @@ function setup(responses, initialStorage = {}) {
     "updatesJob", "updatesCheck", "updatesPackage", "updatesDetails", "updatesApply",
     "updatesDialog", "updatesConfirmText", "updatesConfirm", "updatesCancel",
     "updatesResolve", "updatesResolveDialog", "updatesResolveCancel", "updatesResolveConfirm",
-    "updatesShare", "updatesShareCopy"];
+    "updatesShare", "updatesShareCopy", "updatesAll"];
   const elements = {};
   class Element {
     constructor(id) { this.id = id; this.textContent = ""; this.hidden = false; this.disabled = false; this.value = ""; this.children = []; this.listeners = {}; }
@@ -53,6 +53,32 @@ function setup(responses, initialStorage = {}) {
 
 const status = {available: true, active: {ui: "1", backend: "2"}, previous: null, currentJob: null, lastJob: null, csrfToken: "csrf"};
 const packageData = {type: "ui", version: "<img src=x onerror=alert(1)>", checksum: "sha", notes: "<script>bad</script>", compatible: true, reason: ""};
+
+test("supervisor package requires selection and confirmation", async () => {
+  const supervisor = {type: "supervisor", version: "1.0.1", checksum: "a".repeat(64),
+    compatible: true, notes: "Fixture", reason: ""};
+  const app = setup([{body: {...status, supervisorUpdateAvailable: true}}, {body: {packages: [supervisor], recommendation: null}},
+    {status: 202, body: {jobId: "job", job: {id: "job", type: "supervisor", version: "1.0.1", state: "queued"}}}]);
+  await app.updates.open();
+  await app.elements.updatesCheck.fire("click");
+  assert.equal(JSON.parse(app.calls[1].options.body).includeSupervisor, true);
+  assert.match(app.elements.updatesMessage.textContent, /select a package/i);
+  assert.match(app.elements.updatesPackage.children[1].textContent, /Supervisor/);
+  app.elements.updatesPackage.value = "0";
+  await app.elements.updatesPackage.fire("change");
+  await app.elements.updatesApply.fire("click");
+  assert.match(app.elements.updatesConfirmText.textContent, /Supervisor.*1\.0\.1/);
+  assert.equal(app.calls.length, 2);
+  await app.elements.updatesConfirm.fire("click");
+  assert.equal(JSON.parse(app.calls[2].options.body).type, "supervisor");
+  assert.match(app.elements.updatesJob.textContent, /Supervisor/);
+});
+
+test("shows the verified supervisor version when reported", async () => {
+  const app = setup([{body: {...status, supervisorVersion: "1.0.1"}}]);
+  await app.updates.open();
+  assert.match(app.elements.updatesActive.textContent, /Supervisor: 1\.0\.1/);
+});
 
 test("shows and copies the supervisor's actual release share", async () => {
   const share = "\\\\Saigon\\osv\\Operations\\public_folder\\TRINH_CAO\\SharedApps\\NPI_DATA_COLLECTION\\releases";
@@ -283,4 +309,58 @@ test("Escape cancels the update confirmation and restores focus without submitti
   assert.equal(app.elements.updatesDialog.open, false);
   assert.equal(app.elements.updatesApply.focused, true);
   assert.equal(app.calls.filter(call => call.url.endsWith("/apply")).length, 0);
+});
+
+const sum = "a".repeat(64);
+const nextPair = {format: 1, version: "1.1.5", checksum: sum,
+  ui: {version: "1.1.5", checksum: sum}, backend: {version: "1.1.5", checksum: sum}};
+const nextSupervisor = {type: "supervisor", version: "1.0.1", checksum: sum, compatible: true, notes: "", reason: ""};
+const supervised = {...status, supervisorUpdateAvailable: true, supervisorVersion: "1.0.0"};
+
+test("Update all installs the supervisor, then the release, after one confirmation", async () => {
+  const first = {id: "j1", type: "supervisor", version: "1.0.1", state: "running"};
+  const app = setup([
+    {body: supervised},
+    {body: {packages: [nextSupervisor], recommendation: nextPair}},
+    {status: 202, body: {jobId: "j1", job: first}},
+    {body: {job: {...first, state: "succeeded"}}},
+    {body: {...supervised, supervisorVersion: "1.0.1", lastJob: {...first, state: "succeeded"}}},
+    {body: {packages: [nextSupervisor], recommendation: nextPair}},
+    {status: 202, body: {jobId: "j2", job: {id: "j2", type: "pair", version: "1.1.5", state: "running"}}},
+  ]);
+  await app.updates.open();
+  await app.elements.updatesAll.fire("click");
+  assert.match(app.elements.updatesConfirmText.textContent, /Supervisor 1\.0\.1, then release 1\.1\.5/);
+  await app.elements.updatesConfirm.fire("click");
+  await app.tick();
+  const applied = app.calls.filter(call => call.url.endsWith("/apply")).map(call => JSON.parse(call.options.body));
+  assert.deepEqual(applied.map(item => item.type), ["supervisor", "pair"]);
+  assert.notEqual(applied[0].idempotencyKey, undefined);
+  assert.match(app.elements.updatesJob.textContent, /Release 1\.1\.5/);
+});
+
+test("Update all stops when a step does not succeed", async () => {
+  const first = {id: "j1", type: "supervisor", version: "1.0.1", state: "running"};
+  const app = setup([
+    {body: supervised},
+    {body: {packages: [nextSupervisor], recommendation: nextPair}},
+    {status: 202, body: {jobId: "j1", job: first}},
+    {body: {job: {...first, state: "rolled_back"}}},
+    {body: {...supervised, lastJob: {...first, state: "rolled_back"}}},
+  ]);
+  await app.updates.open();
+  await app.elements.updatesAll.fire("click");
+  await app.elements.updatesConfirm.fire("click");
+  await app.tick();
+  assert.equal(app.calls.filter(call => call.url.endsWith("/apply")).length, 1);
+  assert.match(app.elements.updatesMessage.textContent, /stopped/i);
+  assert.equal(app.storage.size, 0);
+});
+
+test("Update all reports when nothing is newer and does not open the dialog", async () => {
+  const app = setup([{body: supervised}, {body: {packages: [{...nextSupervisor, version: "1.0.0"}], recommendation: null}}]);
+  await app.updates.open();
+  await app.elements.updatesAll.fire("click");
+  assert.match(app.elements.updatesMessage.textContent, /up to date/i);
+  assert.notEqual(app.elements.updatesDialog.open, true);
 });

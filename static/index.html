@@ -78,7 +78,7 @@
   </details>
 </dialog>
 <main id="workspaceContent" tabindex="-1"><section id="dashboard"><div class="panel"><div id="roleDashboard"></div></div></section>
-<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" placeholder="Product Code or Name" aria-label="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button onclick="reqSearch()">Search</button></div><div id="ro"></div></div></section>
+<section id="requirement" class="hide"><div class="panel requirement-panel"><div class="workspace-section-heading requirement-heading"><div><h2>Data Requirements</h2><p class="muted">Look up the processes and data each product requires.</p></div></div><div class="controls requirement-search"><div class="requirement-search-box"><input id="rq" placeholder="Product Code or Name" aria-label="Product Code or Name" autocomplete="off" oninput="loadRequirementSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();reqSearch()}"><div id="requirementSuggestions" class="requirement-suggestions hide"></div></div><button class="primary" onclick="reqSearch()">Search</button></div><div id="ro"><div class="empty requirement-empty" role="status">Search by product code or name to view its data requirements.</div></div></div></section>
 <section id="workflow" class="hide"><div class="panel"><div class="sub" id="roleNav"></div><div id="work"></div></div></section>
 </main></div>
 <script src="/static/js/csrf.js"></script>

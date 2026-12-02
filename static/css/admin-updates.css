@@ -1,5 +1,6 @@
 .updates-console h2 { margin: 0; font-size: 1.1rem; }
 .updates-console .toolbar p { margin: .25rem 0 0; }
+.updates-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .updates-console p, .updates-console dd { overflow-wrap: anywhere; }
 .updates-share { display: grid; gap: .5rem; margin: 1rem 0; font-weight: 700; }
 .updates-share span { display: flex; gap: .5rem; }

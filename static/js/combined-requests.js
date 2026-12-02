@@ -507,7 +507,7 @@ async function listRequestGroups(
         <section class="request-history-browser" aria-label="Request history">
           <div class="workspace-section-heading"><div><h2>Requests</h2><p class="muted">Search, open and update collection work.</p></div>
             <button type="button" onclick="listRequestGroups(${J(status)}, findRequestListButton(${J(status)}), false, requestHistorySelectedId, true)">Refresh</button></div>
-          <div id="requestHistoryStats">${workspaceSummary(groups, savedFilters.quick, "filterRequestHistoryQuick")}</div>
+          <div id="requestHistoryStats">${workspaceSummary(groups, savedFilters.quick, "filterRequestHistoryQuick", true)}</div>
           <div class="request-history-filters">
         <label>
           Search request ID or name, product, lot or operator
@@ -621,7 +621,7 @@ async function listRequestGroups(
     };
     workspaceQuickFilterHandler = filter => {
       quickFilter = quickFilter === filter ? "" : filter;
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick");
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick", true);
       renderGroups();
     };
     workspaceReplaceRequest = group => {
@@ -629,7 +629,7 @@ async function listRequestGroups(
       const updated = {...group, approved_process_count: group.processes.filter(process => process.status === "APPROVED").length};
       groups = groups.map(item => String(item.group_id) === String(group.group_id) ? {...item, ...updated} : item);
       if (status) groups = groups.filter(item => item.status === status);
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick");
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick", true);
       renderGroups();
       if (scroll) {
         const table = work.querySelector(".request-history-table-wrap");
@@ -647,7 +647,7 @@ async function listRequestGroups(
       statusInput.value = "";
       sortInput.value = "due";
       quickFilter = "";
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, "", "filterRequestHistoryQuick");
+      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, "", "filterRequestHistoryQuick", true);
       renderGroups();
       filterInputs[0].focus();
     });

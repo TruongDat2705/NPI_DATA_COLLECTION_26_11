@@ -9,7 +9,7 @@ function roleBreakdown(title, values) {
     ? `<p class="muted">${total} total</p>${entries.map(([label, value]) =>
       `<div class="workspace-bar"><span>${E(label.replaceAll("_", " "))}</span><strong>${Number(value)}</strong>
         <progress max="${total}" value="${Number(value)}" aria-label="${E(label)}: ${Number(value)} of ${total}"></progress></div>`).join("")}`
-    : '<div class="empty">No data</div>'}</section>`;
+    : '<p class="muted workspace-breakdown-empty">No data yet.</p>'}</section>`;
 }
 
 function dashboardQuickActions() {
@@ -18,7 +18,6 @@ function dashboardQuickActions() {
       title: "Manage the request queue",
       actions: [
         ["requests", "Open request history"],
-        ["users", "Admin Console"],
         ["export-report", "Export request report"],
       ],
     },
@@ -252,6 +251,8 @@ function renderRoleNav(initialAction = "") {
     requestId: null,
     productCode: "",
   };
+  // Admins have a single request view, so its tab would only add noise.
+  roleNav.hidden = role === "admin";
   if (role === "admin") {
     roleNav.innerHTML = `<button class="on" data-view="request-list" data-status="" data-count-for="TOTAL" onclick="listRequestGroups('',this,true)">Request History <span class="count-badge" hidden>0</span></button>`;
     refreshWorkflowTabCounts();

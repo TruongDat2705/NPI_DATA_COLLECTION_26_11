@@ -1462,6 +1462,19 @@ body.workspace-app:has(#mainNavigation) .workspace-skip{position:fixed;top:-100p
 body.workspace-app:has(#mainNavigation) .workspace-skip:focus{top:8px}
 body.workspace-app:has(#mainNavigation) :focus-visible{outline:2px solid var(--npi-chart-blue);outline-offset:3px}
 body.workspace-app:has(#mainNavigation) [hidden],body.workspace-app:has(#mainNavigation) .hide{display:none!important}
+body.workspace-app:has(#mainNavigation) .top #profileButton,body.workspace-app:has(#mainNavigation) .top #notificationButton{border-color:transparent;background:transparent;color:var(--npi-ink);font-weight:600}
+body.workspace-app:has(#mainNavigation) .top #profileButton:hover,body.workspace-app:has(#mainNavigation) .top #notificationButton:hover,body.workspace-app:has(#mainNavigation) .top #notificationButton[aria-expanded="true"]{border-color:var(--npi-line);background:var(--npi-surface-raised);color:var(--npi-ink)}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact .workspace-stat{flex-direction:row;align-items:center;gap:8px;min-height:32px;padding:5px 12px;border-radius:999px;font-size:12px}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact .workspace-stat strong{font-size:13px;color:var(--npi-ink)}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact .workspace-stat:hover{border-color:var(--npi-brand-line);background:var(--npi-surface-raised)}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact .workspace-stat[aria-pressed="true"]{border-color:var(--npi-brand);background:var(--npi-brand);box-shadow:none;color:var(--npi-surface)}
+body.workspace-app:has(#mainNavigation) .workspace-stats-compact .workspace-stat[aria-pressed="true"] strong{color:var(--npi-surface)}
+body.workspace-app:has(#mainNavigation) .workspace-breakdown-empty{margin:4px 0 0;font-size:13px}
+body.workspace-app:has(#mainNavigation) #workspaceContent .empty{border:1px dashed var(--npi-line-strong);border-radius:8px;background:var(--npi-surface);color:var(--npi-muted)}
+body.workspace-app:has(#mainNavigation) #workspaceContent>#requirement>.requirement-panel{align-content:start;min-height:0;padding:16px;background:var(--npi-surface);border:1px solid var(--npi-line);border-radius:10px}
+body.workspace-app:has(#mainNavigation) .requirement-heading,body.workspace-app:has(#mainNavigation) #ro>:is(p,h3,.controls,.system-message,.empty){grid-column:1/-1}
+body.workspace-app:has(#mainNavigation) .requirement-heading{margin-bottom:4px}
 @media(max-width:1000px){
   body.workspace-app:has(#mainNavigation) .page{grid-template-columns:170px minmax(0,1fr)}
   #workspaceContent{padding:16px}
