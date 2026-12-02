@@ -1,37 +1,43 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-01**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-02**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.3**; smoke pair trên SMB đã xác minh |
-| Backend mới nhất đã tạo & publish | **1.1.3**; smoke pair trên SMB đã xác minh |
+| UI mới nhất đã tạo & publish | **1.1.4**; pair trên SMB đã kiểm tra catalog |
+| Backend mới nhất đã tạo & publish | **1.1.4**; pair trên SMB đã kiểm tra catalog |
+| SHA-256 UI `1.1.4` | `ef957ab2e832545f255d71b9ed57fe50a85520c7608160ee5430ee4a578a977f` |
+| SHA-256 Backend `1.1.4` | `0617c450530f6b5363bd7b048085565d292055af3a41e96b50f3971bed19553a` |
 | SHA-256 UI `1.1.3` | `5d81bb6e18938abd1f142c855ea17bd059c5b8c50a633c2c9566d5d6a6574511` |
 | SHA-256 Backend `1.1.3` | `13042854d876658d82461983e5468a1e4065a67aa6a7ce7c88747354598de68e` |
 | Gói nâng cấp cặp offline `1.1.1 -> 1.1.2` | `NPI-pair-upgrade-v1.1.1.zip`, SHA-256 `91907d324ecfc774316c503c48aa3752541cc8827f39f21b327dc8b04319252a` |
-| Host Manager | `1.0.3`, checksum fix tại `host-tools/NPI-host-manager-v1.0.3.zip`; SHA-256 `6f0459087c6a213734e00082c575480aa7134497ff3a5a4194cef8a5279e3e2e` |
+| Host Manager | `1.0.4` đã publish `host-tools/NPI-host-manager-v1.0.4.zip`; SHA-256 `acb15ac1e9f18e7f6ae197f9b8b1fa2fc50ee2f0f41ab3b292eb9c591a71af7a` |
+| Controller bootstrap | `1.0.0` đã publish `host-tools/NPI-supervisor-controller-v1.0.0.zip`; SHA-256 `b6871e3fdcd8ba886dc587ee10104c121fc49061aea68d2f4fe7831b6b1896e6` |
+| Supervisor smoke | `1.0.1` đã publish `releases/NPI-supervisor-v1.0.1.zip`; SHA-256 `dd8996ed25b5bc6cfbb431f5e651457904ceb77cf12d20b84429a6f6793e4288` |
+| Host Manager 1.0.4 EXE | SHA-256 `14ff5d11e77ce1de247f66a0ed68246c11752d44e430551bdfe1bca919c39a0a`; operator báo thao tác hoàn tất, version chưa kiểm tra độc lập |
+| Host Manager 1.0.5 | EXE thêm log bền vững đã build local; SHA-256 `ed0f8e642638935df27748d5d1419c16c230298f8b5553b0380e4205a30b539f`; chưa publish hoặc cài host |
 | Baseline nhúng trong Host Manager | UI/Backend `1.1.2`; SHA-256 `ee9bf740ef8ec716518f30b24d39c951e9032130ef7d1a2f34946242e9c9c238` |
 | Host Manager 1.0.3 EXE | SHA-256 `52534d4fb6deddea0623b0211c2cdc51684fc7efacf9e75177ba882f1fb7ee4c` |
-| Phát hành | Cặp `1.1.3` và Host Manager `1.0.3` đã có trên SMB; ZIP/hash/catalog đọc lại thành công |
-| Host | Operator xác nhận Host Manager đang chạy UI `1.1.2` / Backend `1.1.2`; chưa xác nhận web smoke update `1.1.3` |
-| Cài đặt và rollback | [Host Manager 1.0.2](HOST_MANAGER_1_0_2.md); thay EXE lỗi resource bằng [1.0.3](HOST_MANAGER_1_0_3.md) |
+| Phát hành | Cặp `1.1.4`, controller `1.0.0`, supervisor `1.0.1` và Manager `1.0.4` đã publish; ZIP/hash/catalog đọc lại thành công |
+| Host | Health endpoint xác nhận UI `1.1.4` / Backend `1.1.4` ngày 2026-12-02; version Manager, controller và supervisor chưa được kiểm tra độc lập |
+| Cài đặt và rollback | [Supervisor web release 1.1.4](SUPERVISOR_WEB_RELEASE_114.md) |
 
 ## Trạng thái host
 
 Operator cung cấp ảnh Host Manager báo **Running, UI 1.1.2 / Backend 1.1.2**
-sau khi chuẩn bị host. Trạng thái ban đầu `1.1.1 / 1.1.1` cũng được xác minh
-từ supervisor state và manifest; các hash tooling khớp gói đã phát hành.
+sau khi chuẩn bị host. Ngày 2026-12-02, health endpoint host sau cập nhật báo
+UI/Backend `1.1.4`; người vận hành báo thao tác hoàn tất không thấy lỗi.
+Health endpoint không xác nhận version Manager, controller hay supervisor.
 
 SMB mặc định mới: `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`.
-Agent đã đọc được share sau khi VS Code được reload. Catalog thật đề xuất
-`1.1.3 / 1.1.3`, không có pair descriptor lỗi.
-Các ZIP UI/Backend và updater cũ đã được dọn khỏi catalog SMB; giữ lại cặp
-`1.1.3 / 1.1.3` và fresh-host installer. Local `release/` cũng đã bỏ các gói
-UI/Backend/pair/Host Manager cũ; chỉ giữ baseline tooling cần cho reproducible
-build và test, không được catalog trên host quét.
+Agent đọc lại share ngày 2026-12-02: catalog giả lập active `1.1.3` đề xuất
+`1.1.4 / 1.1.4`, không có pair descriptor lỗi. Đây không phải xác nhận đã cài.
+Trước ngày 2026-12-02, catalog đã được dọn để giữ cặp `1.1.3 / 1.1.3` và
+fresh-host installer. Các gói `1.1.4` và supervisor `1.0.1` hiện được publish
+thêm; bản cũ không bị ghi đè.
 
 Git `origin/main` đã fast-forward tới `90f3476` (sync security/workflow 1.1.1).
 Revision manifest `483ab42` không tồn tại như Git object riêng, nhưng đã so
@@ -43,6 +49,9 @@ vẫn local và chưa commit.
 
 | Ngày | UI / Backend | Nội dung | Tình trạng ghi nhận |
 |---|---|---|---|
+| 2026-12-02 | UI/Backend `1.1.6`, Supervisor `1.0.1` | Cùng source 1.1.5 + lệnh publish/cài một chạm (`publish_release.bat`, `install_latest.bat`) | Đã publish và cài qua `--install`; health host xác nhận UI/Backend `1.1.6`, status báo Supervisor `1.0.1`. UI SHA-256 `99bbd676d5714c5e8c0b57da49b3a440d275d81ff398ec54c9d12c005d42fb62`, Backend `ff8ae930de8a86690ed617f58fdc82264530ac126afcecbc47c4113560d398ef` |
+| 2026-12-02 | UI/Backend `1.1.5` | Tinh chỉnh giao diện: bỏ KPI/nút trùng, quick filter gọn trên Requests, empty state nhẹ hơn, tiêu đề và hướng dẫn cho Data Requirements, nút header dạng ghost; nút **Update all** trong Admin → Updates; lệnh `publish_release.bat` | Đã publish SMB bằng `publish_release.py` (JS 64 pass, Python 296 OK); UI SHA-256 `7231e8e0cb6e007e276a6d8882a1b3b16a84e660997145592db717a857910a94`, Backend `a51eed9b59496db35a78c0a93f0e4e65f75f5a72133c14c9a27dcb1e73fd03db`; chưa cài host |
+| 2026-12-02 | UI/Backend `1.1.4`, Supervisor `1.0.1`, Manager `1.0.4` | Cập nhật supervisor qua web; controller bootstrap một lần | Đã publish; health host xác nhận cặp `1.1.4`, các thành phần host chưa kiểm tra version độc lập |
 | 2026-12-01 | 1.1.3 / 1.1.3 | Smoke test cập nhật cặp qua web; không đổi hành vi nghiệp vụ so với baseline | Đã publish SMB mới, checksum/catalog xác minh; chờ operator test |
 | 2026-12-01 | Host Manager 1.0.3 | Sửa tên WPF checksum resource trong Prepare host | Đã publish `host-tools`; thay EXE, không Prepare lại |
 | 2026-12-01 | 1.1.2 / 1.1.2 | Tích hợp cập nhật cặp từ mã 1.1.1; backup security DB | Operator xác nhận host đang chạy |

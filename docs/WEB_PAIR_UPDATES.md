@@ -1,8 +1,8 @@
 # Cập nhật cặp UI/Backend qua web
 
-Host đã được operator xác nhận chạy UI 1.1.2 / Backend 1.1.2 sau khi cài
-Host Manager. Cặp smoke UI 1.1.3 / Backend 1.1.3 hiện có trên SMB mới và đã
-được catalog kiểm tra; operator chưa xác nhận đã kích hoạt cặp smoke đó.
+Host đã được operator chuẩn bị tới UI/Backend 1.1.2; ngày 2026-12-02 health
+endpoint báo UI/Backend 1.1.4 sau khi operator thực hiện cập nhật.
+Chuẩn bị controller và cập nhật theo [hướng dẫn 1.1.4](SUPERVISOR_WEB_RELEASE_114.md).
 Tình trạng/version chi tiết ở [version tracking](VERSION_TRACKING.md).
 
 ## Cách hoạt động
@@ -23,8 +23,9 @@ checksum không chứng minh người phát hành.
 
 ## Host một lần và trạng thái hiện tại
 
-Host Manager 1.0.3 là EXE C# self-contained đã publish trong SMB `host-tools`.
-Host đã được chuẩn bị tới UI/Backend 1.1.2. Host Manager 1.0.2 có lỗi tra cứu
+Host Manager 1.0.4 và controller bootstrap đã publish trong SMB `host-tools`;
+version các thành phần này trên host chưa kiểm tra độc lập. Xem [hướng dẫn 1.1.4](SUPERVISOR_WEB_RELEASE_114.md).
+Host Manager 1.0.2 có lỗi tra cứu
 checksum khi bấm **Prepare host**; thay EXE bằng 1.0.3 theo
 [hướng dẫn sửa](HOST_MANAGER_1_0_3.md), dừng host trước khi thay và **không
 chạy Prepare lại** trên host đã ở 1.1.2.
@@ -42,6 +43,23 @@ update tiếp theo, không dùng rollback baseline này khi cặp active không 
 đúng baseline; cần review phương án khôi phục phù hợp.
 
 ## Quy trình developer cho các cặp tiếp theo
+
+**Cách nhanh (một lệnh):** chạy `publish_release.bat --notes "Mô tả thay đổi"`.
+Script chạy toàn bộ test JS/Python, lấy version mới nhất trên SMB và tăng
+patch, build UI/Backend tương thích hai chiều với cặp hiện tại, build thêm
+supervisor (khai báo cặp hiện tại và cặp mới) chỉ khi `host_supervisor.py`
+đã đổi, rồi copy lên SMB không ghi đè, đọc lại hash và publish pair cuối cùng.
+Dùng `--build-only` để build local không copy. Sau đó Admin mở Admin → Updates
+và bấm **Update all**: web tự cài supervisor mới (nếu có), rồi cặp UI/Backend;
+bước sau chỉ chạy khi bước trước `succeeded`.
+
+**Publish và cài luôn (không cần mở web):** `publish_release.bat --install --notes "..."`
+hỏi username/mật khẩu Admin (chỉ giữ trong bộ nhớ), publish như trên rồi gọi
+Admin API của host (`--host-url`, mặc định `http://10.240.31.112:9172`) theo đúng
+thứ tự Update all và chờ từng job. `--install-only` chỉ cài bản mới nhất đã
+publish. Submission không rõ kết quả không bao giờ được gửi lại tự động.
+
+Quy trình thủ công tương đương:
 
 1. Bắt đầu từ `main` đã fetch; kiểm tra `git status` và đọc commit/revision của
    host active trước khi thay code. Giữ các thay đổi local chưa commit; không
