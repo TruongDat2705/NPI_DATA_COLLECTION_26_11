@@ -22,7 +22,8 @@ from scripts.release_app import (
 UI_SUFFIXES = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg",
                ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf"}
 HOST_TOOLS = {"src/release_packages.py", "src/host_control.py", "src/web_update_engine.py",
-              "src/supervised_runtime.py", "src/update_maintenance.py"}
+              "src/supervised_runtime.py", "src/update_maintenance.py",
+              "src/supervisor_packages.py", "src/supervisor_state.py"}
 REQUIRED_FILES = {
     "ui": {"static/index.html", "static/admin.html", "static/login.html", "static/register.html"},
     "backend": {"server.py", "app/__init__.py", "src/database.py"},

@@ -1,8 +1,10 @@
 import io
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -11,6 +13,28 @@ SOURCE_BUNDLE = Path.home() / "Downloads" / "NPI-pair-upgrade-v1.1.1.zip"
 
 @unittest.skipUnless(SOURCE_BUNDLE.is_file(), "The supplied 1.1.1 bundle is required")
 class HostManager111Tests(unittest.TestCase):
+    def test_candidate_uses_the_original_reviewed_ui_after_workspace_changes(self):
+        from scripts.build_host_manager_111 import REVIEWED_UI_CONTROLLER, prepare_candidate_source
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            prepare_candidate_source(SOURCE_BUNDLE, source)
+            content = (source / "static/js/admin-updates.js").read_bytes()
+            self.assertEqual(hashlib.sha256(content).hexdigest(), REVIEWED_UI_CONTROLLER)
+
+    def test_candidate_refuses_modified_historical_ui_artifact(self):
+        import scripts.build_host_manager_111 as builder
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            controller = root / "static/js/admin-updates.js"
+            controller.parent.mkdir(parents=True)
+            controller.write_text("changed", encoding="utf-8")
+            package = root / "release/web-pair-v1.1.3/NPI-ui-v1.1.3.zip"
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"corrupt")
+            with patch.object(builder, "PROJECT", root):
+                with self.assertRaisesRegex(ValueError, "historical artifact required"):
+                    builder.reviewed_ui_controller()
+
     def test_candidate_preserves_all_111_files_except_reviewed_update_integration(self):
         from scripts.build_host_manager_111 import prepare_candidate_source
         with tempfile.TemporaryDirectory() as temporary:

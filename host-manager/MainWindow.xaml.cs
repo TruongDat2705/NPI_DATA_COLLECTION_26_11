@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     private readonly string settingsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NPI Host Manager");
+    private readonly HostActivityLog activityLog;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly Forms.NotifyIcon tray;
     private HostService? host;
@@ -28,10 +29,13 @@ public partial class MainWindow : Window
     private bool polling;
     private bool exiting;
     private bool jobRunning;
+    private bool logFailureNotified;
+    private bool connectionLost;
 
     public MainWindow()
     {
         InitializeComponent();
+        activityLog = new HostActivityLog(Path.Combine(settingsDirectory, "logs"));
         SourceInitialized += (_, _) =>
         {
             var enabled = 1;
@@ -58,6 +62,7 @@ public partial class MainWindow : Window
         timer.Tick += async (_, _) => await PollAsync();
         timer.Start();
         SetControls();
+        RecordActivity(HostActivityEvent.ManagerStarted);
     }
 
     private async void WindowLoaded(object sender, RoutedEventArgs args)
@@ -78,7 +83,7 @@ public partial class MainWindow : Window
             else if (Environment.GetCommandLineArgs().Contains("--background"))
                 Log("Select the existing host folder to continue.");
         }
-        catch (Exception error) { Log(error.Message); }
+        catch (Exception error) { RecordActivity(HostActivityEvent.OperationFailed, HostActivityOperation.LoadSettings, error); Log(error.Message); }
         SetControls();
     }
 
@@ -92,13 +97,14 @@ public partial class MainWindow : Window
             HostPath.Text = validation.Root;
             Log("Existing host folder selected.");
         }
-        catch (Exception error) { Log(error.Message); }
+        catch (Exception error) { RecordActivity(HostActivityEvent.OperationFailed, HostActivityOperation.SelectHost, error); Log(error.Message); }
         SetControls();
     }
 
     private async void PrepareClick(object sender, RoutedEventArgs args)
     {
         if (!Confirm("Prepare host", "Stop the existing host first. The reviewed tooling and UI/Backend baseline will be installed; existing data is preserved. Continue?")) return;
+        RecordActivity(HostActivityEvent.PrepareRequested);
         await RunBusyAsync(async () =>
         {
             var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/baseline.zip"));
@@ -115,15 +121,16 @@ public partial class MainWindow : Window
                 var hash = (await reader.ReadToEndAsync()).Split(' ', StringSplitOptions.RemoveEmptyEntries)[0].Trim();
                 await BaselineInstaller.InstallAsync(HostPath.Text, bundle, hash, Log);
                 SaveSettingsAndStartup();
+                RecordActivity(HostActivityEvent.PrepareSucceeded);
                 Log("Host preparation completed. Starting the supervisor.");
             }
             finally { if (File.Exists(bundle)) File.Delete(bundle); }
             await StartHostCoreAsync();
-        });
+        }, HostActivityOperation.Prepare);
     }
 
     private async void StartClick(object sender, RoutedEventArgs args) => await StartHostAsync();
-    private Task StartHostAsync() => RunBusyAsync(StartHostCoreAsync);
+    private Task StartHostAsync() => RunBusyAsync(StartHostCoreAsync, HostActivityOperation.Start);
 
     private async Task StartHostCoreAsync()
     {
@@ -134,7 +141,7 @@ public partial class MainWindow : Window
         if (!File.Exists(marker) || (!File.Exists(baseline) && !File.Exists(baseline111)))
             throw new InvalidOperationException("Prepare this host with the reviewed integration before starting it with Host Manager.");
         host?.Dispose();
-        host = new HostService(HostPath.Text);
+        host = new HostService(HostPath.Text, activityLog: activityLog);
         host.LogReceived += Log;
         candidate = null;
         Log("Starting supervisor...");
@@ -153,7 +160,7 @@ public partial class MainWindow : Window
             await host.StopAsync();
             candidate = null;
             Log("Host stopped.");
-        });
+        }, HostActivityOperation.Stop);
     }
 
     private async void CheckClick(object sender, RoutedEventArgs args)
@@ -171,7 +178,7 @@ public partial class MainWindow : Window
             }
             else { LatestVersion.Text = "No compatible update"; Log("No newer compatible release found."); }
             if (host.InvalidPairCount > 0) Log("A newer release is invalid or incompatible; check the release share.");
-        });
+        }, HostActivityOperation.CheckUpdates);
     }
 
     private async void UpdateClick(object sender, RoutedEventArgs args)
@@ -187,7 +194,7 @@ public partial class MainWindow : Window
             jobRunning = true;
             candidate = null;
             Log("Update submitted: " + result.GetProperty("jobId").GetString());
-        });
+        }, HostActivityOperation.SubmitUpdate);
     }
 
     private async void RetryClick(object sender, RoutedEventArgs args)
@@ -199,7 +206,7 @@ public partial class MainWindow : Window
             jobRunning = true;
             candidate = null;
             Log("Update accepted: " + result.GetProperty("jobId").GetString());
-        });
+        }, HostActivityOperation.RetryUpdate);
     }
 
     private async Task PollAsync()
@@ -209,6 +216,8 @@ public partial class MainWindow : Window
         try
         {
             var status = await host.StatusAsync();
+            if (connectionLost) RecordActivity(HostActivityEvent.HostConnectionRestored);
+            connectionLost = false;
             var ready = status.TryGetProperty("ready", out var value) && value.ValueKind == JsonValueKind.True;
             HostStatus.Text = ready ? "Running" : "Starting / restarting";
             StatusBadge.Text = ready ? "ONLINE" : "RECONNECTING";
@@ -220,17 +229,22 @@ public partial class MainWindow : Window
             if (job.ValueKind == JsonValueKind.Object)
                 Footer.Text = $"Update: {job.GetProperty("state").GetString()} - {job.GetProperty("message").GetString()}";
         }
-        catch (Exception error) { HostStatus.Text = "Unavailable"; StatusBadge.Text = "CHECK HOST"; Footer.Text = error.Message; }
+        catch (Exception error)
+        {
+            if (!connectionLost) RecordActivity(HostActivityEvent.HostConnectionLost, HostActivityOperation.PollStatus, error);
+            connectionLost = true;
+            HostStatus.Text = "Unavailable"; StatusBadge.Text = "CHECK HOST"; Footer.Text = error.Message;
+        }
         finally { polling = false; SetControls(); }
     }
 
-    private async Task RunBusyAsync(Func<Task> action)
+    private async Task RunBusyAsync(Func<Task> action, HostActivityOperation operation)
     {
         if (busy) return;
         busy = true;
         SetControls();
         try { await action(); }
-        catch (Exception error) { Log(error.Message); }
+        catch (Exception error) { RecordActivity(HostActivityEvent.OperationFailed, operation, error); Log(error.Message); }
         finally { busy = false; SetControls(); }
     }
 
@@ -275,7 +289,7 @@ public partial class MainWindow : Window
                 throw new InvalidDataException("Invalid host address.");
             Process.Start(new ProcessStartInfo($"http://{hostname}:{port}/") { UseShellExecute = true });
         }
-        catch (Exception error) { Log(error.Message); }
+        catch (Exception error) { RecordActivity(HostActivityEvent.OperationFailed, HostActivityOperation.OpenWebsite, error); Log(error.Message); }
     }
 
     private void Log(string message)
@@ -284,6 +298,18 @@ public partial class MainWindow : Window
         ActivityLog.AppendText($"{DateTime.Now:HH:mm:ss}  {message}{Environment.NewLine}");
         if (ActivityLog.Text.Length > 12000) ActivityLog.Text = ActivityLog.Text[^10000..];
         ActivityLog.ScrollToEnd();
+    }
+
+    private void RecordActivity(HostActivityEvent eventType, HostActivityOperation? operation = null,
+                                Exception? error = null)
+    {
+        if (activityLog.Write(eventType, operation: operation, error: error))
+            logFailureNotified = false;
+        else if (!logFailureNotified)
+        {
+            logFailureNotified = true;
+            Log("Unable to write the Host Manager activity log.");
+        }
     }
 
     private bool Confirm(string title, string message)
@@ -315,13 +341,14 @@ public partial class MainWindow : Window
             ShowWindow();
             if (!Confirm("Exit Host Manager", "Exit will stop the host after active requests finish. Continue?")) return;
             try { await host.StopAsync(); }
-            catch (Exception error) { Log(error.Message); return; }
+            catch (Exception error) { RecordActivity(HostActivityEvent.OperationFailed, HostActivityOperation.Stop, error); Log(error.Message); return; }
         }
         exiting = true;
         timer.Stop();
         tray.Visible = false;
         tray.Dispose();
         host?.Dispose();
+        RecordActivity(HostActivityEvent.ManagerExited);
         System.Windows.Application.Current.Shutdown();
     }
 }

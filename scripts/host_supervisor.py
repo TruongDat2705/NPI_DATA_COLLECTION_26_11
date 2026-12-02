@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
+import hmac
 import json
 import logging
 import os
@@ -24,8 +24,11 @@ if str(PROJECT) not in sys.path:
 from scripts.release_app import HASH_PATTERN, check_version, digest, local_path, validate_runtime
 from src.host_control import ControlServer, RELEASE_SHARE_TIMEOUT, request_at
 from src.release_packages import check_host_pair, read_typed_directory
+from src.supervisor_packages import read_supervisor_directory, validate_supervisor_compatibility
+from src.supervisor_state import State, now
 from src.web_update_engine import (backup_runtime, catalog, compose,
-                                   database_schema_digest, protect_path, stage, stage_pair)
+                                   database_schema_digest, protect_path, stage, stage_pair,
+                                   stage_supervisor)
 
 
 LEGACY_SHARE = r"\\10.240.32.42\osv\NPI\SharedData\NPI_DATA_COLLECTION\releases"
@@ -44,10 +47,6 @@ CHILD_BOOTSTRAP = (
 
 class UnsafeStopError(RuntimeError):
     pass
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 @contextmanager
@@ -71,45 +70,6 @@ def host_lock(runtime):
     finally:
         if safe_to_remove and path.is_file() and path.read_text(encoding="ascii") == token:
             path.unlink()
-
-
-class State:
-    def __init__(self, runtime):
-        self.directory = runtime / ".npi-supervisor"
-        if self.directory.exists() and (
-                self.directory.is_symlink()
-                or getattr(self.directory.lstat(), "st_file_attributes", 0) & 0x400
-                or self.directory.resolve() != self.directory):
-            raise ValueError("Supervisor state cannot be a link or junction.")
-        self.directory.mkdir(exist_ok=True)
-        protect_path(self.directory, directory=True)
-        self.path = self.directory / "state.json"
-        self.lock = threading.RLock()
-        self.data = None
-
-    def load(self):
-        if not self.path.is_file():
-            raise ValueError("Host is not adopted; run adopt first.")
-        if self.path.stat().st_size > 4 * 1024 * 1024:
-            raise ValueError("Supervisor state exceeds size limit.")
-        self.data = json.loads(self.path.read_text(encoding="utf-8"))
-        if not isinstance(self.data, dict) or self.data.get("format") != 1:
-            raise ValueError("Invalid supervisor state.")
-        return self.data
-
-    def save(self):
-        with self.lock:
-            path = self.directory / ("state-" + uuid.uuid4().hex + ".new")
-            try:
-                with path.open("x", encoding="utf-8") as stream:
-                    json.dump(self.data, stream, ensure_ascii=True, separators=(",", ":"))
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                protect_path(path)
-                os.replace(path, self.path)
-            finally:
-                if path.exists():
-                    path.unlink()
 
 
 def tuple_from_directories(ui_directory, backend_directory, schema_id, deployments):
@@ -160,8 +120,15 @@ class Supervisor:
         self.data = self.state.load()
         if self.data.get("runtime") != str(self.runtime):
             raise ValueError("Adopted runtime does not match requested runtime.")
-        if self.data.get("currentJob"):
-            raise RuntimeError("Incomplete update journal requires manual review; no automatic recovery.")
+        handoff = os.environ.get("NPI_SUPERVISOR_HANDOFF")
+        current_job = self.data.get("currentJob")
+        if current_job:
+            job = self.data.get("jobs", {}).get(current_job, {})
+            if (not handoff or handoff != current_job or job.get("type") != "supervisor"
+                    or job.get("state") not in {"starting", "recovering"}
+                    or os.environ.get("NPI_SUPERVISOR_CONTROLLER") != "1"
+                    or not os.environ.get("NPI_SUPERVISOR_CONTROLLER_KEY")):
+                raise RuntimeError("Incomplete update journal requires manual review; no automatic recovery.")
         if self.data.get("halted"):
             raise RuntimeError("Supervisor is blocked; manual intervention required.")
         self.database = self.runtime / "data" / "npi_requests.db"
@@ -183,6 +150,11 @@ class Supervisor:
         self.catalog = []
         self.recommendation = None
         self.update_thread = None
+        self.controller_available = os.environ.get("NPI_SUPERVISOR_CONTROLLER") == "1"
+        self.controller_key = os.environ.get("NPI_SUPERVISOR_CONTROLLER_KEY", "")
+        self.handoff_job = handoff
+        self.handoff_requested = False
+        self.loaded_supervisor_hash = digest(Path(__file__).resolve())
 
     def _identity(self, item):
         manifest = read_typed_directory(item["uiDirectory"])
@@ -240,6 +212,8 @@ class Supervisor:
                            NPI_BACKEND_VERSION=item["backend"],
                            NPI_SCHEMA_DIGEST=self.data["schemaDigest"],
                            PYTHONDONTWRITEBYTECODE="1")
+        for name in ("NPI_SUPERVISOR_CONTROLLER_KEY", "NPI_SUPERVISOR_HANDOFF"):
+            environment.pop(name, None)
         configured = environment.get("NPI_CONFIG_ROOT")
         if configured and Path(configured).resolve() != self.runtime / "config":
             raise ValueError("NPI_CONFIG_ROOT must match runtime/config.")
@@ -318,6 +292,35 @@ class Supervisor:
 
     def handle(self, message):
         operation = message.get("operation")
+        if operation in {"controller-complete", "controller-abort"}:
+            key = message.get("key")
+            if (not self.controller_available or not self.controller_key or not self.handoff_job
+                    or not isinstance(key, str) or not key.isascii() or len(key) != 64
+                    or not hmac.compare_digest(self.controller_key, key)
+                    or message.get("jobId") != self.handoff_job
+                    or self.data.get("currentJob") != self.handoff_job):
+                raise ValueError("Invalid controller handoff.")
+            if operation == "controller-abort" and set(message) == {"operation", "key", "jobId"}:
+                self.stop_event.set()
+                return {"stopping": True}
+            if (operation == "controller-complete"
+                    and set(message) == {"operation", "key", "jobId", "result"}
+                    and ((message["result"] == "succeeded" and
+                          self.data["jobs"][self.handoff_job]["state"] == "starting") or
+                         (message["result"] == "rolled_back" and
+                          self.data["jobs"][self.handoff_job]["state"] == "recovering"))
+                    and self.ready):
+                result = message["result"]
+                with self.state.lock:
+                    if result == "succeeded":
+                        self.data["previousSupervisorVersion"] = self.data.get("supervisorVersion")
+                        self.data["supervisorVersion"] = self.data["jobs"][self.handoff_job]["version"]
+                        self.data["supervisorHash"] = self.loaded_supervisor_hash
+                    self._job(self.handoff_job, result, "Supervisor update completed." if result == "succeeded"
+                              else "Supervisor update failed; previous supervisor recovered.")
+                    self.handoff_job = None
+                return {"completed": True}
+            raise ValueError("Invalid controller operation.")
         if operation == "shutdown" and set(message) == {"operation"}:
             with self.state.lock:
                 if self.data["currentJob"]:
@@ -328,6 +331,10 @@ class Supervisor:
             with self.state.lock:
                 jobs = self.data["jobs"]
                 return {"available": True, "ready": self.ready, "share": self.share,
+                    "supervisorUpdateAvailable": self.controller_available,
+                    "supervisorHash": self.loaded_supervisor_hash,
+                    "supervisorVersion": self.data.get("supervisorVersion")
+                    if self.data.get("supervisorHash") == self.loaded_supervisor_hash else None,
                     "active": self._public_tuple(self.data["active"]),
                         "previous": self._public_tuple(self.data["previous"]),
                         "currentJob": self._public_job(jobs[self.data["currentJob"]]) if self.data["currentJob"] else None,
@@ -338,12 +345,19 @@ class Supervisor:
                 if job is None:
                     raise ValueError("Unknown job.")
                 return {"job": self._public_job(job)}
-        if operation == "check" and set(message) == {"operation"}:
+        if (operation == "check" and (set(message) == {"operation"}
+            or (set(message) == {"operation", "includeSupervisor"}
+                and message["includeSupervisor"] is True))):
+            include_supervisor = message.get("includeSupervisor") is True
+            if include_supervisor and not self.controller_available:
+                return {"error": True, "message": "Supervisor update controller is unavailable."}
             active = self.data["active"]
             try:
+                options = {"timeout": RELEASE_SHARE_TIMEOUT}
+                if include_supervisor:
+                    options["include_supervisor"] = True
                 result = catalog(self.share, active["uiDirectory"],
-                                 active["backendDirectory"], self.data["schemaId"],
-                                 timeout=RELEASE_SHARE_TIMEOUT)
+                                 active["backendDirectory"], self.data["schemaId"], **options)
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 logger.error("SMB release check failed for %s: %s", self.share, error)
                 with self.state.lock:
@@ -369,8 +383,10 @@ class Supervisor:
             raise ValueError("Invalid apply fields.")
         kind, version, checksum, key, actor = (message[k] for k in (
             "type", "version", "checksum", "idempotencyKey", "actor"))
-        if kind not in {"ui", "backend", "pair"}:
+        if kind not in {"ui", "backend", "pair", "supervisor"}:
             raise ValueError("Invalid package type.")
+        if kind == "supervisor" and (not self.controller_available or not self.controller_key):
+            raise ValueError("Supervisor update controller is unavailable.")
         check_version(version)
         if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
             raise ValueError("Invalid checksum.")
@@ -420,6 +436,31 @@ class Supervisor:
         lifecycle_owned = False
         try:
             self._job(job_id, "staging", "Validating and staging release.")
+            if job["type"] == "supervisor":
+                directory = stage_supervisor(self.share, self.state.directory / "cache",
+                                             job["version"], job["intent"]["checksum"],
+                                             timeout=RELEASE_SHARE_TIMEOUT)
+                manifest = read_supervisor_directory(directory)
+                ui, backend = check_host_pair(old["uiDirectory"], old["backendDirectory"],
+                                              self.data["schemaId"])
+                validate_supervisor_compatibility(
+                    manifest, schema_id=self.data["schemaId"], ui_version=ui["version"],
+                    backend_version=backend["version"], dependencies=ui["dependencies"],
+                    python_version=sys.version_info[:2], controller_protocol=1)
+                self.lifecycle.acquire()
+                lifecycle_owned = True
+                if self.stop_event.is_set():
+                    raise RuntimeError("Supervisor is stopping; update cancelled before downtime.")
+                self._job(job_id, "draining", "Waiting for active requests to finish.")
+                self._drain()
+                self._stop()
+                stopped = True
+                self._job(job_id, "backup", "Creating verified runtime backup.")
+                backup = backup_runtime(self.runtime, self.state.directory / "backups")
+                self._job(job_id, "handoff", "Handing update to host controller.", backup=backup)
+                self.handoff_requested = True
+                self.stop_event.set()
+                return
             if job["type"] == "pair":
                 ui, backend = stage_pair(self.share, self.state.directory / "cache",
                                          job["version"], job["intent"]["checksum"],
@@ -564,11 +605,12 @@ def main():
                 supervisor.run()
             except KeyboardInterrupt:
                 supervisor.stop_event.set()
+        return 75 if supervisor.handoff_requested else 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        raise SystemExit(main())
     except (OSError, ValueError, RuntimeError, TimeoutError) as error:
         print(f"Supervisor error: {error}", file=sys.stderr)
         raise SystemExit(1)

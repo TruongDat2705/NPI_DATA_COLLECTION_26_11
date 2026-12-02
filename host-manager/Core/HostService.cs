@@ -9,12 +9,17 @@ public sealed class HostService : IDisposable
     private readonly string executable;
     private readonly string supervisor;
     private readonly string runtime;
+    private readonly HostActivityLog? activityLog;
     private readonly string address = @"\\.\pipe\npi-manager-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
     private readonly string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     private Process? process;
     private ControlClient? client;
     private JsonElement? recommendation;
     private object? pending;
+    private bool logFailureNotified;
+    private readonly object observationLock = new();
+    private string? lastObservedJob;
+    private string? lastObservedVersions;
 
     public string Root { get; }
     public bool IsRunning => process is { HasExited: false };
@@ -22,12 +27,14 @@ public sealed class HostService : IDisposable
     public int InvalidPairCount { get; private set; }
     public event Action<string>? LogReceived;
 
-    public HostService(string root, string? executableOverride = null, string? supervisorOverride = null)
+    public HostService(string root, string? executableOverride = null, string? supervisorOverride = null,
+                       HostActivityLog? activityLog = null)
     {
         Root = ValidateRoot(root);
         runtime = Path.Combine(Root, "runtime");
         var hostPython = Path.Combine(Root, "python_portable", "python.exe");
         var hostSupervisor = Path.Combine(Root, "scripts", "host_supervisor.py");
+        var hostController = Path.Combine(Root, "scripts", "host_controller.py");
         var statePath = Path.Combine(runtime, ".npi-supervisor", "state.json");
         foreach (var path in new[] {hostPython, hostSupervisor, statePath,
                                     Path.Combine(runtime, "data", "npi_requests.db"),
@@ -48,7 +55,10 @@ public sealed class HostService : IDisposable
                            runtime, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Supervisor state does not match the host runtime.");
         executable = executableOverride ?? hostPython;
-        supervisor = supervisorOverride ?? hostSupervisor;
+        this.activityLog = activityLog;
+        if (File.Exists(hostController) && (File.GetAttributes(hostController) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Host controller cannot be a link or junction.");
+        supervisor = supervisorOverride ?? (File.Exists(hostController) ? hostController : hostSupervisor);
     }
 
     private static string ValidateRoot(string root)
@@ -66,6 +76,7 @@ public sealed class HostService : IDisposable
 
     public async Task StartAsync()
     {
+        Record(HostActivityEvent.HostStartRequested);
         if (process is { HasExited: false })
             throw new InvalidOperationException("This manager already owns a running supervisor.");
         var start = new ProcessStartInfo(executable)
@@ -82,7 +93,13 @@ public sealed class HostService : IDisposable
         start.Environment["NPI_MANAGER_CONTROL_KEY"] = key;
         foreach (var argument in new[] {"-u", supervisor, "run", "--runtime", runtime})
             start.ArgumentList.Add(argument);
-        process = new Process { StartInfo = start, EnableRaisingEvents = true };
+        var ownedProcess = new Process { StartInfo = start, EnableRaisingEvents = true };
+        process = ownedProcess;
+        ownedProcess.Exited += (_, _) =>
+        {
+            try { Record(HostActivityEvent.HostProcessExited, exitCode: ownedProcess.ExitCode); }
+            catch (InvalidOperationException error) { Record(HostActivityEvent.HostProcessExited, error: error); }
+        };
         process.OutputDataReceived += (_, args) => { if (args.Data != null) LogReceived?.Invoke(args.Data); };
         process.ErrorDataReceived += (_, args) => { if (args.Data != null) LogReceived?.Invoke(args.Data); };
         if (!process.Start())
@@ -99,7 +116,10 @@ public sealed class HostService : IDisposable
             {
                 var status = await StatusAsync();
                 if (status.TryGetProperty("ready", out var ready) && ready.ValueKind == JsonValueKind.True)
+                {
+                    Record(HostActivityEvent.HostStarted);
                     return;
+                }
             }
             catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException)
             {
@@ -116,17 +136,40 @@ public sealed class HostService : IDisposable
         return client.SendAsync(message, TimeSpan.FromSeconds(seconds));
     }
 
-    public Task<JsonElement> StatusAsync() => RequestAsync(new { operation = "status" });
-    public Task<JsonElement> JobAsync(string jobId) => RequestAsync(new { operation = "job", jobId });
+    public async Task<JsonElement> StatusAsync()
+    {
+        var result = await RequestAsync(new { operation = "status" });
+        if (result.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.Object)
+            ObserveVersions(active);
+        if (result.TryGetProperty("currentJob", out var job) && job.ValueKind == JsonValueKind.Object)
+            ObserveJob(job);
+        else if (result.TryGetProperty("lastJob", out job) && job.ValueKind == JsonValueKind.Object)
+            ObserveJob(job);
+        return result;
+    }
+
+    public async Task<JsonElement> JobAsync(string jobId)
+    {
+        var result = await RequestAsync(new { operation = "job", jobId });
+        if (result.TryGetProperty("job", out var job) && job.ValueKind == JsonValueKind.Object)
+            ObserveJob(job);
+        return result;
+    }
 
     public async Task<JsonElement?> CheckAsync()
     {
+        Record(HostActivityEvent.UpdateCheckRequested);
         recommendation = null;
         var result = await RequestAsync(new { operation = "check" }, 70);
         if (result.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.True)
             throw new InvalidOperationException(result.GetProperty("message").GetString());
         if (result.TryGetProperty("recommendation", out var item) && item.ValueKind == JsonValueKind.Object)
+        {
             recommendation = item.Clone();
+            Record(HostActivityEvent.UpdateAvailable, version: Text(item, "version"),
+                   uiVersion: item.TryGetProperty("ui", out var ui) ? Text(ui, "version") : null,
+                   backendVersion: item.TryGetProperty("backend", out var backend) ? Text(backend, "version") : null);
+        }
         InvalidPairCount = result.TryGetProperty("invalidPairCount", out var count) && count.TryGetInt32(out var value)
             ? value : 0;
         return recommendation;
@@ -156,6 +199,8 @@ public sealed class HostService : IDisposable
         }
         if (!result.TryGetProperty("jobId", out var id) || id.ValueKind != JsonValueKind.String)
             throw new InvalidDataException("Update outcome is uncertain; do not start a new update.");
+         Record(HostActivityEvent.UpdateSubmitted, jobId: id.GetString(),
+             version: result.TryGetProperty("job", out var job) ? Text(job, "version") : null);
         pending = null;
         recommendation = null;
         return result;
@@ -165,6 +210,7 @@ public sealed class HostService : IDisposable
     {
         if (process == null || process.HasExited)
             return;
+        Record(HostActivityEvent.HostStopRequested);
         var result = await RequestAsync(new { operation = "shutdown" });
         if (!result.TryGetProperty("stopping", out var stopping) || stopping.ValueKind != JsonValueKind.True)
             throw new InvalidOperationException("Supervisor did not confirm shutdown.");
@@ -172,6 +218,57 @@ public sealed class HostService : IDisposable
         await process.WaitForExitAsync(cancel.Token);
         if (process.ExitCode != 0)
             throw new InvalidOperationException($"Supervisor stopped with exit code {process.ExitCode}.");
+        Record(HostActivityEvent.HostStopped);
+    }
+
+    private void Record(HostActivityEvent eventType, string? state = null, string? jobId = null,
+                        string? version = null, string? uiVersion = null, string? backendVersion = null,
+                        Exception? error = null, int? exitCode = null)
+    {
+        if (activityLog == null) return;
+        lock (observationLock)
+        {
+            if (activityLog.Write(eventType, state, jobId, version, uiVersion, backendVersion,
+                                  error, exitCode: exitCode))
+                logFailureNotified = false;
+            else if (!logFailureNotified)
+            {
+                logFailureNotified = true;
+                LogReceived?.Invoke("Unable to write the Host Manager activity log.");
+            }
+        }
+    }
+
+    private static string? Text(JsonElement item, string name) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private void ObserveJob(JsonElement job)
+    {
+        var id = Text(job, "id");
+        var state = Text(job, "state");
+        if (id == null || state == null) return;
+        var identity = id + ":" + state;
+        lock (observationLock)
+        {
+            if (identity == lastObservedJob) return;
+            lastObservedJob = identity;
+            Record(HostActivityEvent.UpdateStateChanged, state: state, jobId: id, version: Text(job, "version"));
+        }
+    }
+
+    private void ObserveVersions(JsonElement active)
+    {
+        var ui = Text(active, "ui");
+        var backend = Text(active, "backend");
+        if (ui == null || backend == null) return;
+        var identity = ui + ":" + backend;
+        lock (observationLock)
+        {
+            if (identity == lastObservedVersions) return;
+            lastObservedVersions = identity;
+            Record(HostActivityEvent.HostVersionsObserved, uiVersion: ui, backendVersion: backend);
+        }
     }
 
     public void Dispose() => process?.Dispose();

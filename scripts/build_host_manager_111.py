@@ -23,6 +23,7 @@ from src.release_packages import build_typed_release, read_dependency_pins, vali
 SOURCE_SHA256 = "91907d324ecfc774316c503c48aa3752541cc8827f39f21b327dc8b04319252a"
 SOURCE_REVISION = "483ab42251ca2f7dc76a94e3c39005f858b46178"
 REVIEWED_UI_CONTROLLER = "ea4a0a14753e4d5d1e8e194cce1ea56f646ea0f0531c77e660797f91bcdeb58f"
+REVIEWED_UI_ARCHIVE = "5d81bb6e18938abd1f142c855ea17bd059c5b8c50a633c2c9566d5d6a6574511"
 REVIEWED_INPUTS = {
     "static/admin.html": "8bb8a598ae81fc57746731cbd97e0be5898610273ee9ac30f3ba73d6c1f536bb",
     "static/js/admin-updates.js": "9053fae8b73eb8973fcc4068a1040cfc494e9acfa8a01ee333e03647e332bf1f",
@@ -34,6 +35,21 @@ def replace_once(content, old, new):
     if content.count(old) != 1:
         raise ValueError("The reviewed baseline does not contain the expected integration point.")
     return content.replace(old, new, 1)
+
+
+def reviewed_ui_controller():
+    content = (PROJECT / "static/js/admin-updates.js").read_bytes()
+    if hashlib.sha256(content).hexdigest() == REVIEWED_UI_CONTROLLER:
+        return content
+    package = PROJECT / "release/web-pair-v1.1.3/NPI-ui-v1.1.3.zip"
+    if not package.is_file() or digest(package) != REVIEWED_UI_ARCHIVE:
+        raise ValueError("The reviewed pair-update UI controller has changed; reviewed historical artifact required.")
+    manifest = verify_typed_archive(package)
+    if (manifest["type"] != "ui" or manifest["version"] != "1.1.3"
+            or manifest["files"].get("static/js/admin-updates.js") != REVIEWED_UI_CONTROLLER):
+        raise ValueError("The historical UI artifact does not contain the reviewed controller.")
+    with zipfile.ZipFile(package) as archive:
+        return archive.read("static/js/admin-updates.js")
 
 
 def prepare_candidate_source(bundle_path, source):
@@ -77,9 +93,7 @@ def prepare_candidate_source(bundle_path, source):
                            b'      </label>\r\n    </details>')
                     content = replace_once(content, old, new)
                 elif name == "static/js/admin-updates.js":
-                    content = (PROJECT / name).read_bytes()
-                    if hashlib.sha256(content).hexdigest() != REVIEWED_UI_CONTROLLER:
-                        raise ValueError("The reviewed pair-update UI controller has changed; review it before building.")
+                    content = reviewed_ui_controller()
                 elif name == "app/routes/updates.py":
                     content = replace_once(content, b'data["type"] not in {"ui", "backend"}',
                                            b'data["type"] not in {"ui", "backend", "pair"}')

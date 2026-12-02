@@ -156,6 +156,161 @@ class SupervisorProcessTests(unittest.TestCase):
             supervisor.handle({"operation": "shutdown"})
         self.assertFalse(supervisor.stop_event.is_set())
 
+    def test_supervisor_catalog_requires_a_controller(self):
+        ui_catalog = {"packages": [], "recommendation": None, "invalidPairCount": 0}
+        candidate = {"type": "supervisor", "version": "1.0.1", "checksum": "a" * 64,
+                     "compatible": True, "notes": "Fixture", "reason": ""}
+        with patch.dict(os.environ, {"NPI_SUPERVISOR_CONTROLLER": "1"}):
+            supervisor = Supervisor(self.runtime)
+        with patch("scripts.host_supervisor.catalog", return_value={**ui_catalog, "packages": [candidate]}) as reader:
+            result = supervisor.handle({"operation": "check", "includeSupervisor": True})
+        self.assertIn(candidate, result["packages"])
+        self.assertTrue(supervisor.handle({"operation": "status"})["supervisorUpdateAvailable"])
+        self.assertTrue(reader.call_args.kwargs["include_supervisor"])
+        self.assertEqual(reader.call_args.kwargs["timeout"], 60)
+        with patch("scripts.host_supervisor.catalog", return_value=ui_catalog) as reader:
+            result = supervisor.handle({"operation": "check"})
+        self.assertNotIn(candidate, result["packages"])
+        self.assertNotIn("include_supervisor", reader.call_args.kwargs)
+        with patch.dict(os.environ, {}, clear=True):
+            without_controller = Supervisor(self.runtime)
+        with patch("scripts.host_supervisor.catalog", return_value=ui_catalog) as reader:
+            result = without_controller.handle({"operation": "check"})
+        self.assertNotIn(candidate, result["packages"])
+        self.assertFalse(without_controller.handle({"operation": "status"})["supervisorUpdateAvailable"])
+        self.assertNotIn("include_supervisor", reader.call_args.kwargs)
+
+    def test_controller_cannot_abort_without_an_active_handoff(self):
+        with patch.dict(os.environ, {"NPI_SUPERVISOR_CONTROLLER": "1",
+                                     "NPI_SUPERVISOR_CONTROLLER_KEY": "a" * 64}, clear=True):
+            supervisor = Supervisor(self.runtime)
+        with self.assertRaisesRegex(ValueError, "handoff"):
+            supervisor.handle({"operation": "controller-abort", "key": "a" * 64, "jobId": None})
+        self.assertFalse(supervisor.stop_event.is_set())
+
+    def test_controller_bootstrap_installs_and_rolls_back_tooling_only(self):
+        from scripts import install_supervisor_controller as installer
+        from scripts.install_supervisor_controller import EXISTING_FILES, NEW_FILES, install
+
+        project = Path(__file__).resolve().parents[1]
+        bundle = self.root / "controller-bundle"
+        plan = {}
+        originals = {}
+        for name in EXISTING_FILES + NEW_FILES:
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = (project / name).read_bytes()
+            if name in EXISTING_FILES:
+                target.write_bytes(source)
+                originals[name] = source
+            payload = bundle / "payload" / name
+            payload.parent.mkdir(parents=True, exist_ok=True)
+            payload.write_bytes(source + b"\n# Reviewed fixture.\n")
+            plan[name] = {"before": hashlib.sha256(source).hexdigest() if name in EXISTING_FILES else None,
+                          "after": hashlib.sha256(payload.read_bytes()).hexdigest()}
+        (bundle / "patch.json").write_text(json.dumps({"files": plan}), encoding="utf-8")
+        state_path = self.runtime / ".npi-supervisor" / "state.json"
+        state_before = state_path.read_bytes()
+        deployment_control = Path(json.loads(state_before)["active"]["deployment"]) / "src" / "host_control.py"
+        original_control = deployment_control.read_bytes()
+        script = self.root / "scripts" / "host_supervisor.py"
+        script.write_bytes(b"not the reviewed baseline")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            install(self.root, bundle)
+        self.assertFalse((self.root / "scripts" / "host_controller.py").exists())
+        script.write_bytes(originals["scripts/host_supervisor.py"])
+        with host_lock(self.runtime):
+            with self.assertRaisesRegex(RuntimeError, "Host lock exists"):
+                install(self.root, bundle)
+        self.assertFalse((self.root / "scripts" / "host_controller.py").exists())
+        deployment_index = deployment_control.parent.parent / "static" / "index.html"
+        reviewed_index = deployment_index.read_bytes()
+        deployment_index.write_bytes(b"corrupt deployment")
+        with self.assertRaisesRegex(ValueError, "deployment"):
+            install(self.root, bundle)
+        self.assertFalse((self.root / "scripts" / "host_controller.py").exists())
+        deployment_index.write_bytes(reviewed_index)
+        with patch("src.release_packages.check_host_pair", side_effect=ValueError("dependency mismatch")):
+            with self.assertRaisesRegex(ValueError, "dependency mismatch"):
+                install(self.root, bundle)
+        self.assertFalse((self.root / "scripts" / "host_controller.py").exists())
+        with patch.object(installer, "_replace", wraps=installer._replace) as replace_calls:
+            install(self.root, bundle)
+        written = [str(call.args[0].relative_to(self.root)).replace("\\", "/") for call in replace_calls.call_args_list]
+        for name in NEW_FILES + ("src/web_update_engine.py", "src/release_packages.py"):
+            self.assertLess(written.index(name), written.index("scripts/host_supervisor.py"))
+        for name in EXISTING_FILES + NEW_FILES:
+            self.assertEqual((self.root / name).read_bytes(), (bundle / "payload" / name).read_bytes())
+        self.assertEqual(deployment_control.read_bytes(), (bundle / "payload" / "src" / "host_control.py").read_bytes())
+        self.assertEqual(state_path.read_bytes(), state_before)
+        self.assertEqual((self.runtime / "storage" / "upload.txt").read_text(), "upload")
+        replace = installer._replace
+        rollback_writes = []
+
+        def interrupt_rollback(path, content):
+            rollback_writes.append(path)
+            if len(rollback_writes) == 3:
+                raise KeyboardInterrupt()
+            return replace(path, content)
+
+        with patch.object(installer, "_replace", side_effect=interrupt_rollback):
+            with self.assertRaisesRegex(RuntimeError, "host lock retained"):
+                install(self.root, bundle, rollback=True)
+        self.assertEqual(json.loads((self.root / installer.MARKER).read_text())["phase"], "rolling_back")
+        lock = self.runtime / ".npi-host.lock"
+        self.assertEqual(int(lock.read_text(encoding="ascii").split()[0]), os.getpid())
+        lock.unlink()
+        install(self.root, bundle, rollback=True)
+        for name in EXISTING_FILES:
+            self.assertEqual((self.root / name).read_bytes(), originals[name])
+        for name in NEW_FILES:
+            self.assertFalse((self.root / name).exists())
+        for name in ("scripts/__init__.py", "scripts/release_app.py", "src/__init__.py"):
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((project / name).read_bytes())
+        def interrupt_after_supervisor(path, content):
+            replace(path, content)
+            if path == self.root / "scripts" / "host_supervisor.py":
+                raise KeyboardInterrupt()
+
+        with patch.object(installer, "_replace", side_effect=interrupt_after_supervisor):
+            with self.assertRaisesRegex(RuntimeError, "host lock retained"):
+                install(self.root, bundle)
+        self.assertTrue(all((self.root / name).is_file() for name in NEW_FILES))
+        lock = self.runtime / ".npi-host.lock"
+        self.assertEqual(int(lock.read_text(encoding="ascii").split()[0]), os.getpid())
+        lock.unlink()
+        recovered = subprocess.run(
+            [sys.executable, str(project / "scripts" / "install_supervisor_controller.py"),
+             "--host-root", str(self.root), "--bundle", str(bundle), "--rollback"],
+            cwd=project, capture_output=True, text=True, timeout=30)
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        for name in NEW_FILES:
+            self.assertFalse((self.root / name).exists())
+        self.assertEqual(deployment_control.read_bytes(), original_control)
+        self.assertEqual(state_path.read_bytes(), state_before)
+        writes = []
+
+        def interrupt(path, content):
+            writes.append(path)
+            if len(writes) == 3:
+                raise KeyboardInterrupt()
+            return replace(path, content)
+
+        with patch.object(installer, "_replace", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "host lock retained"):
+                install(self.root, bundle)
+        self.assertTrue((self.root / installer.MARKER).is_file())
+        lock = self.runtime / ".npi-host.lock"
+        self.assertEqual(int(lock.read_text(encoding="ascii").split()[0]), os.getpid())
+        lock.unlink()
+        install(self.root, bundle, rollback=True)
+        for name in EXISTING_FILES:
+            self.assertEqual((self.root / name).read_bytes(), originals[name])
+        for name in NEW_FILES:
+            self.assertFalse((self.root / name).exists())
+
     def test_check_recommends_latest_declared_compatible_pair_without_downgrade(self):
         from scripts.release_app import digest
         for version in ("1.2.0", "1.10.0"):
@@ -458,8 +613,11 @@ class SupervisorProcessTests(unittest.TestCase):
         self._build("ui", "1.1.0", ["1.0.0"])
         supervisor, errors = self._start_supervisor()
         send, result = self._submit(supervisor)
-        job = wait_until(lambda: supervisor.data["jobs"][result["jobId"]]
-                         if supervisor.data["jobs"][result["jobId"]]["state"] == "blocked" else None)
+        def blocked_job():
+            with supervisor.state.lock:
+                job = supervisor.data["jobs"][result["jobId"]]
+                return dict(job) if job["state"] == "blocked" else None
+        job = wait_until(blocked_job)
         self.assertIn("schema changed", job["message"].lower())
         self.assertTrue(supervisor.data["halted"])
         self.assertEqual(supervisor.data["active"]["ui"], "1.0.0")
@@ -525,7 +683,7 @@ class SupervisorProcessTests(unittest.TestCase):
         supervisor, errors = self._start_supervisor()
         (self.runtime / "storage" / "fail-start").write_text("fail", encoding="utf-8")
         supervisor.process.kill()
-        wait_until(lambda: supervisor.data.get("halted"), timeout=30)
+        wait_until(lambda: json.loads(supervisor.state.path.read_text(encoding="utf-8")).get("halted"), timeout=30)
         self.assertIn("retry budget", supervisor.data["failure"])
         with self.assertRaisesRegex(RuntimeError, "blocked"):
             Supervisor(self.runtime)

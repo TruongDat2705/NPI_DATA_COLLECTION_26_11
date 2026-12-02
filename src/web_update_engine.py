@@ -20,10 +20,13 @@ from scripts.release_app import HASH_PATTERN, MAX_BYTES, check_version, digest, 
 from src.release_packages import (_load_manifest, check_host_pair, read_typed_directory,
                                   stage_typed_release, validate_pair,
                                   verify_typed_archive)
+from src.supervisor_packages import (read_supervisor_directory, stage_supervisor_release,
+                                     validate_supervisor_compatibility, verify_supervisor_archive)
 
 
 PACKAGE_NAME = re.compile(r"NPI-(ui|backend)-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip")
 PAIR_NAME = re.compile(r"NPI-pair-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.json")
+SUPERVISOR_NAME = re.compile(r"NPI-supervisor-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip")
 STABLE_MODULES = ("host_control.py", "supervised_runtime.py", "update_maintenance.py")
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -273,7 +276,7 @@ def _read_pair(share, path, ui, backend, schema_id, installed):
     return dict(pair, checksum=hashlib.sha256(raw).hexdigest())
 
 
-def _catalog(share, ui_directory, backend_directory, schema_id):
+def _catalog(share, ui_directory, backend_directory, schema_id, include_supervisor=False):
     share = Path(share)
     ui = read_typed_directory(ui_directory)
     backend = read_typed_directory(backend_directory)
@@ -320,6 +323,8 @@ def _catalog(share, ui_directory, backend_directory, schema_id):
         except (OSError, ValueError, UnicodeError, KeyError, TypeError, zipfile.BadZipFile):
             invalid_pairs += 1
             continue
+    if include_supervisor:
+        packages.extend(_catalog_supervisor(share, ui_directory, backend_directory, schema_id)["packages"])
     return {"packages": packages, "recommendation": recommendation, "invalidPairCount": invalid_pairs}
 
 
@@ -334,6 +339,57 @@ def _stage(share, cache, package_type, version, checksum):
     manifest = read_typed_directory(staged)
     if (manifest["type"], manifest["version"]) != (package_type, version):
         raise ValueError("Package identity does not match selection.")
+    return {"directory": str(staged)}
+
+
+def _catalog_supervisor(share, ui_directory, backend_directory, schema_id):
+    ui = read_typed_directory(ui_directory)
+    backend = read_typed_directory(backend_directory)
+    installed = _installed(ui)
+    validate_pair(ui, backend, schema_id=schema_id, dependencies=installed)
+    packages = []
+    for package in sorted(Path(share).iterdir()):
+        match = SUPERVISOR_NAME.fullmatch(package.name)
+        if not match:
+            continue
+        if len(packages) >= 200:
+            raise ValueError("Supervisor catalog exceeds the supported size.")
+        version = match.group(1)
+        item = {"type": "supervisor", "version": version, "checksum": "",
+                "notes": "", "compatible": False, "reason": ""}
+        try:
+            if not package.is_file() or package.stat().st_size > MAX_BYTES:
+                raise ValueError("Invalid supervisor package file.")
+            checksum = _checksum(package)
+            if digest(package) != checksum:
+                raise ValueError("Supervisor package checksum mismatch.")
+            manifest = verify_supervisor_archive(package)
+            if manifest["version"] != version:
+                raise ValueError("Supervisor package identity mismatch.")
+            item["checksum"] = checksum
+            item["notes"] = manifest["notes"]
+            validate_supervisor_compatibility(
+                manifest, schema_id=schema_id, ui_version=ui["version"],
+                backend_version=backend["version"], dependencies=installed,
+                python_version=sys.version_info[:2], controller_protocol=1)
+            item["compatible"] = True
+        except (OSError, ValueError, UnicodeError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            item["reason"] = str(error)[:512]
+        packages.append(item)
+    return {"packages": packages}
+
+
+def _stage_supervisor(share, cache, version, checksum):
+    check_version(version)
+    if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
+        raise ValueError("Invalid supervisor selection checksum.")
+    package = Path(share) / f"NPI-supervisor-v{version}.zip"
+    if _checksum(package) != checksum:
+        raise ValueError("Supervisor checksum changed since catalog check.")
+    staged = stage_supervisor_release(package, cache, checksum)
+    manifest = read_supervisor_directory(staged)
+    if manifest["version"] != version:
+        raise ValueError("Supervisor package identity mismatch.")
     return {"directory": str(staged)}
 
 
@@ -373,9 +429,9 @@ def _worker(operation, arguments, timeout):
     return response
 
 
-def catalog(share, ui_directory, backend_directory, schema_id, timeout=30):
+def catalog(share, ui_directory, backend_directory, schema_id, timeout=30, include_supervisor=False):
     return _worker("catalog", [str(share), str(ui_directory),
-                               str(backend_directory), schema_id], timeout)
+                               str(backend_directory), schema_id, include_supervisor], timeout)
 
 
 def stage(share, cache, package_type, version, checksum, timeout=30):
@@ -387,6 +443,11 @@ def stage_pair(share, cache, version, checksum, ui_directory, backend_directory,
     result = _worker("stage-pair", [str(share), str(cache), version, checksum,
                                     str(ui_directory), str(backend_directory), schema_id], timeout)
     return Path(result["uiDirectory"]), Path(result["backendDirectory"])
+
+
+def stage_supervisor(share, cache, version, checksum, timeout=30):
+    result = _worker("supervisor-stage", [str(share), str(cache), version, checksum], timeout)
+    return Path(result["directory"])
 
 
 def compose(ui_directory, backend_directory, schema_id, deployments):
@@ -425,6 +486,8 @@ def main():
             result = _stage(*arguments)
         elif operation == "stage-pair":
             result = _stage_pair(*arguments)
+        elif operation == "supervisor-stage":
+            result = _stage_supervisor(*arguments)
         else:
             raise ValueError("Unknown release worker operation.")
         print(json.dumps(result, ensure_ascii=True))

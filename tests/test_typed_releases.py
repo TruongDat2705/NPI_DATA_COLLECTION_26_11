@@ -12,7 +12,7 @@ import zipfile
 
 from scripts.release_app import stage_release
 from src.release_packages import (
-    build_typed_release, read_dependency_pins, stage_typed_release,
+    build_typed_release, dependency_fingerprint, read_dependency_pins, stage_typed_release,
     validate_pair, verify_typed_archive, verify_typed_directory,
 )
 
@@ -35,6 +35,8 @@ class TypedReleaseTests(unittest.TestCase):
         (self.source / "data").mkdir()
         (self.source / "data" / "secret_key.txt").write_text("not a release file")
         (self.source / "src" / "release_packages.py").write_text("stable host tooling")
+        (self.source / "src" / "supervisor_packages.py").write_text("stable supervisor tooling")
+        (self.source / "src" / "supervisor_state.py").write_text("stable supervisor state")
 
     def build(self, package_type="ui", version="1.0.0", compatible=None):
         return build_typed_release(
@@ -66,6 +68,202 @@ class TypedReleaseTests(unittest.TestCase):
             python_version=tuple(sys.version_info[:2]),
         )
 
+    def supervisor_manifest(self, supervisor):
+        dependencies = read_dependency_pins(self.requirements)
+        return {
+            "format": 3,
+            "type": "supervisor",
+            "version": "1.0.0",
+            "files": {"scripts/host_supervisor.py": hashlib.sha256(supervisor).hexdigest()},
+            "python": list(sys.version_info[:2]),
+            "dependencies": dependencies,
+            "dependencyFingerprint": dependency_fingerprint(dependencies),
+            "schemaId": "schema-baseline-1",
+            "compatiblePairs": [{"ui": "1.0.0", "backend": "1.0.0"}],
+            "controllerProtocol": 1,
+            "sourceRevision": "fixture",
+            "workingTreeChanges": "",
+            "createdAtUtc": "2026-12-02T00:00:00+00:00",
+            "notes": "Fixture release",
+            "tests": "Fixture tests",
+        }
+
+    def test_supervisor_package_rejects_runtime_files(self):
+        from src.supervisor_packages import verify_supervisor_archive
+
+        supervisor = b"reviewed supervisor"
+        manifest = self.supervisor_manifest(supervisor)
+        package = self.root / "supervisor.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("scripts/host_supervisor.py", supervisor)
+            archive.writestr("release.json", json.dumps(manifest))
+        self.assertEqual(verify_supervisor_archive(package)["version"], "1.0.0")
+
+        manifest["files"]["data/secret_key.txt"] = hashlib.sha256(b"secret").hexdigest()
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("scripts/host_supervisor.py", supervisor)
+            archive.writestr("data/secret_key.txt", b"secret")
+            archive.writestr("release.json", json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            verify_supervisor_archive(package)
+
+    def test_supervisor_package_rejects_tampering_and_unexpected_manifest_fields(self):
+        from src.supervisor_packages import verify_supervisor_archive
+
+        supervisor = b"reviewed supervisor"
+        manifest = self.supervisor_manifest(supervisor)
+        package = self.root / "supervisor.zip"
+        for contents, extra in ((b"modified supervisor", {}), (supervisor, {"command": "run"})):
+            with self.subTest(extra=extra, contents=contents):
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("scripts/host_supervisor.py", contents)
+                    archive.writestr("release.json", json.dumps({**manifest, **extra}))
+                with self.assertRaises(ValueError):
+                    verify_supervisor_archive(package)
+
+    def test_supervisor_package_requires_exact_host_compatibility(self):
+        from src.supervisor_packages import validate_supervisor_compatibility
+
+        manifest = self.supervisor_manifest(b"reviewed supervisor")
+        arguments = {"schema_id": "schema-baseline-1", "ui_version": "1.0.0",
+                     "backend_version": "1.0.0", "dependencies": manifest["dependencies"],
+                     "python_version": tuple(sys.version_info[:2]), "controller_protocol": 1}
+        self.assertIsNone(validate_supervisor_compatibility(manifest, **arguments))
+        for field, invalid in (("schema_id", "wrong"), ("ui_version", "1.0.1"),
+                               ("backend_version", "1.0.1"), ("dependencies", {}),
+                               ("python_version", (99, 0)), ("controller_protocol", 2)):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    validate_supervisor_compatibility(manifest, **{**arguments, field: invalid})
+
+    def test_supervisor_stage_rechecks_checksum_and_cached_files(self):
+        from src.supervisor_packages import read_supervisor_directory, stage_supervisor_release
+
+        supervisor = b"reviewed supervisor"
+        manifest = self.supervisor_manifest(supervisor)
+        package = self.root / "supervisor.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("scripts/host_supervisor.py", supervisor)
+            archive.writestr("release.json", json.dumps(manifest))
+        checksum = hashlib.sha256(package.read_bytes()).hexdigest()
+        cache = self.root / "cache"
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            stage_supervisor_release(package, cache, "0" * 64)
+        directory = stage_supervisor_release(package, cache, checksum)
+        self.assertEqual(read_supervisor_directory(directory), manifest)
+        self.assertEqual(stage_supervisor_release(package, cache, checksum), directory)
+        (directory / "scripts" / "host_supervisor.py").write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "hash"):
+            stage_supervisor_release(package, cache, checksum)
+
+    def test_build_supervisor_package_is_immutable_and_excludes_runtime(self):
+        from src.supervisor_packages import build_supervisor_release, verify_supervisor_archive
+
+        script = self.source / "scripts" / "host_supervisor.py"
+        script.parent.mkdir()
+        script.write_text("reviewed supervisor", encoding="utf-8")
+        arguments = (self.source, self.root / "packages", "1.0.0", "Fixture", "Fixture tests",
+                     "schema-baseline-1", [{"ui": "1.0.0", "backend": "1.0.0"}])
+        package = build_supervisor_release(*arguments, source_revision="fixture")
+        manifest = verify_supervisor_archive(package)
+        self.assertEqual(set(manifest["files"]), {"scripts/host_supervisor.py"})
+        self.assertEqual(package.name, "NPI-supervisor-v1.0.0.zip")
+        self.assertEqual(package.with_suffix(".zip.sha256").read_text().split()[0],
+                         hashlib.sha256(package.read_bytes()).hexdigest())
+        with self.assertRaises(FileExistsError):
+            build_supervisor_release(*arguments, source_revision="fixture")
+
+    def test_supervisor_catalog_and_stage_recheck_smb_package(self):
+        from src.supervisor_packages import build_supervisor_release, read_supervisor_directory
+        from src.web_update_engine import _catalog, _catalog_supervisor, _stage_supervisor
+
+        script = self.source / "scripts" / "host_supervisor.py"
+        script.parent.mkdir()
+        script.write_text("reviewed supervisor", encoding="utf-8")
+        ui = stage_typed_release(self.build("ui"), self.root / "typed-cache")
+        backend = stage_typed_release(self.build("backend"), self.root / "typed-cache")
+        package = build_supervisor_release(
+            self.source, self.root / "packages", "1.1.0", "Fixture", "Fixture tests",
+            "schema-baseline-1", [{"ui": "1.0.0", "backend": "1.0.0"}],
+            source_revision="fixture")
+        with patch("src.web_update_engine._installed", return_value=read_dependency_pins(self.requirements)):
+            catalog = _catalog_supervisor(self.root / "packages", ui, backend, "schema-baseline-1")
+            combined = _catalog(self.root / "packages", ui, backend, "schema-baseline-1", True)
+        item = catalog["packages"][0]
+        self.assertIn(item, combined["packages"])
+        self.assertEqual(item["type"], "supervisor")
+        self.assertTrue(item["compatible"])
+        self.assertEqual(item["version"], "1.1.0")
+        staged = _stage_supervisor(self.root / "packages", self.root / "cache", "1.1.0", item["checksum"])
+        self.assertEqual(read_supervisor_directory(staged["directory"])["version"], "1.1.0")
+        package.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            _stage_supervisor(self.root / "packages", self.root / "cache", "1.1.0", item["checksum"])
+
+    def test_build_supervisor_cli_creates_reviewable_package(self):
+        from src.supervisor_packages import verify_supervisor_archive
+
+        notes = self.root / "notes.txt"
+        notes.write_text("Fixture notes", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "scripts/release_app.py", "build-supervisor", "--version", "1.0.1",
+             "--schema-id", "schema-baseline-1", "--compatible-pair", "1.0.0", "1.0.0",
+             "--notes", str(notes), "--tests", "Fixture tests", "--output", str(self.root / "output")],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        package = self.root / "output" / "NPI-supervisor-v1.0.1.zip"
+        self.assertEqual(verify_supervisor_archive(package)["compatiblePairs"],
+                         [{"ui": "1.0.0", "backend": "1.0.0"}])
+
+    def test_controller_bootstrap_bundle_uses_only_reviewed_tooling(self):
+        from scripts.build_supervisor_controller_bundle import build_controller_bundle
+        from scripts.install_supervisor_controller import EXISTING_FILES, NEW_FILES
+
+        project = Path(__file__).resolve().parents[1]
+        baseline = self.root / "reviewed-baseline"
+        for name in EXISTING_FILES:
+            path = baseline / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((project / name).read_bytes() + b"\n# Reviewed baseline.\n")
+        package = build_controller_bundle(project, baseline, self.root / "bootstrap", "1.0.0",
+                                          "Reviewed baseline", "Fixture tests", source_revision="fixture")
+        with zipfile.ZipFile(package) as archive:
+            names = set(archive.namelist())
+            self.assertEqual(names, {"bundle.json", "patch.json", "install_supervisor_controller.py"}
+                             | {"payload/" + name for name in EXISTING_FILES + NEW_FILES})
+            patch = json.loads(archive.read("patch.json"))
+            self.assertEqual(patch["files"]["scripts/host_controller.py"]["before"], None)
+            self.assertEqual(patch["files"]["src/host_control.py"]["before"],
+                             hashlib.sha256((baseline / "src" / "host_control.py").read_bytes()).hexdigest())
+        self.assertEqual(package.with_suffix(".zip.sha256").read_text().split()[0],
+                         hashlib.sha256(package.read_bytes()).hexdigest())
+
+    def test_build_supervisor_release_set_from_verified_host_artifacts(self):
+        from scripts.build_supervisor_release_114 import build_release_set
+
+        project = Path(__file__).resolve().parents[1]
+        required = ("release/NPI-host-fresh-v1.0.0.zip", "release/NPI-host-smb-fix-v1.0.0.zip",
+                    "release/NPI-web-pair-baseline-v1.1.2.zip", "release/HostManager-v1.0.4/NPI Host Manager.exe")
+        if not all((project / name).is_file() for name in required):
+            self.skipTest("Verified host artifacts and Manager EXE are required")
+        output = self.root / "release-set"
+        build_release_set(project, output, "Fixture verification passed")
+        names = {path.name for path in output.iterdir()}
+        self.assertEqual(names, {"NPI-host-manager-v1.0.4.zip", "NPI-host-manager-v1.0.4.zip.sha256",
+                                 "NPI-supervisor-controller-v1.0.0.zip", "NPI-supervisor-controller-v1.0.0.zip.sha256",
+                                 "NPI-supervisor-v1.0.1.zip", "NPI-supervisor-v1.0.1.zip.sha256",
+                                 "NPI-ui-v1.1.4.zip", "NPI-ui-v1.1.4.zip.sha256",
+                                 "NPI-backend-v1.1.4.zip", "NPI-backend-v1.1.4.zip.sha256", "NPI-pair-v1.1.4.json"})
+        with zipfile.ZipFile(output / "NPI-supervisor-controller-v1.0.0.zip") as archive:
+            patch = json.loads(archive.read("patch.json"))["files"]
+            self.assertEqual(patch["src/host_control.py"]["before"],
+                             "a1bb0746fc06c2e3d1b8ff34955304981464c7c3dbd8445a64c0e97d186ac53b")
+            self.assertEqual(patch["scripts/host_supervisor.py"]["before"],
+                             "6233212684c265f2e14439ae2f1cc0d0625d4327472fbc378348652611cf13ce")
+            self.assertFalse(any(name.startswith(("data/", "config/", "storage/")) for name in archive.namelist()))
+        with self.assertRaises(FileExistsError):
+            build_release_set(project, output, "Fixture verification passed")
+
     def test_packages_contain_only_their_type_and_no_runtime_or_host_tools(self):
         for package_type in ("ui", "backend"):
             with self.subTest(package_type=package_type):
@@ -77,6 +275,8 @@ class TypedReleaseTests(unittest.TestCase):
                 self.assertNotIn("requirements.txt", manifest["files"])
                 self.assertNotIn("data/secret_key.txt", manifest["files"])
                 self.assertNotIn("src/release_packages.py", manifest["files"])
+                self.assertNotIn("src/supervisor_packages.py", manifest["files"])
+                self.assertNotIn("src/supervisor_state.py", manifest["files"])
                 for name in manifest["files"]:
                     self.assertTrue(name.startswith("static/") if package_type == "ui"
                                     else name.endswith(".py") and not name.startswith("static/"))

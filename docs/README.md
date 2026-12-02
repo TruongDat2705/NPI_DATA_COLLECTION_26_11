@@ -29,6 +29,7 @@ Các lệnh trong tài liệu chạy tại **project root**, không chạy trong
 | Vá bố cục dashboard, nâng cấp cặp version trên host | [UI 1.0.3 / Backend 1.0.2](UI_RELEASE_1_0_3.md) |
 | Dev phát hành qua SMB, host chạy code local | [SMB releases](SMB_RELEASES.md) |
 | Update UI/Backend từ Admin web | [Host/dev runbook](SUPERVISED_UPDATES.md), [approved spec](WEB_UPDATE_SPEC.md) |
+| Cập nhật supervisor từ Admin web; log Manager | [Hướng dẫn 1.1.4](SUPERVISOR_WEB_RELEASE_114.md), [Supervisor web updates](SUPERVISOR_WEB_UPDATES.md) |
 | Đề xuất và cập nhật cặp mới nhất qua web | [Web pair updates](WEB_PAIR_UPDATES.md) |
 | Web smoke release UI/Backend 1.1.3 | [Pair update test release](UI_RELEASE_1_1_3.md) |
 | Cửa sổ quản lý host và khởi động sau đăng nhập | [Host Manager](HOST_MANAGER.md) |

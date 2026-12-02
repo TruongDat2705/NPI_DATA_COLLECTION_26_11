@@ -27,8 +27,14 @@ class HostControlTests(unittest.TestCase):
         with patch("src.host_control.request_at", return_value={}) as send:
             request_control({"operation": "check"}, timeout=10)
             self.assertEqual(send.call_args.args[-1], 70)
+            request_control({"operation": "check", "includeSupervisor": True}, timeout=10)
+            self.assertEqual(send.call_args.args[-1], 70)
             request_control({"operation": "status"}, timeout=2)
             self.assertEqual(send.call_args.args[-1], 2)
+
+    def test_control_rejects_non_object_messages(self):
+        with self.assertRaises(ValueError):
+            request_control(None)
 
     def test_authenticated_round_trip_and_handler_error(self):
         def handler(message):

@@ -388,6 +388,14 @@ def main():
     typed.add_argument("--notes", type=Path, required=True)
     typed.add_argument("--tests", required=True, help="Actual test command/results.")
     typed.add_argument("--output", type=Path, default=PROJECT / "release")
+    supervisor = commands.add_parser("build-supervisor", help="Build a reviewed supervisor package (not deploy).")
+    supervisor.add_argument("--version", required=True)
+    supervisor.add_argument("--schema-id", required=True)
+    supervisor.add_argument("--compatible-pair", nargs=2, action="append", required=True,
+                            metavar=("UI", "BACKEND"), help="Exact supported UI/Backend pair; repeat as needed.")
+    supervisor.add_argument("--notes", type=Path, required=True)
+    supervisor.add_argument("--tests", required=True, help="Actual test command/results.")
+    supervisor.add_argument("--output", type=Path, default=PROJECT / "release")
     build_pair = commands.add_parser("build-pair", help="Build a verified pair descriptor (not deploy).")
     build_pair.add_argument("--version", required=True)
     build_pair.add_argument("--ui-package", required=True, type=Path)
@@ -431,6 +439,16 @@ def main():
                 arguments.schema_id, arguments.compatible_version,
             )
             print(f"Typed release (not running): {package}\nSHA-256: {digest(package)}")
+        elif arguments.command == "build-supervisor":
+            sys.path.insert(0, str(PROJECT))
+            from src.supervisor_packages import build_supervisor_release
+            pairs = [{"ui": ui, "backend": backend} for ui, backend in arguments.compatible_pair]
+            package = build_supervisor_release(
+                PROJECT, arguments.output, arguments.version,
+                arguments.notes.read_text(encoding="utf-8"), arguments.tests,
+                arguments.schema_id, pairs,
+            )
+            print(f"Supervisor release (not running): {package}\nSHA-256: {digest(package)}")
         elif arguments.command == "build-pair":
             sys.path.insert(0, str(PROJECT))
             from src.web_update_engine import build_pair_descriptor

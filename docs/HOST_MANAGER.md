@@ -1,7 +1,8 @@
 # NPI Host Manager
 
-Host thực tế đang dùng UI/Backend 1.1.1: dùng [hướng dẫn Host Manager 1.0.1](HOST_MANAGER_1_0_1.md).
-Phần bên dưới mô tả bản 1.0.0 trước đó và chỉ áp dụng cho host 1.0.4 / 1.0.3.
+Health host ngày 2026-12-02 báo UI/Backend 1.1.4; xem
+[trạng thái hiện tại](VERSION_TRACKING.md) và [hướng dẫn supervisor](SUPERVISOR_WEB_RELEASE_114.md).
+Phần bên dưới mô tả bản Manager 1.0.0 cũ và chỉ áp dụng cho host 1.0.4 / 1.0.3.
 
 Host Manager là ứng dụng Windows C# WPF quản lý supervisor hiện có. Bản trong
 workspace chưa đồng nghĩa với việc đã cài trên host. Theo dõi phiên bản và

@@ -96,6 +96,20 @@ class AdminUpdateTests(unittest.TestCase):
         self.assertEqual(self.provider.call_args.args[0]["type"], "pair")
         self.assertEqual(self.client.post("/api/admin/updates/apply", json=payload).status_code, 403)
 
+    def test_supervisor_apply_requires_admin_and_csrf(self):
+        token = self.token()
+        self.provider.return_value = {"jobId": "test-job", "job": {"state": "queued"}}
+        payload = {"type": "supervisor", "version": "1.0.1", "checksum": "a" * 64,
+                   "idempotencyKey": "12345678-1234-1234-1234-123456789abc"}
+        response = self.client.post("/api/admin/updates/apply", json=payload,
+                                    headers={"X-CSRF-Token": token})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(self.provider.call_args.args[0]["type"], "supervisor")
+        self.assertEqual(self.client.post("/api/admin/updates/apply", json=payload).status_code, 403)
+        self.login("2")
+        self.assertEqual(self.client.post("/api/admin/updates/apply", json=payload,
+                                          headers={"X-CSRF-Token": token}).status_code, 403)
+
     def test_unavailable_supervisor_is_explicit_and_status_not_fake_success(self):
         self.login()
         self.provider.side_effect = RuntimeError("supervisor not configured")
@@ -116,6 +130,17 @@ class AdminUpdateTests(unittest.TestCase):
         self.provider.return_value = {"packages": []}
         self.assertEqual(self.client.post("/api/admin/updates/check", json={},
                                           headers={"X-CSRF-Token": token}).json, {"packages": []})
+
+    def test_check_can_explicitly_request_supervisor_catalog(self):
+        token = self.token()
+        self.provider.return_value = {"packages": []}
+        response = self.client.post("/api/admin/updates/check", json={"includeSupervisor": True},
+                                    headers={"X-CSRF-Token": token})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.provider.call_args.args[0], {"operation": "check", "includeSupervisor": True})
+        for invalid in (False, 1, "true"):
+            self.assertEqual(self.client.post("/api/admin/updates/check", json={"includeSupervisor": invalid},
+                                              headers={"X-CSRF-Token": token}).status_code, 400)
 
     def test_share_failure_message_reaches_admin_without_fake_package_success(self):
         token = self.token()

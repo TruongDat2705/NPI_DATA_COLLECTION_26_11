@@ -5,6 +5,9 @@ Fresh offline host ZIP delivered; UI 1.0.1 published to SMB. On 2026-11-30
 the user confirmed the update test worked. Actual production installation
 was performed by the operator, not independently inspected by the agent.
 [Specification](WEB_UPDATE_SPEC.md) · [Plan and task progress](tasks/todo.md).
+Current supervisor release and host status: [1.1.4 runbook](SUPERVISOR_WEB_RELEASE_114.md)
+and [version tracking](VERSION_TRACKING.md). The historical handoff below is
+not proof of the active production version.
 
 ## What runs where
 

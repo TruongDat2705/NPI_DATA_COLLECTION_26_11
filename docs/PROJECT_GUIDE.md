@@ -62,12 +62,16 @@ Typed UI/Backend format-2 build/stage/host-compatibility checks plus
 [supervised Admin updates](SUPERVISED_UPDATES.md) are available. Adopt a
 reviewed baseline once on the host before using the web console.
 The workspace also implements [latest-compatible paired web updates](WEB_PAIR_UPDATES.md);
-the operator confirms Host Manager has prepared the host at UI/Backend 1.1.2.
-The 1.1.3 smoke pair is published and catalog-verified; operator activation is
-still pending. The separate C# [Host Manager](HOST_MANAGER.md) manages that
+the operator prepared the host at UI/Backend 1.1.2. The host health endpoint
+reported UI/Backend 1.1.4 on 2026-12-02. The separate C# [Host Manager](HOST_MANAGER.md) manages that
 supervisor and can start it when the current Windows user logs in; it is not a
 Windows service. Host Manager 1.0.3 fixes a Prepare resource lookup; replace the
 EXE only and never Prepare an already-updated 1.1.2 host again.
+Supervisor web updates and Host Manager 1.0.4 are published to SMB; Manager,
+controller and supervisor versions have not been independently confirmed on
+the host. See [controller preparation and recovery](SUPERVISOR_WEB_RELEASE_114.md).
+Host Manager 1.0.5 adds persistent activity logging; its EXE is built locally
+only and has not been published or installed on the host.
 The current default release share is
 `\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases`;
 existing hosts require updated stable supervisor tooling to use it.

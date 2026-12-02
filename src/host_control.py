@@ -198,7 +198,12 @@ def request_at(address, key, message, timeout=10):
 
 def request_control(message, timeout=10):
     """Checks use a fixed SMB budget; other requests retain their caller deadline."""
-    if message == {"operation": "check"} and timeout > 0:
+    if not isinstance(message, dict):
+        raise ValueError("Control messages must be JSON objects.")
+    if (message.get("operation") == "check" and timeout > 0
+            and (set(message) == {"operation"} or
+                 (set(message) == {"operation", "includeSupervisor"}
+                  and message["includeSupervisor"] is True))):
         timeout = RELEASE_CHECK_CONTROL_TIMEOUT
     return request_at(os.environ.get("NPI_CONTROL_PIPE", ""),
                       os.environ.get("NPI_CONTROL_KEY", ""), message, timeout)

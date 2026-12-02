@@ -80,9 +80,11 @@ không nói rõ cần thay đổi.
   Đã kiểm thử ZIP với portable host, đăng nhập Admin, status, rollback và dữ
   liệu giả lập; chưa publish SMB. Hướng dẫn:
   [SMB share update](SMB_SHARE_UPDATE_1_0_4.md).
-- State và manifest host sau đó xác nhận cặp 1.1.1 / 1.1.1. Gói baseline
-  1.1.2 / 1.1.2 và C# Host Manager 1.0.1 đã tạo local, chưa xác nhận cài host; xem
-  [version hiện tại](VERSION_TRACKING.md) và [Host Manager](HOST_MANAGER.md).
+- State và manifest host trước đây xác nhận cặp 1.1.1 / 1.1.1; operator sau đó
+  chuẩn bị tới 1.1.2. Ngày 2026-12-02 health endpoint báo 1.1.4 / 1.1.4.
+  Manager 1.0.4, controller 1.0.0 và supervisor 1.0.1 đã publish; version
+  những thành phần này trên host chưa kiểm tra độc lập. Xem [version hiện tại](VERSION_TRACKING.md) và
+  [quy trình supervisor](SUPERVISOR_WEB_RELEASE_114.md).
 - Mục tiêu phát hành: ZIP code theo version, manifest/checksum, kiểm thử,
   backup nhất quán trước cập nhật, downtime có thông báo và rollback tương
   thích schema. `NPI_App.zip` là client desktop, không phải ZIP cập nhật server.
@@ -100,6 +102,7 @@ không nói rõ cần thay đổi.
 | `deploy_server.bat` | Chuẩn bị Python/dependencies và chạy server LAN; chưa phải updater ZIP. |
 | `scripts/release_app.py`, `run_smb_release.bat` | Build/stage/run version từ SMB, DB/config/storage giữ ở runtime local. |
 | `scripts/host_supervisor.py`, `run_supervised_host.bat` | Adopt UI/Backend baseline; Admin check/update, drain/backup/restart và phục hồi code tương thích. |
+| `scripts/host_controller.py`, `scripts/install_supervisor_controller.py` | Controller ổn định và bootstrap một lần để cập nhật supervisor qua Admin web. |
 | `scripts/build_host_bundle.py`, `scripts/install_fresh_host.py`, `start_host.bat` | Full ZIP offline cài mới: Python portable, baseline, Admin và runtime mới; không import dữ liệu cũ. |
 | `static/js/app-version.js` | Nhãn UI đã load và Backend host báo; không hardcode version trong giao diện. |
 | `.github/instructions/deployment.instructions.md` | Rule version, đóng gói, bảo toàn dữ liệu, kiểm thử và rollback. |

@@ -76,9 +76,9 @@ def check():
     data, error = _protected_json()
     if error:
         return error
-    if data:
+    if data and (set(data) != {"includeSupervisor"} or data["includeSupervisor"] is not True):
         return jsonify(message="Check does not accept paths or other parameters."), 400
-    return _send({"operation": "check"})
+    return _send({"operation": "check", **data})
 
 
 @updates_blueprint.post("/apply")
@@ -90,8 +90,8 @@ def apply():
     try:
         if set(data) != {"type", "version", "checksum", "idempotencyKey"}:
             raise ValueError("Unexpected update fields.")
-        if data["type"] not in {"ui", "backend", "pair"}:
-            raise ValueError("Select UI, Backend or a release pair.")
+        if data["type"] not in {"ui", "backend", "pair", "supervisor"}:
+            raise ValueError("Select UI, Backend, Supervisor or a release pair.")
         check_version(data["version"])
         if not isinstance(data["checksum"], str) or not HASH_PATTERN.fullmatch(data["checksum"]):
             raise ValueError("Invalid catalog checksum.")
