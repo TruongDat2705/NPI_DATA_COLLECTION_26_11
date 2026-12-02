@@ -27,6 +27,7 @@ __pycache__/
 /backups/
 /.npi-host.lock
 /.npi-supervisor/
+/supervisor-test-*/
 ~$*
 /python_portable/
 /get-pip.py
