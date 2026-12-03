@@ -23,3 +23,9 @@ const queueHeading = rule("body.workspace-app:has(#mainNavigation) .dashboard-ac
 assert.match(queueHeading, /margin:\s*0 0 12px(?:;|$)/);
 const actions = rule("body.workspace-app:has(#mainNavigation) .dashboard-quick-actions");
 assert.match(actions, /justify-content:\s*flex-end(?:;|$)/);
+
+const topHeader = rule("body.workspace-app:has(#mainNavigation) .top");
+assert.match(topHeader, /z-index:\s*30(?:;|$)/);
+const sideNav = rule("body.workspace-app:has(#mainNavigation) #mainNavigation");
+assert.match(sideNav, /position:\s*static(?:;|$)/);
+assert.match(sideNav, /z-index:\s*auto(?:;|$)/);

@@ -1403,14 +1403,14 @@ body.workspace-app:has(#mainNavigation) .combined-review-process{padding:12px 0;
 body.workspace-app:has(#mainNavigation) .combined-review-process>span{display:block;margin-top:4px;color:var(--npi-muted);font-size:12px}
 body.workspace-app:has(#mainNavigation){min-width:0;background:var(--npi-canvas);color:var(--npi-ink)}
 body.workspace-app:has(#mainNavigation) .page{display:grid;grid-template-columns:208px minmax(0,1fr);grid-template-rows:auto 1fr;max-width:none;padding:0;gap:0;min-height:100vh}
-body.workspace-app:has(#mainNavigation) .top{grid-column:1/-1;position:sticky;top:0;z-index:20;min-height:70px;padding:12px 24px;background:var(--npi-surface);border-bottom:1px solid var(--npi-line);border-radius:0;color:var(--npi-ink);box-shadow:none}
+body.workspace-app:has(#mainNavigation) .top{grid-column:1/-1;position:sticky;top:0;z-index:30;min-height:70px;padding:12px 24px;background:var(--npi-surface);border-bottom:1px solid var(--npi-line);border-radius:0;color:var(--npi-ink);box-shadow:none}
 body.workspace-app:has(#mainNavigation) .top h1{font-size:18px;line-height:1.2;color:var(--npi-brand);margin:0}
 body.workspace-app:has(#mainNavigation) .workspace-brand{display:flex;align-items:center;gap:12px}
 body.workspace-app:has(#mainNavigation) .workspace-mark{background:var(--npi-brand);color:var(--npi-surface);border-radius:10px;font-size:12px;font-weight:800;padding:12px 8px}
 body.workspace-app:has(#mainNavigation) .top .user-information,body.workspace-app:has(#mainNavigation) .top .user-role,body.workspace-app:has(#mainNavigation) .account-menu-trigger{color:var(--npi-ink)}
 body.workspace-app:has(#mainNavigation) .account-menu-trigger{border:1px solid var(--npi-line);background:var(--npi-surface)}
 body.workspace-app:has(#mainNavigation) .top .user-role{font-size:11px}
-body.workspace-app:has(#mainNavigation) #mainNavigation{grid-column:1;grid-row:2;margin:0;padding:20px 12px;display:flex;flex-direction:column;align-items:stretch;gap:6px;background:var(--npi-brand);border:0;border-radius:0}
+body.workspace-app:has(#mainNavigation) #mainNavigation{position:static;z-index:auto;grid-column:1;grid-row:2;margin:0;padding:20px 12px;display:flex;flex-direction:column;align-items:stretch;gap:6px;background:var(--npi-brand);border:0;border-radius:0}
 body.workspace-app:has(#mainNavigation) #mainNavigation button{min-height:40px;text-align:left;border:0;border-radius:7px;background:transparent;color:var(--npi-line);padding:10px 12px;font-size:13px;white-space:normal}
 body.workspace-app:has(#mainNavigation) #mainNavigation button:hover{background:var(--npi-brand-hover);color:var(--npi-surface)}
 body.workspace-app:has(#mainNavigation) #mainNavigation button.on{background:var(--npi-chart-blue);color:var(--npi-surface);box-shadow:none}
