@@ -178,13 +178,11 @@ function accountChangeCard(item) {
             <h3>Current profile</h3>
             <div><b>Name:</b> ${E(current.display_name)}</div>
             <div><b>Username:</b> ${E(current.username)}</div>
-            <div><b>Email:</b> ${E(current.email)}</div>
           </div>
           <div>
             <h3>Requested profile</h3>
             <div><b>Name:</b> ${E(requested.display_name)}</div>
             <div><b>Username:</b> ${E(requested.username)}</div>
-            <div><b>Email:</b> ${E(requested.email)}</div>
           </div>
         </div>`}
     <div class="actions">
@@ -328,7 +326,6 @@ function userCard(user) {
     <div class="grid">
       <div><span class="muted">Display Name</span><br><b>${E(user.display_name)}</b></div>
       <div><span class="muted">Username</span><br><b>${E(user.username)}</b></div>
-      <div><span class="muted">Email</span><br><b>${E(user.email)}</b></div>
       <div><span class="muted">Requested Role</span><br><span class="badge">${E(role)}</span></div>
     </div>
     <div class="approval">
@@ -362,7 +359,6 @@ function accountCard(user) {
     <div class="grid">
       <div><span class="muted">Display Name</span><br><b>${E(user.display_name)}</b></div>
       <div><span class="muted">Username</span><br><b>${E(user.username)}</b></div>
-      <div><span class="muted">Email</span><br><b>${E(user.email)}</b></div>
       <div><span class="muted">Role / Status</span><br><span class="badge">${E(role)} / ${E(status)}</span></div>
     </div>
     <div class="actions">

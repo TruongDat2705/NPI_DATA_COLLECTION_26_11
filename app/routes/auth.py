@@ -118,13 +118,9 @@ def _notify_active_admins(connection, notification_type, title, message, created
         )
 
 
-def _is_valid_email(email):
-    if not email or len(email) > 254:
-        return False
-    if any(ch.isspace() or ord(ch) < 32 for ch in email):
-        return False
-    local, sep, domain = email.partition("@")
-    return bool(sep and local and domain and "@" not in domain)
+def _generate_placeholder_email():
+    """Satisfy users.email NOT NULL UNIQUE without collecting an email address."""
+    return f"no-email+{secrets.token_hex(16)}@local.invalid"
 
 
 def _rate_limited_response(retry_after, message=None):
@@ -154,13 +150,6 @@ def normalize_username(value):
         return ""
 
     return str(value).strip()
-
-
-def normalize_email(value):
-    if value is None:
-        return ""
-
-    return str(value).strip().lower()
 
 
 def session_device_label(user_agent):
@@ -282,9 +271,7 @@ def register():
         payload.get("username")
     )
 
-    email = normalize_email(
-        payload.get("email")
-    )
+    email = _generate_placeholder_email()
 
     password = str(
         payload.get(
@@ -313,22 +300,6 @@ def register():
             "status": "INVALID_REQUEST",
             "message": (
                 "Username must contain between 1 and 80 characters."
-            ),
-        }), 400
-
-    if not email:
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "Email is required."
-            ),
-        }), 400
-
-    if not _is_valid_email(email):
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "Please enter a valid email address."
             ),
         }), 400
 
@@ -377,14 +348,6 @@ def register():
                 return jsonify({
                     "status": "CONFLICT",
                     "message": "This username is already registered.",
-                }), 409
-            if connection.execute(
-                "SELECT 1 FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
-                (email,),
-            ).fetchone() is not None:
-                return jsonify({
-                    "status": "CONFLICT",
-                    "message": "This email address is already registered.",
                 }), 409
 
             cursor = connection.execute(
@@ -481,14 +444,6 @@ def register():
                 "status": "CONFLICT",
                 "message": (
                     "This username is already registered."
-                ),
-            }), 409
-
-        if "users.email" in error_text:
-            return jsonify({
-                "status": "CONFLICT",
-                "message": (
-                    "This email address is already registered."
                 ),
             }), 409
 
@@ -883,7 +838,6 @@ def login():
                 "userId": user.user_id,
                 "username": user.username,
                 "displayName": user.display_name,
-                "email": user.email,
                 "role": user.approved_role,
                 "accountStatus": (
                     user.account_status
@@ -916,7 +870,6 @@ def current_user_information():
                 "userId": current_user.user_id,
                 "username": current_user.username,
                 "displayName": current_user.display_name,
-                "email": current_user.email,
                 "requestedRole": current_user.requested_role,
                 "role": current_user.approved_role,
                 "accountStatus": current_user.account_status,
@@ -1135,7 +1088,6 @@ def account_change_request_status():
 def request_profile_change():
     payload = request.get_json(silent=True) or {}
     username = normalize_username(payload.get("username"))
-    email = normalize_email(payload.get("email"))
     display_name = str(payload.get("displayName") or "").strip()
     if not username or len(username) > 80:
         return jsonify({
@@ -1146,11 +1098,6 @@ def request_profile_change():
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Display Name must contain between 1 and 120 characters.",
-        }), 400
-    if not _is_valid_email(email):
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": "Enter a valid email address.",
         }), 400
 
     now = utc_now_text()
@@ -1168,24 +1115,24 @@ def request_profile_change():
         if is_admin:
             conflict = connection.execute(
                 """
-                SELECT username, email
+                SELECT username
                 FROM users
                 WHERE user_id != ?
                   AND deleted_at_utc IS NULL
-                  AND (LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?))
+                  AND LOWER(username) = LOWER(?)
                 LIMIT 1
                 """,
-                (current_user.user_id, username, email),
+                (current_user.user_id, username),
             ).fetchone()
             if conflict:
                 return jsonify({
                     "status": "PROFILE_CONFLICT",
-                    "message": "That username or email address is already in use.",
+                    "message": "That username is already in use.",
                 }), 409
 
             current_row = connection.execute(
                 """
-                SELECT username, email, display_name
+                SELECT username, display_name
                 FROM users
                 WHERE user_id = ?
                   AND deleted_at_utc IS NULL
@@ -1201,7 +1148,6 @@ def request_profile_change():
             current_profile = dict(current_row)
             updated_profile = {
                 "username": username,
-                "email": email,
                 "display_name": display_name,
             }
             if current_profile == updated_profile:
@@ -1213,10 +1159,10 @@ def request_profile_change():
             connection.execute(
                 """
                 UPDATE users
-                SET username = ?, email = ?, display_name = ?
+                SET username = ?, display_name = ?
                 WHERE user_id = ?
                 """,
-                (username, email, display_name, current_user.user_id),
+                (username, display_name, current_user.user_id),
             )
             cancelled_request_ids = []
             if existing and existing["request_type"] == "PROFILE_UPDATE":
@@ -1263,7 +1209,7 @@ def request_profile_change():
 
         current_row = connection.execute(
             """
-            SELECT username, email, display_name
+            SELECT username, display_name
             FROM users
             WHERE user_id = ?
             """,
@@ -1272,7 +1218,6 @@ def request_profile_change():
         current_profile = dict(current_row)
         requested_profile = {
             "username": username,
-            "email": email,
             "display_name": display_name,
         }
         if current_profile == requested_profile:

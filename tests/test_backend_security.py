@@ -43,6 +43,7 @@ import src.process_template_engine as template_engine
 from src.request_engine import RequestEngine
 from src.session_management import register_session, touch_session
 from src.submission_engine import SubmissionEngine
+from src.web_update_engine import database_schema_digest
 
 
 def _make_valid_xlsx_bytes():
@@ -1069,6 +1070,141 @@ class BackendSecurityTests(unittest.TestCase):
             headers={CSRF_HEADER_NAME: csrf},
         )
         self.assertEqual(ok_five.status_code, 200)
+
+    def test_email_removed_across_register_profile_and_admin(self):
+        digest_before = database_schema_digest(self.db_path)
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        token = client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+
+        # 1. Two users register without email -> distinct internal placeholders, DB schema_digest unchanged
+        r1 = client.post(
+            "/api/auth/register",
+            json={
+                "displayName": "No Email One",
+                "username": "noemail1",
+                "password": "abcde",
+                "requestedRole": "OPERATOR",
+            },
+            headers={CSRF_HEADER_NAME: token},
+        )
+        self.assertEqual(r1.status_code, 201)
+        r2 = client.post(
+            "/api/auth/register",
+            json={
+                "displayName": "No Email Two",
+                "username": "noemail2",
+                "password": "abcde",
+                "requestedRole": "OWNER",
+            },
+            headers={CSRF_HEADER_NAME: token},
+        )
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(database_schema_digest(self.db_path), digest_before)
+
+        with self.db.connect() as conn:
+            emails = [
+                row["email"]
+                for row in conn.execute(
+                    "SELECT email FROM users WHERE username IN ('noemail1', 'noemail2') ORDER BY username"
+                ).fetchall()
+            ]
+        self.assertEqual(len(emails), 2)
+        self.assertNotEqual(emails[0], emails[1])
+        for placeholder in emails:
+            self.assertTrue(placeholder.startswith("no-email+"))
+            self.assertTrue(placeholder.endswith("@local.invalid"))
+
+        # 2. Login, /api/me, /api/operators, /api/admin/users* do NOT expose email
+        admin_client = flask_app.test_client()
+        ad_init = admin_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        ad_login = admin_client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "AdminPass123!"},
+            headers={CSRF_HEADER_NAME: ad_init},
+        )
+        self.assertEqual(ad_login.status_code, 200)
+        self.assertNotIn("email", ad_login.get_json()["user"])
+        ad_csrf = ad_login.get_json()["csrfToken"]
+        self.assertNotIn("email", admin_client.get("/api/me").get_json()["user"])
+        for u in admin_client.get("/api/admin/users").get_json()["users"]:
+            self.assertNotIn("email", u)
+        for u in admin_client.get("/api/admin/users/pending").get_json()["users"]:
+            self.assertNotIn("email", u)
+        for op in admin_client.get("/api/operators").get_json()["operators"]:
+            self.assertNotIn("email", op)
+
+        # Admin direct profile self-update without email succeeds and checks username case-insensitively
+        dup_admin = admin_client.post(
+            "/api/auth/profile-change-request",
+            json={"displayName": "Admin", "username": "OWNER"},
+            headers={CSRF_HEADER_NAME: ad_csrf},
+        )
+        self.assertEqual(dup_admin.status_code, 409)
+        ok_admin = admin_client.post(
+            "/api/auth/profile-change-request",
+            json={"displayName": "Admin Updated", "username": "admin"},
+            headers={CSRF_HEADER_NAME: ad_csrf},
+        )
+        self.assertEqual(ok_admin.status_code, 200)
+        self.assertNotIn("email", ok_admin.get_json()["profile"])
+
+        # 3. Non-admin profile change request without email + Admin approval succeeds
+        op_client = flask_app.test_client()
+        op_init = op_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        op_login = op_client.post(
+            "/api/auth/login",
+            json={"username": "operator", "password": "OperatorPass123!"},
+            headers={CSRF_HEADER_NAME: op_init},
+        )
+        self.assertEqual(op_login.status_code, 200)
+        op_csrf = op_login.get_json()["csrfToken"]
+        op_req = op_client.post(
+            "/api/auth/profile-change-request",
+            json={"displayName": "Operator Renamed", "username": "operator_new"},
+            headers={CSRF_HEADER_NAME: op_csrf},
+        )
+        self.assertEqual(op_req.status_code, 201)
+
+        pending_reqs = admin_client.get("/api/admin/account-change-requests").get_json()["requests"]
+        self.assertEqual(len(pending_reqs), 1)
+        self.assertNotIn("email", pending_reqs[0])
+        cr_id = pending_reqs[0]["change_request_id"]
+        approve_res = admin_client.post(
+            f"/api/admin/account-change-requests/{cr_id}/decision",
+            json={"decision": "APPROVE"},
+            headers={CSRF_HEADER_NAME: ad_csrf},
+        )
+        self.assertEqual(approve_res.status_code, 200)
+        with self.db.connect() as conn:
+            op_row = conn.execute(
+                "SELECT username, display_name FROM users WHERE user_id = 3"
+            ).fetchone()
+        self.assertEqual((op_row["username"], op_row["display_name"]), ("operator_new", "Operator Renamed"))
+
+        # 4. Legacy pending PROFILE_UPDATE row containing "email" in JSON still approves cleanly
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO account_change_requests
+                    (user_id, request_type, requested_profile_json, status, requested_at_utc)
+                VALUES (2, 'PROFILE_UPDATE', '{"username":"owner_v2","email":"legacy@example.com","display_name":"Owner V2"}', 'PENDING', ?)
+                """,
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+            legacy_id = cur.lastrowid
+            conn.commit()
+        legacy_approve = admin_client.post(
+            f"/api/admin/account-change-requests/{legacy_id}/decision",
+            json={"decision": "APPROVE"},
+            headers={CSRF_HEADER_NAME: ad_csrf},
+        )
+        self.assertEqual(legacy_approve.status_code, 200)
+        with self.db.connect() as conn:
+            owner_row = conn.execute(
+                "SELECT username, display_name FROM users WHERE user_id = 2"
+            ).fetchone()
+        self.assertEqual((owner_row["username"], owner_row["display_name"]), ("owner_v2", "Owner V2"))
 
     def test_must_change_password_survives_auth_version_bump_and_admin_page_redirects(self):
         flask_app = self._make_full_app(allow_lan_http=True)

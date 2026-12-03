@@ -178,8 +178,6 @@ async function loadCurrentUser() {
           currentUser.displayName || "";
         document.getElementById("profileUsername").value =
           currentUser.username || "";
-        document.getElementById("profileEmail").value =
-          currentUser.email || "";
         if (!currentUser.mustChangePassword) {
           loadNotifications();
           refreshMyTicketCount();
@@ -291,10 +289,8 @@ async function openProfileDialog() {
         currentUser = me.user;
         const displayEl = document.getElementById("profileDisplayName");
         const usernameEl = document.getElementById("profileUsername");
-        const emailEl = document.getElementById("profileEmail");
         if (displayEl) displayEl.value = currentUser.displayName || "";
         if (usernameEl) usernameEl.value = currentUser.username || "";
-        if (emailEl) emailEl.value = currentUser.email || "";
         const nameEl = document.getElementById("currentUserName");
         if (nameEl) {
           nameEl.textContent = currentUser.displayName || currentUser.username || "";
@@ -328,7 +324,7 @@ async function loadAccountChangeRequestStatus(preserveFeedback = false) {
       submitBtn.disabled = pending && !isAdmin;
       submitBtn.textContent = isAdmin ? "Save Profile" : "Submit Profile Change";
     }
-    ["profileDisplayName", "profileUsername", "profileEmail"].forEach(id => {
+    ["profileDisplayName", "profileUsername"].forEach(id => {
       const input = document.getElementById(id);
       if (input) input.disabled = pending && !isAdmin;
     });
@@ -371,13 +367,11 @@ document.getElementById("profileChangeForm")?.addEventListener("submit", async e
       body: JSON.stringify({
         displayName: document.getElementById("profileDisplayName").value.trim(),
         username: document.getElementById("profileUsername").value.trim(),
-        email: document.getElementById("profileEmail").value.trim(),
       }),
     });
     if (result.profile) {
       currentUser.displayName = result.profile.display_name;
       currentUser.username = result.profile.username;
-      currentUser.email = result.profile.email;
       document.getElementById("currentUserName").textContent =
         result.profile.display_name || result.profile.username;
     }

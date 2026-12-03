@@ -1,7 +1,6 @@
 const registerForm = document.getElementById("registerForm");
     const displayNameInput = document.getElementById("displayName");
     const usernameInput = document.getElementById("username");
-    const emailInput = document.getElementById("email");
     const passwordInput = document.getElementById("password");
     const confirmPasswordInput = document.getElementById("confirmPassword");
     const requestedRoleSelect = document.getElementById("requestedRole");
@@ -45,7 +44,6 @@ const registerForm = document.getElementById("registerForm");
 
       const displayName = displayNameInput.value.trim();
       const username = usernameInput.value.trim();
-      const email = emailInput.value.trim();
       const password = passwordInput.value;
       const confirmPassword = confirmPasswordInput.value;
       const requestedRole = requestedRoleSelect.value;
@@ -59,12 +57,6 @@ const registerForm = document.getElementById("registerForm");
       if (!username) {
         showMessage("Please enter your username.");
         usernameInput.focus();
-        return;
-      }
-
-      if (!email || !emailInput.validity.valid) {
-        showMessage("Please enter a valid email address.");
-        emailInput.focus();
         return;
       }
 
@@ -92,7 +84,6 @@ const registerForm = document.getElementById("registerForm");
           body: JSON.stringify({
             displayName,
             username,
-            email,
             password,
             requestedRole
           })

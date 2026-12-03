@@ -114,7 +114,6 @@ def pending_users():
             SELECT
                 user_id,
                 username,
-                email,
                 display_name,
                 requested_role,
                 approved_role,
@@ -141,7 +140,6 @@ def all_users():
             SELECT
                 user_id,
                 username,
-                email,
                 display_name,
                 requested_role,
                 approved_role,
@@ -229,7 +227,6 @@ def pending_account_change_requests():
                 requests.change_request_id,
                 requests.user_id,
                 users.username,
-                users.email,
                 users.display_name,
                 users.approved_role,
                 requests.request_type,
@@ -318,30 +315,14 @@ def decide_account_change_request(change_request_id):
                             "status": "CONFLICT",
                             "message": "The requested username is already in use.",
                         }), 409
-                    email_conflict = connection.execute(
-                        """
-                        SELECT 1
-                        FROM users
-                        WHERE LOWER(email) = LOWER(?)
-                          AND user_id != ?
-                        LIMIT 1
-                        """,
-                        (profile["email"], change_request["user_id"]),
-                    ).fetchone()
-                    if email_conflict is not None:
-                        return jsonify({
-                            "status": "CONFLICT",
-                            "message": "The requested email address is already in use.",
-                        }), 409
                     updated = connection.execute(
                         """
                         UPDATE users
-                        SET username = ?, email = ?, display_name = ?
+                        SET username = ?, display_name = ?
                         WHERE user_id = ? AND deleted_at_utc IS NULL
                         """,
                         (
                             profile["username"],
-                            profile["email"],
                             profile["display_name"],
                             change_request["user_id"],
                         ),
@@ -431,11 +412,6 @@ def decide_account_change_request(change_request_id):
             return jsonify({
                 "status": "CONFLICT",
                 "message": "The requested username is already in use.",
-            }), 409
-        if "users.email" in message:
-            return jsonify({
-                "status": "CONFLICT",
-                "message": "The requested email address is already in use.",
             }), 409
         return jsonify({
             "status": "CONFLICT",

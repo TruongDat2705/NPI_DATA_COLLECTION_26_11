@@ -629,7 +629,6 @@ async function runTests() {
       registerForm: {addEventListener(ev, fn) { if (ev === "submit") regSubmit = fn; }, reset() {}, hidden: false},
       displayName: {value: "Bob", focus() {}},
       username: {value: "bob", focus() {}},
-      email: {value: "bob@example.com", validity: {valid: true}, focus() {}},
       password: {value: "longpassword123", type: "password", focus() {}},
       confirmPassword: {value: "longpassword123", type: "password", focus() {}},
       requestedRole: {value: "OPERATOR"},
@@ -644,6 +643,9 @@ async function runTests() {
     await regSubmit({preventDefault() {}});
     assert.equal(recorded.at(-1).url, "/api/auth/register");
     assert.equal(recorded.at(-1).options.headers["X-CSRF-Token"], "csrf-wire-token");
+    const regBody = JSON.parse(recorded.at(-1).options.body);
+    assert.equal("email" in regBody, false);
+    assert.equal(regBody.username, "bob");
   }
 
   console.log("Frontend security abuse tests (XSS, URL scheme, CSV injection, CSRF contract) passed.");

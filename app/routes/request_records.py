@@ -32,8 +32,7 @@ def list_active_operators():
             SELECT
                 user_id,
                 username,
-                display_name,
-                email
+                display_name
             FROM users
             WHERE approved_role = 'OPERATOR'
               AND account_status = 'ACTIVE'
