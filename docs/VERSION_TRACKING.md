@@ -1,14 +1,17 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-02**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-03**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.4**; pair trên SMB đã kiểm tra catalog |
-| Backend mới nhất đã tạo & publish | **1.1.4**; pair trên SMB đã kiểm tra catalog |
+| UI mới nhất đã tạo & publish | **1.1.7**; pair trên SMB đã kiểm tra catalog (`invalidPairCount: 0`, `check_host_pair` đạt `COMPATIBLE`) |
+| Backend mới nhất đã tạo & publish | **1.1.7**; pair trên SMB đã kiểm tra catalog (`invalidPairCount: 0`, `check_host_pair` đạt `COMPATIBLE`) |
+| SHA-256 UI `1.1.7` | `d75b5393abff7a9d965d2c9abca3a156c6d0f18f23f73b6cc2b1a9f98dbf3910` |
+| SHA-256 Backend `1.1.7` | `33578915e9bf3a0944e71a5d270cb4e66da6ee0f61f712705873059889a83e4f` |
+| SHA-256 Pair `1.1.7` (`NPI-pair-v1.1.7.json`) | `d5200db883a9b6790836c5f0ee57abf8f346357108708936bb38188917aecfdf` |
 | SHA-256 UI `1.1.4` | `ef957ab2e832545f255d71b9ed57fe50a85520c7608160ee5430ee4a578a977f` |
 | SHA-256 Backend `1.1.4` | `0617c450530f6b5363bd7b048085565d292055af3a41e96b50f3971bed19553a` |
 | SHA-256 UI `1.1.3` | `5d81bb6e18938abd1f142c855ea17bd059c5b8c50a633c2c9566d5d6a6574511` |
@@ -21,8 +24,8 @@ Cập nhật gần nhất: **2026-12-02**. Tài liệu này theo dõi phiên b�
 | Host Manager 1.0.5 | EXE thêm log bền vững đã build local; SHA-256 `ed0f8e642638935df27748d5d1419c16c230298f8b5553b0380e4205a30b539f`; chưa publish hoặc cài host |
 | Baseline nhúng trong Host Manager | UI/Backend `1.1.2`; SHA-256 `ee9bf740ef8ec716518f30b24d39c951e9032130ef7d1a2f34946242e9c9c238` |
 | Host Manager 1.0.3 EXE | SHA-256 `52534d4fb6deddea0623b0211c2cdc51684fc7efacf9e75177ba882f1fb7ee4c` |
-| Phát hành | Cặp `1.1.4`, controller `1.0.0`, supervisor `1.0.1` và Manager `1.0.4` đã publish; ZIP/hash/catalog đọc lại thành công |
-| Host | Health endpoint xác nhận UI `1.1.4` / Backend `1.1.4` ngày 2026-12-02; version Manager, controller và supervisor chưa được kiểm tra độc lập |
+| Phát hành | Cặp `1.1.7` (UI/Backend), cùng các bản trước `1.1.3`–`1.1.6`, controller `1.0.0`, supervisor `1.0.1` và Manager `1.0.4` đã publish trên SMB; ZIP/hash/catalog đọc lại thành công |
+| Host | Ghi nhận gần nhất ngày 2026-12-02 đạt UI/Backend `1.1.6`, Supervisor `1.0.1` (bản `1.1.7` mới publish SMB, **chưa cài lên host**) |
 | Cài đặt và rollback | [Supervisor web release 1.1.4](SUPERVISOR_WEB_RELEASE_114.md) |
 
 ## Trạng thái host
@@ -49,6 +52,7 @@ vẫn local và chưa commit.
 
 | Ngày | UI / Backend | Nội dung | Tình trạng ghi nhận |
 |---|---|---|---|
+| 2026-12-03 | UI/Backend `1.1.7` | Đăng ký mật khẩu tối thiểu 5 ký tự; điều hướng thông báo theo loại & role (Admin/Owner/Operator) + Admin hash tabs; cho phép chọn process 0 Data Requirement; sửa lỗi mất/ẩn custom data khi bấm Done ở Step 2; web favicon `/favicon.ico` & `static/npi_app.ico`; kèm native Desktop Launcher `.exe` | Đã push `origin/main` (`893c6dd`) và publish SMB (`publish_release.py --skip-tests`), chưa cài host. Kiểm chứng trước publish: `node --test tests\*.js` **64/64 PASS**; `unittest discover -s tests` **279 PASS**, 10 skip, 12 test HostManager `.NET SDK` không chạy được do máy build không có `.NET SDK`; `bandit -r app src -ll` **0** lỗi Medium/High; đọc lại catalog & `check_host_pair` đạt `COMPATIBLE` (chỉ có 2 file `.pptx` untracked ở local nên `workingTreeChanges` ghi nhận 2 file đó). UI SHA-256 `d75b5393abff7a9d965d2c9abca3a156c6d0f18f23f73b6cc2b1a9f98dbf3910`, Backend SHA-256 `33578915e9bf3a0944e71a5d270cb4e66da6ee0f61f712705873059889a83e4f`, Pair SHA-256 `d5200db883a9b6790836c5f0ee57abf8f346357108708936bb38188917aecfdf` |
 | 2026-12-02 | UI/Backend `1.1.6`, Supervisor `1.0.1` | Cùng source 1.1.5 + lệnh publish/cài một chạm (`publish_release.bat`, `install_latest.bat`) | Đã publish và cài qua `--install`; health host xác nhận UI/Backend `1.1.6`, status báo Supervisor `1.0.1`. UI SHA-256 `99bbd676d5714c5e8c0b57da49b3a440d275d81ff398ec54c9d12c005d42fb62`, Backend `ff8ae930de8a86690ed617f58fdc82264530ac126afcecbc47c4113560d398ef` |
 | 2026-12-02 | UI/Backend `1.1.5` | Tinh chỉnh giao diện: bỏ KPI/nút trùng, quick filter gọn trên Requests, empty state nhẹ hơn, tiêu đề và hướng dẫn cho Data Requirements, nút header dạng ghost; nút **Update all** trong Admin → Updates; lệnh `publish_release.bat` | Đã publish SMB bằng `publish_release.py` (JS 64 pass, Python 296 OK); UI SHA-256 `7231e8e0cb6e007e276a6d8882a1b3b16a84e660997145592db717a857910a94`, Backend `a51eed9b59496db35a78c0a93f0e4e65f75f5a72133c14c9a27dcb1e73fd03db`; chưa cài host |
 | 2026-12-02 | UI/Backend `1.1.4`, Supervisor `1.0.1`, Manager `1.0.4` | Cập nhật supervisor qua web; controller bootstrap một lần | Đã publish; health host xác nhận cặp `1.1.4`, các thành phần host chưa kiểm tra version độc lập |
