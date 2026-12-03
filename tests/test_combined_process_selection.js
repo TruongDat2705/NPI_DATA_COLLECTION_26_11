@@ -206,7 +206,84 @@ vm.runInContext(
     ["D1", "D2"],
   );
 
-  console.log("Selecting a process selects all its data items.");
+  // Custom row Done preserves values, readonly layout sizing, and selection
+  const customFields = [
+    {
+      value: "CUST-01",
+      defaultValue: "",
+      title: "",
+      readOnly: false,
+      dataset: {field: "DataCode"},
+      style: {height: ""},
+      scrollHeight: 36,
+      offsetHeight: 34,
+      clientHeight: 32,
+      scrollTop: 5,
+    },
+    {
+      value: "Custom Check",
+      defaultValue: "",
+      title: "",
+      readOnly: false,
+      dataset: {field: "DataName"},
+      style: {height: ""},
+      scrollHeight: 36,
+      offsetHeight: 34,
+      clientHeight: 32,
+      scrollTop: 4,
+    },
+  ];
+  const customRow = {
+    dataset: {custom: "true", index: "-1"},
+    querySelectorAll(sel) {
+      return sel === "[data-editable]" || sel === "[data-field]" ? customFields : [];
+    },
+    querySelector() { return null; },
+  };
+  const customDoneButton = {
+    textContent: "Done",
+    closest(sel) { return sel === ".combined-data-row" ? customRow : null; },
+    after() {},
+  };
+  context.toggleCombinedDataEdit(customDoneButton);
+  assert.equal(customDoneButton.textContent, "Edit");
+  assert.equal(customFields[0].readOnly, true);
+  assert.equal(customFields[0].value, "CUST-01");
+  assert.equal(customFields[0].defaultValue, "CUST-01");
+  assert.equal(customFields[0].title, "CUST-01");
+  assert.equal(customFields[0].scrollTop, 0);
+  assert.equal(customFields[0].style.height, "38px");
+  assert.equal(customFields[1].value, "Custom Check");
+
+  context.toggleCombinedDataEdit(customDoneButton);
+  assert.equal(customDoneButton.textContent, "Save");
+  assert.equal(customFields[0].readOnly, false);
+  customFields[0].value = "CUST-02";
+  context.toggleCombinedDataEdit(customDoneButton);
+  assert.equal(customDoneButton.textContent, "Edit");
+  assert.equal(customFields[0].readOnly, true);
+  assert.equal(customFields[0].value, "CUST-02");
+  assert.equal(customFields[0].defaultValue, "CUST-02");
+
+  // Process without data requirements stays selected when 0 items are checked
+  context.productData.processes.push({
+    ProcessCode: "P-EMPTY",
+    ProcessName: "Visual Check",
+    DataCollection: [],
+  });
+  const emptyProcessCheck = {checked: true};
+  const origQuerySelector = context.document.querySelector;
+  const origQuerySelectorAll = context.document.querySelectorAll;
+  context.document.querySelector = sel => (
+    sel === '.combined-process-check[data-process-index="1"]' ? emptyProcessCheck : origQuerySelector(sel)
+  );
+  context.document.querySelectorAll = sel => (
+    sel === '.combined-item-check[data-process-index="1"]:checked' ? [] : origQuerySelectorAll(sel)
+  );
+  context.syncCombinedProcessSelection(1);
+  assert.equal(emptyProcessCheck.checked, true);
+
+  console.log("Selecting a process selects all its data items and custom rows persist on Done.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

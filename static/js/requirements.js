@@ -177,6 +177,9 @@ function dataTable(
   items,
   checks = false
 ) {
+  if (!Array.isArray(items) || !items.length) {
+    return '<div class="empty">No data requirements for this process.</div>';
+  }
   return `
     <div class="wrap">
       <table>

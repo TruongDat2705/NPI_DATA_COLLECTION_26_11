@@ -264,6 +264,18 @@ def create_app():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.get("/favicon.ico")
+    def favicon():
+        response = make_response(
+            send_from_directory(
+                str(STATIC_DIRECTORY),
+                "npi_app.ico",
+                mimetype="image/x-icon",
+            )
+        )
+        response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
+
     @app.get("/")
     def application_page():
         if not current_user.is_authenticated:

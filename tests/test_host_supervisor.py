@@ -86,7 +86,7 @@ def wait_until(predicate, timeout=30):
 
 class SupervisorProcessTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path.cwd() / ("supervisor-test-" + uuid.uuid4().hex)
+        self.root = Path.cwd() / ("supervisor-test-" + uuid.uuid4().hex[:8])
         self.root.mkdir()
         self.addCleanup(shutil.rmtree, self.root)
         self.source = self.root / "source"

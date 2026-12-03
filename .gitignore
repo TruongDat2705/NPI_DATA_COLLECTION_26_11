@@ -4,14 +4,13 @@
 __pycache__/
 *.py[cod]
 
-# Local application data and uploaded files
-/data/npi_requests.db-shm
-/data/npi_requests.db-wal
-/data/secret_key.txt
-/wheels/
-/storage/process_documents/
-/storage/submissions/
-/storage/ticket_attachments/
+# Local application data, runtime configuration, and uploaded files
+/data/
+/config/
+/storage/
+/NPI Data Collection.exe
+/NPI_URL.txt
+/WAFER_SAW_WASH.original.xlsx
 /ONSZ ALR data collection form.xlsx
 /Product_Library.xlsx
 /workflow.html
@@ -24,11 +23,22 @@ __pycache__/
 /src-tauri/target/
 /release/
 /releases/
-/backups/
 /.npi-host.lock
 /.npi-supervisor/
 /supervisor-test-*/
 ~$*
+/wheels/
 /python_portable/
 /get-pip.py
 /python-3.*-embed-amd64.zip
+
+# Secrets, private keys, and local backups
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+/backups/
+/PROJECT_CONTEXT.md

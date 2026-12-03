@@ -1,231 +1,167 @@
-import ast
-import unittest
+import os
+import shutil
+import subprocess
 import tempfile
-from unittest.mock import Mock, patch
+import unittest
 from pathlib import Path
 
-import launcher
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+NATIVE_EXE = REPO_ROOT / "NPI Data Collection.exe"
 
 
-class LauncherStartupTests(unittest.TestCase):
-    def test_allows_remote_http_url(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            config = Path(temporary_directory) / "NPI_URL.txt"
-            config.write_text("http://npi-host:9172", encoding="utf-8")
-            with patch(
-                "launcher.application_directory",
-                return_value=Path(temporary_directory),
-            ):
-                self.assertEqual(
-                    launcher.application_url(),
-                    "http://npi-host:9172",
-                )
+class NativeDesktopLauncherTests(unittest.TestCase):
+    def test_legacy_launcher_artifacts_removed(self):
+        legacy_paths = [
+            REPO_ROOT / "NPI_App.zip",
+            REPO_ROOT / "NPI_URL.txt",
+            REPO_ROOT / "launcher.py",
+            REPO_ROOT / "Open_NPI_App.bat",
+            REPO_ROOT / "Install_Desktop_Shortcut.bat",
+            REPO_ROOT / "packaging" / "NPI Data Collection.spec",
+            REPO_ROOT / "packaging" / "launcher-requirements.txt",
+            REPO_ROOT / "packaging" / "build_launcher.bat",
+            REPO_ROOT / "release" / "NPI_App",
+            REPO_ROOT / "release" / "pyinstaller",
+            REPO_ROOT / "release" / "build",
+            REPO_ROOT / "release" / "NPI_Desktop_Shortcut",
+            REPO_ROOT / "release" / "NPI_Desktop_Shortcut.zip",
+            REPO_ROOT / "release" / "NPI_URL.txt",
+        ]
+        for path in legacy_paths:
+            with self.subTest(path=str(path)):
+                self.assertFalse(path.exists(), f"Legacy artifact still exists: {path}")
 
-    def test_allows_http_and_https_urls(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            config = Path(temporary_directory) / "NPI_URL.txt"
-            with patch(
-                "launcher.application_directory",
-                return_value=Path(temporary_directory),
-            ):
-                for url in (
-                    "https://npi-host:443",
-                    "http://10.240.53.133:9172",
-                    "http://127.0.0.1:9172",
-                ):
-                    with self.subTest(url=url):
-                        config.write_text(url, encoding="utf-8")
-                        self.assertEqual(launcher.application_url(), url)
+        self.assertTrue(NATIVE_EXE.is_file())
+        self.assertTrue((REPO_ROOT / "packaging" / "desktop_launcher.cs").is_file())
+        self.assertTrue((REPO_ROOT / "packaging" / "build_desktop_exe.bat").is_file())
+        self.assertTrue((REPO_ROOT / "release" / "NPI Data Collection.exe").is_file())
 
-    def test_login_url_uses_login_route_without_duplication(self):
-        self.assertEqual(
-            launcher.login_url("http://127.0.0.1:9172"),
-            "http://127.0.0.1:9172/login",
-        )
-        self.assertEqual(
-            launcher.login_url("http://127.0.0.1:9172/"),
-            "http://127.0.0.1:9172/login",
-        )
-        self.assertEqual(
-            launcher.login_url("http://127.0.0.1:9172/login"),
-            "http://127.0.0.1:9172/login",
-        )
+    @unittest.skipUnless(os.name == "nt", "Native Windows desktop launcher EXE test requires Windows.")
+    def test_native_exe_default_and_config_precedence(self):
+        self.assertTrue(NATIVE_EXE.is_file())
+        self.assertLess(NATIVE_EXE.stat().st_size, 50_000)
 
-    def test_detects_local_hostname_as_server_host(self):
-        with patch("launcher.socket.gethostname", return_value="npi-host"):
-            self.assertTrue(
-                launcher.should_start_local_server(
-                    "http://npi-host:9172"
-                )
-            )
-
-    @patch(
-        "launcher.local_ip_addresses",
-        return_value={"192.168.1.20"},
-    )
-    @patch(
-        "launcher.socket.getaddrinfo",
-        return_value=[(None, None, None, None, ("192.168.1.20", 0))],
-    )
-    def test_detects_local_dns_alias_as_server_host(
-        self,
-        _getaddrinfo,
-        _local_addresses,
-    ):
-        self.assertTrue(
-            launcher.should_start_local_server(
-                "http://npi-alias:9172"
-            )
-        )
-
-    def test_does_not_start_local_server_for_remote_host(self):
-        with patch("launcher.socket.gethostname", return_value="npi-host"), \
-             patch("launcher.socket.getfqdn", return_value="npi-host.local"), \
-             patch("launcher.socket.getaddrinfo", side_effect=OSError), \
-             patch("launcher.local_ip_addresses", return_value=set()):
-            self.assertFalse(
-                launcher.should_start_local_server(
-                    "http://remote-host:9172"
-                )
-            )
-
-    def test_main_starts_server_when_local_host_is_unavailable(self):
-        process = Mock()
-        with patch(
-            "launcher.application_url",
-            return_value="http://npi-host:9172",
-        ), patch(
-            "launcher.should_start_local_server",
-            return_value=True,
-        ), patch(
-            "launcher.local_server_is_available",
-            return_value=False,
-        ), patch(
-            "launcher.start_local_server",
-            return_value=process,
-        ) as start_server, patch(
-            "launcher.wait_for_local_server",
-        ) as wait_for_server, patch(
-            "launcher._probe_http_url",
-            return_value=200,
-        ) as probe_http_url, patch(
-            "launcher.ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID",
-        ), patch(
-            "launcher.open_desktop_window",
-        ) as open_window:
-            launcher.main()
-
-        probe_http_url.assert_called_once_with("http://npi-host:9172", timeout=8)
-
-        start_server.assert_called_once_with()
-        wait_for_server.assert_called_once_with(
-            "http://npi-host:9172",
-            process,
-        )
-        open_window.assert_called_once_with("http://npi-host:9172")
-
-    @patch("launcher.webview.start")
-    @patch("launcher.webview.create_window")
-    @patch(
-        "launcher.application_resource_path",
-        return_value=launcher.Path("bundle") / "npi_app.ico",
-    )
-    def test_opens_desktop_window_with_edge_webview2(
-        self,
-        _resource_path,
-        create_window,
-        start,
-    ):
-        launcher.open_desktop_window("http://127.0.0.1:9172")
-
-        create_window.assert_called_once_with(
-            "NPI Data Collection System",
-            "http://127.0.0.1:9172/login",
-            width=1280,
-            height=820,
-            min_size=(900, 600),
-            text_select=True,
-            confirm_close=True,
-        )
-        start.assert_called_once_with(
-            gui="edgechromium",
-            icon=str(launcher.Path("bundle") / "npi_app.ico"),
-        )
-
-    @patch("launcher.time.sleep")
-    @patch("launcher.local_server_is_available", side_effect=[False, False, True])
-    def test_waits_until_server_login_is_ready(self, is_available, sleep):
-        process = Mock()
-        process.poll.return_value = None
-
-        launcher.wait_for_local_server("http://127.0.0.1:9172", process)
-
-        self.assertEqual(is_available.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
-        sleep.assert_called_with(
-            launcher.SERVER_STARTUP_POLL_INTERVAL_SECONDS
-        )
-
-    @patch("launcher.time.sleep")
-    @patch("launcher.local_server_is_available", return_value=False)
-    def test_fails_early_if_server_process_exits(
-        self,
-        _is_available,
-        _sleep,
-    ):
-        process = Mock()
-        process.poll.return_value = 1
-
-        with self.assertRaisesRegex(RuntimeError, "exit code 1"):
-            launcher.wait_for_local_server(
-                "http://127.0.0.1:9172",
-                process,
-            )
-
-    def test_launcher_does_not_import_tkinter(self):
-        tree = ast.parse(Path(launcher.__file__).read_text(encoding="utf-8"))
-        imported_roots = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported_roots.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported_roots.add(node.module.split(".")[0])
-        self.assertNotIn("tkinter", imported_roots)
-
-    def test_show_error_uses_win32_messagebox_on_windows(self):
-        with patch("launcher.os.name", "nt"), \
-             patch("launcher.ctypes.windll.user32.MessageBoxW") as message_box:
-            launcher.show_error("Connection failed")
-
-        message_box.assert_called_once_with(
-            0,
-            "Connection failed",
-            "NPI Data Collection System",
-            0x10,
-        )
-
-    def test_application_resource_path_prefers_meipass_then_falls_back(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary_directory:
             root = Path(temporary_directory)
-            meipass_dir = root / "_internal"
-            app_dir = root / "app"
-            meipass_dir.mkdir()
-            app_dir.mkdir()
-            bundled_icon = meipass_dir / "npi_app.ico"
-            bundled_icon.write_bytes(b"ico")
-            fallback_icon = app_dir / "fallback.ico"
-            fallback_icon.write_bytes(b"ico")
+            desktop_sim = root / "desktop_sim"
+            desktop_sim.mkdir()
+            copied_exe = desktop_sim / "NPI Data Collection.exe"
+            shutil.copy2(NATIVE_EXE, copied_exe)
 
-            with patch.object(launcher.sys, "_MEIPASS", str(meipass_dir), create=True), \
-                 patch("launcher.application_directory", return_value=app_dir):
-                self.assertEqual(
-                    launcher.application_resource_path("npi_app.ico"),
-                    bundled_icon,
+            local_app_data = root / "localappdata"
+            env = os.environ.copy()
+            env["LOCALAPPDATA"] = str(local_app_data)
+
+            # 1. Standalone copy uses baked default URL in default browser mode
+            res_default = subprocess.run(
+                [str(copied_exe), "--print-config"],
+                cwd=str(desktop_sim),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(res_default.returncode, 0, msg=res_default.stderr or res_default.stdout)
+            self.assertIn("URL=http://vnbh01ws0004:9172/login", res_default.stdout)
+            self.assertIn("MODE=DEFAULT_BROWSER", res_default.stdout)
+
+            # 2. %LOCALAPPDATA%\NPI Data Collection\NPI_URL.txt overrides default
+            local_cfg = local_app_data / "NPI Data Collection" / "NPI_URL.txt"
+            local_cfg.parent.mkdir(parents=True, exist_ok=True)
+            local_cfg.write_text("http://10.240.31.112:9172\n", encoding="utf-8")
+            res_local = subprocess.run(
+                [str(copied_exe), "--print-config"],
+                cwd=str(desktop_sim),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(res_local.returncode, 0, msg=res_local.stderr or res_local.stdout)
+            self.assertIn("URL=http://10.240.31.112:9172/login", res_local.stdout)
+
+            # 3. Adjacent NPI_URL.txt overrides %LOCALAPPDATA%
+            (desktop_sim / "NPI_URL.txt").write_text("https://npi.corp.local:8443/\n", encoding="utf-8")
+            res_adjacent = subprocess.run(
+                [str(copied_exe), "--print-config"],
+                cwd=str(desktop_sim),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(res_adjacent.returncode, 0, msg=res_adjacent.stderr or res_adjacent.stdout)
+            self.assertIn("URL=https://npi.corp.local:8443/login", res_adjacent.stdout)
+
+            # 4. --url CLI overrides adjacent NPI_URL.txt
+            res_cli = subprocess.run(
+                [str(copied_exe), "--url", "http://custom-host:9172", "--print-config"],
+                cwd=str(desktop_sim),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(res_cli.returncode, 0, msg=res_cli.stderr or res_cli.stdout)
+            self.assertIn("URL=http://custom-host:9172/login", res_cli.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows desktop launcher EXE test requires Windows.")
+    def test_native_exe_validates_and_rejects_malicious_urls(self):
+        good_cases = [
+            ("http://vnbh01ws0004:9172", "http://vnbh01ws0004:9172/login"),
+            ("http://vnbh01ws0004:9172/", "http://vnbh01ws0004:9172/login"),
+            ("http://vnbh01ws0004:9172/login", "http://vnbh01ws0004:9172/login"),
+            ("https://npi-host:443", "https://npi-host:443/login"),
+        ]
+        for raw, expected in good_cases:
+            with self.subTest(url=raw):
+                res = subprocess.run(
+                    [str(NATIVE_EXE), "--check-url", raw],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=15,
+                    check=False,
                 )
-                self.assertEqual(
-                    launcher.application_resource_path("fallback.ico"),
-                    fallback_icon,
+                self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+                self.assertEqual(res.stdout.strip(), expected)
+
+        bad_payloads = [
+            "file:///C:/Windows/win.ini",
+            "ftp://10.0.0.1/data",
+            "javascript:alert(1)",
+            "http://",
+            "http://user:pass@host:9172",
+            "http://host:9172/a?x=1",
+            "http://host:9172/a#frag",
+            "http://host:9172\r\nX-Injected: 1",
+            'http://host:9172/login" --gpu-launcher=calc',
+            "http://host:9172/a&calc",
+            "http://host:9172/a;calc",
+            "http://host:9172/a|calc",
+            "http://host:0",
+            "http://host:99999",
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload):
+                res = subprocess.run(
+                    [str(NATIVE_EXE), "--check-url", payload],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=15,
+                    check=False,
                 )
+                self.assertNotEqual(res.returncode, 0, msg=f"Payload unexpectedly accepted: {payload}")
 
 
 if __name__ == "__main__":

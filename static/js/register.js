@@ -68,8 +68,8 @@ const registerForm = document.getElementById("registerForm");
         return;
       }
 
-      if (password.length < 10) {
-        showMessage("Password must contain at least 10 characters.");
+      if (password.length < 5) {
+        showMessage("Password must contain at least 5 characters.");
         passwordInput.focus();
         return;
       }

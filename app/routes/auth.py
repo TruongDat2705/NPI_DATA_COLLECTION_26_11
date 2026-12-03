@@ -94,6 +94,30 @@ def _parse_utc(value):
     return parsed.astimezone(timezone.utc)
 
 
+def _notify_active_admins(connection, notification_type, title, message, created_at):
+    """Send a notification to every active Administrator account."""
+    admin_rows = connection.execute(
+        """
+        SELECT user_id
+        FROM users
+        WHERE approved_role = 'ADMIN'
+          AND account_status = 'ACTIVE'
+          AND is_active = 1
+          AND deleted_at_utc IS NULL
+        """
+    ).fetchall()
+    for admin_row in admin_rows:
+        notify_user(
+            connection,
+            admin_row["user_id"],
+            None,
+            notification_type,
+            title,
+            message,
+            created_at,
+        )
+
+
 def _is_valid_email(email):
     if not email or len(email) > 254:
         return False
@@ -308,12 +332,12 @@ def register():
             ),
         }), 400
 
-    if len(password) < 10:
+    if len(password) < 5:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": (
                 "Password must contain at least "
-                "10 characters."
+                "5 characters."
             ),
         }), 400
 
@@ -420,27 +444,14 @@ def register():
                 ),
             )
 
-            admin_rows = connection.execute(
-                """
-                SELECT user_id
-                FROM users
-                WHERE approved_role = 'ADMIN'
-                  AND account_status = 'ACTIVE'
-                  AND is_active = 1
-                  AND deleted_at_utc IS NULL
-                """
-            ).fetchall()
-            for admin_row in admin_rows:
-                notify_user(
-                    connection,
-                    admin_row["user_id"],
-                    None,
-                    "ACCOUNT_REGISTERED",
-                    "New account registration",
-                    f"{display_name} ({requested_role}) registered "
-                    "and is waiting for approval.",
-                    requested_at_utc,
-                )
+            _notify_active_admins(
+                connection,
+                "ACCOUNT_REGISTERED",
+                "New account registration",
+                f"{display_name} ({requested_role}) registered "
+                "and is waiting for approval.",
+                requested_at_utc,
+            )
 
             connection.commit()
 
@@ -1281,6 +1292,14 @@ def request_profile_change():
             },
             now,
         )
+        _notify_active_admins(
+            connection,
+            "ACCOUNT_CHANGE_REQUESTED",
+            "New profile change request",
+            f"{current_profile['display_name'] or current_profile['username']} "
+            "submitted a profile change request for approval.",
+            now,
+        )
         connection.commit()
 
     return jsonify({
@@ -1445,6 +1464,14 @@ def delete_own_account():
             "ACCOUNT_CHANGE_REQUEST",
             cursor.lastrowid,
             {},
+            now,
+        )
+        _notify_active_admins(
+            connection,
+            "ACCOUNT_CHANGE_REQUESTED",
+            "New account deletion request",
+            f"{profile_row['display_name'] or profile_row['username']} "
+            "requested account deletion for approval.",
             now,
         )
         connection.commit()

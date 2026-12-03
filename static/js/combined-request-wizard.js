@@ -7,8 +7,10 @@ function combinedWizardError(step, payload) {
     if (!payload.priority) return "Select priority.";
   }
   if (step === 2 || step === 3) {
-    if (!payload.processes?.length) return "Select at least one process and data item.";
-    if (payload.processes.some(process => !process.items.length)) return "Each selected process needs at least one data item.";
+    if (!payload.processes?.length) return "Select at least one process.";
+    if (payload.processes.some(process => process.hasDataRequirements !== false && !process.items.length)) {
+      return "Each selected process needs at least one data item.";
+    }
     if (payload.processes.some(process => process.items.some(item => !item.DataCode?.trim() || !item.DataName?.trim()))) {
       return "Every selected data item must have a Data Code and Name.";
     }
@@ -52,8 +54,8 @@ function moveCombinedWizard(direction) {
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>
       <h4>${payload.processes.length} selected processes</h4>
       ${payload.processes.map(process => `<div class="combined-review-process"><strong>${E(process.processName)}</strong>
-        <span>${process.items.length} data items · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}</span>
-        <ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul></div>`).join("")}`;
+        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}</span>
+        ${process.items.length ? `<ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul>` : ""}</div>`).join("")}`;
   }
   const heading = {1: "Details", 2: "Process", 3: "Review"}[combinedWizardStep];
   document.getElementById(`combinedWizard${heading}Title`).focus();

@@ -42,6 +42,14 @@ def create_admin():
         "Confirm password: "
     )
 
+    if not username or len(username) > 80:
+        raise ValueError("Admin username must be 1 to 80 characters.")
+    if not email or "@" not in email or len(email) > 254:
+        raise ValueError("A valid admin email is required.")
+    if not display_name or len(display_name) > 120:
+        raise ValueError("Display name must be 1 to 120 characters.")
+    if len(password) < 10 or len(password) > 256:
+        raise ValueError("Admin password must contain between 10 and 256 characters.")
     if password != confirm_password:
         raise ValueError(
             "Passwords do not match."

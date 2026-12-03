@@ -114,9 +114,29 @@ async function showTab(id, button, dismissBadge = false) {
     loadTickets();
   } else if (id === "requirements") {
     loadRequirementManagement();
+  } else if (id === "templates") {
+    loadProcessTemplates();
   } else if (id === "updates") {
     AdminUpdates.open();
   }
+}
+
+const ADMIN_TAB_HASHES = new Set([
+  "users",
+  "accountChanges",
+  "tickets",
+  "audit",
+  "requirements",
+  "templates",
+  "updates",
+]);
+
+async function openAdminTabFromHash() {
+  const tabId = String(location.hash || "").replace(/^#/, "");
+  if (!ADMIN_TAB_HASHES.has(tabId)) return false;
+  const button = document.querySelector(`.admin-layout > .tabs button[onclick*="'${tabId}'"]`);
+  await showTab(tabId, button, false);
+  return true;
 }
 
 async function loadAccountChangeRequests() {
@@ -1297,13 +1317,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     updateScrollListHeight($("requirementArchiveList"));
     updateScrollListHeight($("processTemplateList"));
   });
+  window.addEventListener?.("hashchange", () => {
+    void openAdminTabFromHash();
+  });
   try {
     await verifyAdmin();
     await loadAdminWorkQueueCounts();
     window.setInterval(loadAdminWorkQueueCounts, 60000);
-    if (location.hash === "#tickets") {
-      showTab("tickets", document.querySelector('.tabs button[onclick*="tickets"]'));
-    } else {
+    if (!(await openAdminTabFromHash())) {
       await Promise.all([loadPendingUsers(), loadAllUsers()]);
     }
   } catch (error) {

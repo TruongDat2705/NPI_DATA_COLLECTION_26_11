@@ -1003,6 +1003,37 @@ class RequestGroupCreationTests(unittest.TestCase):
             409,
         )
 
+    def test_create_request_group_allows_process_with_zero_data_items(self):
+        response = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG-1",
+                "productCode": "PROD-1",
+                "productName": "Product One",
+                "groupName": "No Data Req Group",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [22],
+                "processes": [
+                    {
+                        "processCode": "P-EMPTY",
+                        "processName": "Visual Check",
+                        "requiresExcel": False,
+                        "items": [],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.get_json())
+        group_id = response.get_json()["groupId"]
+
+        detail = self.client.get(f"/api/request-groups/{group_id}")
+        self.assertEqual(detail.status_code, 200)
+        body = detail.get_json()
+        self.assertEqual(len(body["processes"]), 1)
+        self.assertEqual(body["processes"][0]["items"], [])
+        self.assertEqual(body["processes"][0]["requires_excel"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1158,11 +1158,11 @@ body:has(#mainNavigation) .combined-data-table {
 body:has(#mainNavigation) .combined-data-table col.col-include { width: 5.5%; }
 body:has(#mainNavigation) .combined-data-table col.col-code { width: 15.5%; }
 body:has(#mainNavigation) .combined-data-table col.col-name { width: 16.5%; }
-body:has(#mainNavigation) .combined-data-table col.col-sample { width: 19%; }
+body:has(#mainNavigation) .combined-data-table col.col-sample { width: 18%; }
 body:has(#mainNavigation) .combined-data-table col.col-spec { width: 6%; }
 body:has(#mainNavigation) .combined-data-table col.col-expected { width: 11.5%; }
 body:has(#mainNavigation) .combined-data-table col.col-unit { width: 5.5%; }
-body:has(#mainNavigation) .combined-data-table col.col-actions { width: 8.5%; }
+body:has(#mainNavigation) .combined-data-table col.col-actions { width: 9.5%; }
 
 body:has(#mainNavigation) .combined-data-table th,
 body:has(#mainNavigation) .combined-data-table td {
@@ -1182,7 +1182,6 @@ body:has(#mainNavigation) .combined-data-table textarea.combined-data-field {
   min-height: 32px;
   padding: 5px 8px;
   box-sizing: border-box;
-  field-sizing: content;
   resize: none;
   overflow: hidden;
   white-space: pre-wrap;
@@ -1192,6 +1191,9 @@ body:has(#mainNavigation) .combined-data-table textarea.combined-data-field {
 
 body:has(#mainNavigation) .combined-data-table textarea.combined-data-field[readonly] {
   background: var(--npi-surface-raised);
+  color: var(--npi-ink);
+  -webkit-text-fill-color: var(--npi-ink);
+  opacity: 1;
   cursor: default;
 }
 
@@ -1201,7 +1203,10 @@ body:has(#mainNavigation) .combined-data-table td.combined-data-actions {
 }
 
 body:has(#mainNavigation) .combined-data-table td.combined-data-actions button {
-  margin: 2px;
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  margin: 2px 0;
   padding: 5px 8px;
 }
 

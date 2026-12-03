@@ -5,6 +5,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -31,7 +32,6 @@ from app.routes import (
     tickets as tickets_route,
 )
 from app.security import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
-import launcher
 from scripts.backup_data import restore_backup
 from scripts.init_database import initialize_database
 from src.account_deletion import anonymize_account_in_connection
@@ -169,6 +169,10 @@ class BackendSecurityTests(unittest.TestCase):
 
     # --- 1. Launcher URL / B310 hardening ---
     def test_launcher_rejects_disallowed_url_schemes_and_injections(self):
+        if os.name != "nt":
+            self.skipTest("Native Windows desktop launcher EXE test requires Windows.")
+        exe_path = Path(__file__).resolve().parents[1] / "NPI Data Collection.exe"
+        self.assertTrue(exe_path.is_file(), "NPI Data Collection.exe must exist for URL validation tests.")
         bad_urls = [
             "file:///etc/passwd",
             "file://C:/Windows/win.ini",
@@ -178,14 +182,24 @@ class BackendSecurityTests(unittest.TestCase):
             "http://user:pass@127.0.0.1:9172",
             "http://127.0.0.1:9172\r\nX-Injected: 1",
             "http://127.0.0.1:9172#frag",
+            "http://127.0.0.1:9172/?x=1",
+            'http://127.0.0.1:9172/login" --gpu-launcher=calc',
         ]
         for bad in bad_urls:
             with self.subTest(url=bad):
-                with self.assertRaises(ValueError):
-                    launcher.validate_application_url(bad)
-                with self.assertRaises(ValueError):
-                    launcher._probe_http_url(bad, timeout=1)
-                self.assertFalse(launcher.local_server_is_available(bad))
+                completed = subprocess.run(
+                    [str(exe_path), "--check-url", bad],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=15,
+                    check=False,
+                )
+                self.assertNotEqual(
+                    completed.returncode,
+                    0,
+                    msg=f"Payload unexpectedly accepted: {bad}",
+                )
 
     # --- 2. Security headers & CSP / HSTS ---
     def test_security_headers_and_conditional_hsts(self):
@@ -824,6 +838,133 @@ class BackendSecurityTests(unittest.TestCase):
         fake_b64 = base64.b64encode(b"<html>fake excel</html>").decode("ascii")
         with self.assertRaises(ValueError):
             engine.upload("REQ-TEST-1", "fake.xlsx", fake_b64, "operator")
+
+    def test_favicon_and_html_shells_expose_npi_icon(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        static_dir = repo_root / "static"
+        expected_ico = (static_dir / "npi_app.ico").read_bytes()
+        expected_tag = '<link rel="icon" type="image/x-icon" href="/static/npi_app.ico">'
+        for html_name in ("index.html", "admin.html", "login.html", "register.html"):
+            with self.subTest(shell=html_name):
+                content = (static_dir / html_name).read_text(encoding="utf-8")
+                self.assertIn(expected_tag, content)
+
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        for route in ("/favicon.ico", "/static/npi_app.ico"):
+            with self.subTest(route=route):
+                resp = client.get(route)
+                try:
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(resp.data, expected_ico)
+                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                finally:
+                    resp.close()
+
+    def test_register_accepts_five_char_password_and_rejects_four(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        token = client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+
+        too_short = client.post(
+            "/api/auth/register",
+            json={
+                "displayName": "Short Pw",
+                "username": "shortpw",
+                "email": "short@example.com",
+                "password": "abcd",
+                "requestedRole": "OPERATOR",
+            },
+            headers={CSRF_HEADER_NAME: token},
+        )
+        self.assertEqual(too_short.status_code, 400)
+        self.assertIn("5 characters", too_short.get_json()["message"])
+
+        accepted = client.post(
+            "/api/auth/register",
+            json={
+                "displayName": "Five Pw",
+                "username": "fivepw",
+                "email": "five@example.com",
+                "password": "abcde",
+                "requestedRole": "OPERATOR",
+            },
+            headers={CSRF_HEADER_NAME: token},
+        )
+        self.assertEqual(accepted.status_code, 201)
+        self.assertEqual(accepted.get_json()["status"], "PENDING_APPROVAL")
+
+    def test_profile_change_and_deletion_requests_notify_active_admins(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        init_csrf = client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "owner", "password": "OwnerPass123!"},
+            headers={CSRF_HEADER_NAME: init_csrf},
+        )
+        self.assertEqual(login.status_code, 200)
+        csrf = login.get_json()["csrfToken"]
+
+        profile_res = client.post(
+            "/api/auth/profile-change-request",
+            json={
+                "displayName": "Owner Renamed",
+                "username": "owner",
+                "email": "owner@example.com",
+            },
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(profile_res.status_code, 201)
+
+        cancel_res = client.post(
+            "/api/auth/account-change-request/cancel",
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(cancel_res.status_code, 200)
+
+        delete_res = client.post(
+            "/api/auth/delete-account",
+            json={"password": "OwnerPass123!"},
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(delete_res.status_code, 201)
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT notification_type, title
+                FROM notifications
+                WHERE user_id = 1
+                ORDER BY notification_id
+                """
+            ).fetchall()
+            audit_actions = [
+                row["action_code"]
+                for row in conn.execute(
+                    """
+                    SELECT action_code
+                    FROM audit_logs
+                    WHERE entity_type = 'ACCOUNT_CHANGE_REQUEST'
+                    ORDER BY rowid
+                    """
+                ).fetchall()
+            ]
+        self.assertEqual(
+            [(r["notification_type"], r["title"]) for r in rows],
+            [
+                ("ACCOUNT_CHANGE_REQUESTED", "New profile change request"),
+                ("ACCOUNT_CHANGE_REQUESTED", "New account deletion request"),
+            ],
+        )
+        self.assertEqual(
+            audit_actions,
+            [
+                "PROFILE_CHANGE_REQUESTED",
+                "ACCOUNT_CHANGE_REQUEST_CANCELLED",
+                "ACCOUNT_DELETION_REQUESTED",
+            ],
+        )
 
 
 if __name__ == "__main__":

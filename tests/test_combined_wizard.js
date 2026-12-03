@@ -14,6 +14,7 @@ test("wizard metadata requires assigned operators and a valid build/priority", (
 test("wizard process step rejects empty selection and incomplete item rows", () => {
   assert.match(context.combinedWizardError(2, {processes: []}), /process/i);
   assert.match(context.combinedWizardError(2, {processes: [{items: []}]}), /item/i);
+  assert.equal(context.combinedWizardError(2, {processes: [{hasDataRequirements: false, items: []}]}), "");
   assert.match(context.combinedWizardError(2, {processes: [{items: [{DataCode: " ", DataName: "Length"}]}]}), /Data Code/i);
   assert.equal(context.combinedWizardError(2, {processes: [{items: [{DataCode: "L1", DataName: "Length"}]}]}), "");
 });

@@ -75,7 +75,7 @@ async function openCombinedRequestBuilder() {
             </colgroup>
             <thead><tr><th>Include</th><th>Data Code</th><th>Data Name</th><th>Sample Size</th><th>LSL</th><th>Target</th><th>USL</th><th>Expected Value</th><th>Unit</th><th></th></tr></thead>
             <tbody id="combined-data-${processIndex}">${
-              process.DataCollection.map((item, itemIndex) =>
+              (process.DataCollection || []).map((item, itemIndex) =>
                 combinedDataRow(item, processIndex, itemIndex)
               ).join("")
             }</tbody>
@@ -141,7 +141,6 @@ async function openCombinedRequestBuilder() {
 function resizeCombinedDataField(field) {
   if (!field) return;
   field.title = field.value;
-  if (globalThis.CSS?.supports?.("field-sizing", "content")) return;
   field.style.height = "auto";
   if (field.scrollHeight > 0) {
     const border = (field.offsetHeight || 0) - (field.clientHeight || 0);
@@ -151,6 +150,11 @@ function resizeCombinedDataField(field) {
 
 function resizeCombinedDataFields(container) {
   container?.querySelectorAll?.(".combined-data-field").forEach(resizeCombinedDataField);
+}
+
+function removeCombinedCustomRow(button, processIndex) {
+  button.closest(".combined-data-row")?.remove();
+  syncCombinedProcessSelection(processIndex);
 }
 
 function combinedDataRow(item, processIndex, itemIndex, custom = false) {
@@ -168,8 +172,8 @@ function combinedDataRow(item, processIndex, itemIndex, custom = false) {
     <td>${field("Target", item.Target)}</td><td>${field("USL", item.USL)}</td>
     <td>${field("ExpectedValue", item.ExpectedValue)}</td><td>${field("StandardUnit", item.StandardUnit)}</td>
     <td class="combined-data-actions">
-      <button type="button" onclick="toggleCombinedDataEdit(this)">${custom ? "Done" : "Edit"}</button>
-      ${custom ? `<button type="button" onclick="this.closest('tr').remove();syncCombinedProcessSelection(${safeProcessIndex})">Remove</button>` : ""}
+      <button type="button" onclick="event.stopPropagation();toggleCombinedDataEdit(this)">${custom ? "Done" : "Edit"}</button>
+      ${custom ? `<button type="button" class="danger" onclick="event.stopPropagation();removeCombinedCustomRow(this, ${safeProcessIndex})">Remove</button>` : ""}
     </td>
   </tr>`;
 }
@@ -187,6 +191,7 @@ function toggleCombinedDataEdit(button, action = "toggle") {
       field.value = field.dataset.originalValue ?? field.value;
       field.readOnly = true;
       delete field.dataset.originalValue;
+      field.scrollTop = 0;
       resizeCombinedDataField(field);
     });
     cancelButton?.remove();
@@ -195,8 +200,13 @@ function toggleCombinedDataEdit(button, action = "toggle") {
   }
   if (isEditing) {
     fields.forEach(field => {
+      const value = field.value;
+      field.defaultValue = value;
+      field.value = value;
       field.readOnly = true;
       delete field.dataset.originalValue;
+      field.scrollTop = 0;
+      resizeCombinedDataField(field);
     });
     cancelButton?.remove();
     button.textContent = "Edit";
@@ -242,7 +252,15 @@ function syncCombinedProcessSelection(processIndex) {
   const processCheck = document.querySelector(
     `.combined-process-check[data-process-index="${processIndex}"]`
   );
-  if (processCheck) processCheck.checked = selected > 0;
+  if (!processCheck) return;
+  const hasRequirements = Boolean(
+    productData?.processes?.[processIndex]?.DataCollection?.length
+  );
+  if (selected > 0) {
+    processCheck.checked = true;
+  } else if (hasRequirements) {
+    processCheck.checked = false;
+  }
 }
 
 function toggleCombinedOtherBuild(value) {
@@ -401,6 +419,7 @@ function collectCombinedRequestPayload() {
       requiresExcel: document.querySelector(
         `.combined-excel-required[data-process-index="${processIndex}"]`
       )?.checked !== false,
+      hasDataRequirements: Boolean(process.DataCollection?.length),
       items,
     };
   }).filter(Boolean);
@@ -433,11 +452,20 @@ async function submitCombinedRequest() {
   }
   const previousButton = document.getElementById("combinedWizardPrevious");
   if (previousButton) previousButton.disabled = true;
+  const requestPayload = {
+    ...payload,
+    processes: payload.processes.map(({processCode, processName, requiresExcel, items}) => ({
+      processCode,
+      processName,
+      requiresExcel,
+      items,
+    })),
+  };
   try {
     const result = await fetchJson("/api/request-groups", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payload),
+      body: JSON.stringify(requestPayload),
     });
     document.getElementById("combinedRequestMessage").innerHTML = "";
     if (submitButton) submitButton.textContent = "Request Submitted";

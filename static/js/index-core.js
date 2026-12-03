@@ -462,6 +462,7 @@ async function loadNotifications() {
           <button
             type="button"
             data-notification-id="${Number(item.notification_id)}"
+            data-notification-type="${escapeHtml(item.notification_type || "")}"
             data-request-id="${escapeHtml(item.request_id || "")}"
             data-request-group-id="${escapeHtml(item.request_group_id || "")}"
             data-ticket-id="${escapeHtml(item.ticket_id || "")}"
@@ -509,13 +510,14 @@ async function openNotification(button) {
   const requestId = button.dataset.requestId;
   const requestGroupId = button.dataset.requestGroupId;
   const ticketId = button.dataset.ticketId;
+  const notificationType = String(button.dataset.notificationType || "").trim().toUpperCase();
   try {
     await fetchJson(`/api/notifications/${notificationId}/read`, {
       method: "POST",
     });
     await loadNotifications();
     closeNotifications();
-    if (ticketId) {
+    if (ticketId || notificationType.startsWith("REQUEST_TICKET_")) {
       if (role === "admin") {
         window.location.href = "/admin#tickets";
       } else {
@@ -523,11 +525,35 @@ async function openNotification(button) {
       }
       return;
     }
+    if (notificationType === "ACCOUNT_REGISTERED") {
+      if (role === "admin") {
+        window.location.href = "/admin#users";
+      }
+      return;
+    }
+    if (notificationType === "ACCOUNT_CHANGE_REQUESTED") {
+      if (role === "admin") {
+        window.location.href = "/admin#accountChanges";
+      }
+      return;
+    }
+    if (
+      notificationType === "ACCOUNT_CHANGE_APPROVED"
+      || notificationType === "ACCOUNT_CHANGE_REJECTED"
+    ) {
+      await openProfileDialog();
+      return;
+    }
     if (requestGroupId) {
-      mainTab("workflow", document.getElementById("workflowTab"));
-      await openRequestGroup(requestGroupId);
+      if (typeof renderRoleNav === "function") {
+        dashboardRequestSelection = {groupId: requestGroupId, status: ""};
+        mainTab("workflow", document.getElementById("workflowTab"), "history");
+      } else {
+        mainTab("workflow", document.getElementById("workflowTab"));
+        await openRequestGroup(requestGroupId);
+      }
     } else if (requestId) {
-      mainTab("workflow", document.getElementById("workflowTab"));
+      mainTab("workflow", document.getElementById("workflowTab"), "notification");
       await openRequest(requestId, "notification");
     }
   } catch (error) {

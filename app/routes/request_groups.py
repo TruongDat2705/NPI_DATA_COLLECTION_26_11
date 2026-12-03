@@ -654,10 +654,10 @@ def create_request_group():
                 "message": "Excel file required must be true or false for each process.",
             }), 400
         items = process.get("items")
-        if not isinstance(items, list) or not items or len(items) > 100:
+        if not isinstance(items, list) or len(items) > 100:
             return jsonify({
                 "status": "INVALID_REQUEST",
-                "message": "Each selected process must contain 1 to 100 Data items.",
+                "message": "Each selected process must contain at most 100 Data items.",
             }), 400
         clean_items = []
         for item in items:

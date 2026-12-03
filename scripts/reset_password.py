@@ -9,6 +9,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.database import get_connection
+from src.session_management import revoke_all_user_sessions
 
 
 password_hasher = PasswordHasher()
@@ -64,6 +65,7 @@ def reset_password():
             UPDATE users
             SET
                 password_hash = ?,
+                auth_version = COALESCE(auth_version, 1) + 1,
                 failed_login_count = 0,
                 locked_until_utc = NULL
             WHERE user_id = ?
@@ -73,6 +75,7 @@ def reset_password():
                 user["user_id"],
             ),
         )
+        revoke_all_user_sessions(user["user_id"], connection=connection)
 
         connection.commit()
 

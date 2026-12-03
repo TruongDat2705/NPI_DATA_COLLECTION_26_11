@@ -256,6 +256,10 @@ function renderRoleNav(initialAction = "") {
   if (role === "admin") {
     roleNav.innerHTML = `<button class="on" data-view="request-list" data-status="" data-count-for="TOTAL" onclick="listRequestGroups('',this,true)">Request History <span class="count-badge" hidden>0</span></button>`;
     refreshWorkflowTabCounts();
+    if (initialAction === "notification") {
+      navOn(roleNav.firstElementChild);
+      return;
+    }
     listRequestGroups(
       "",
       roleNav.firstElementChild,
@@ -308,7 +312,9 @@ function renderRoleNav(initialAction = "") {
     `;
 
     refreshWorkflowTabCounts();
-    if (dashboardSelection || initialAction === "review" || initialAction === "history") {
+    if (initialAction === "notification") {
+      navOn(findRequestListButton(""));
+    } else if (dashboardSelection || initialAction === "review" || initialAction === "history") {
       const status = dashboardSelection
         ? dashboardSelection.status === "PENDING_REVIEW"
           ? "PENDING_REVIEW"
@@ -391,6 +397,10 @@ function renderRoleNav(initialAction = "") {
     `;
 
     refreshWorkflowTabCounts();
+    if (initialAction === "notification") {
+      navOn(findRequestListButton(""));
+      return;
+    }
     const status = dashboardSelection
       ? ["PENDING_REQUEST", "REJECTED"].includes(dashboardSelection.status)
         ? dashboardSelection.status
