@@ -54,7 +54,7 @@ async function openCombinedRequestBuilder() {
           <div class="combined-process-toolbar">
             <label class="process-excel-option">
               <input type="checkbox" class="combined-excel-required"
-                data-process-index="${processIndex}" checked>
+                data-process-index="${processIndex}">
               Excel file required
             </label>
             <div class="combined-template-actions">
@@ -88,7 +88,7 @@ async function openCombinedRequestBuilder() {
     <section id="combinedWizardStep1" aria-labelledby="combinedWizardDetailsTitle">
     <h3 id="combinedWizardDetailsTitle" tabindex="-1">${E(productData.product.ProductName)} · Request details</h3>
     <div class="form-grid">
-      <label>Request Name<input id="combinedGroupName"></label>
+      <label>Request Name<input id="combinedGroupName" maxlength="120"></label>
       <fieldset class="operator-checkbox-field">
         <legend>Assigned Operators</legend>
         <div id="combinedOperatorList" class="operator-checkbox-list">
@@ -101,8 +101,8 @@ async function openCombinedRequestBuilder() {
           `).join("")}
         </div>
       </fieldset>
-      <label>Lot ID<input id="combinedLot"></label>
-      <label>Quantity<input id="combinedQty"></label>
+      <label>Lot ID<input id="combinedLot" maxlength="120"></label>
+      <label>Quantity<input id="combinedQty" maxlength="120"></label>
       <label>Build<select id="combinedBuild" onchange="toggleCombinedOtherBuild(this.value)">
         <option value="">Select a Build</option>
         <option>Qual</option><option>LAR</option><option>PcZ</option>
@@ -114,7 +114,7 @@ async function openCombinedRequestBuilder() {
         <option>High</option><option>Medium</option><option>Low</option>
       </select></label>
       <label>Due date<input id="combinedDate" type="date"></label>
-      <label>Note<textarea id="combinedNote"></textarea></label>
+      <label>Note<textarea id="combinedNote" maxlength="2000"></textarea></label>
     </div>
     </section>
     <section id="combinedWizardStep3" hidden aria-labelledby="combinedWizardReviewTitle">
@@ -416,9 +416,9 @@ function collectCombinedRequestPayload() {
     return {
       processCode: process.ProcessCode,
       processName: process.ProcessName,
-      requiresExcel: document.querySelector(
+      requiresExcel: Boolean(document.querySelector(
         `.combined-excel-required[data-process-index="${processIndex}"]`
-      )?.checked !== false,
+      )?.checked),
       hasDataRequirements: Boolean(process.DataCollection?.length),
       items,
     };
@@ -475,7 +475,7 @@ async function submitCombinedRequest() {
       `<div class="system-message">${E(error.message)}</div>`;
     if (submitButton) {
       submitButton.disabled = false;
-      submitButton.textContent = "Submit Request";
+      submitButton.textContent = "Create Request";
     }
     if (previousButton) previousButton.disabled = false;
   }
@@ -500,7 +500,7 @@ async function listRequestGroups(
   const previousTable = preserveFilters ? work.querySelector(".request-history-table-wrap") : null;
   const scroll = previousTable ? {top: previousTable.scrollTop, left: previousTable.scrollLeft} : null;
   closeRequestDrawer();
-  work.innerHTML = '<div class="empty">Loading combined requests...</div>';
+  work.innerHTML = '<div class="empty">Loading requests...</div>';
   try {
     const query = status
       ? `?status=${encodeURIComponent(status)}`
@@ -654,9 +654,23 @@ async function listRequestGroups(
     };
     workspaceReplaceRequest = group => {
       if (listRequest !== workspaceListSequence || !work.isConnected) return;
-      const updated = {...group, approved_process_count: group.processes.filter(process => process.status === "APPROVED").length};
+      const processes = group.processes || [];
+      const updated = {
+        ...group,
+        approved_process_count: processes.filter(process => process.status === "APPROVED").length,
+        pending_review_process_count: processes.filter(process => process.status === "PENDING_REVIEW").length,
+      };
       groups = groups.map(item => String(item.group_id) === String(group.group_id) ? {...item, ...updated} : item);
-      if (status) groups = groups.filter(item => item.status === status);
+      if (status) {
+        groups = groups.filter(item => {
+          if (item.status === status) return true;
+          if (["PENDING_REVIEW", "PENDING_REQUEST", "REJECTED"].includes(status)) {
+            return (item.processes || []).some(process => process.status === status)
+              && (status === "PENDING_REVIEW" || !["APPROVED", "CANCELLED"].includes(item.status));
+          }
+          return false;
+        });
+      }
       document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick", true);
       renderGroups();
       if (scroll) {
@@ -754,10 +768,10 @@ async function openRequestGroup(groupId, targetId = null) {
       ${splitView ? "" : `<button type="button" onclick="listRequestGroups(${J(navigationState.listStatus)})">Back</button>`}
       <h3>${E(group.group_id)} — ${E(group.group_name)}</h3>
       <div class="workflow-next-step">
-        <b>Request status:</b> ${E(workflowStatusLabel(group.status))}
+        <b>Request status:</b> ${E(workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
         ${isCombinedRequest
           ? ""
-          : `<br>${E(workflowNextStep(group.status, role))}`}
+          : `<br>${E(workflowNextStep(group.status, role, group.processes[0]?.requires_excel))}`}
       </div>
       ${groupRejectionNotice(group)}
       ${role === "admin" ? `
@@ -776,9 +790,17 @@ async function openRequestGroup(groupId, targetId = null) {
         : ""}
       ${!isCombinedRequest || role === "owner" ? "" : `
         <div class="combined-progress">
-          Workbooks uploaded: ${group.processes.filter(process =>
-            process.requires_excel && process.submission_id
-          ).length}/${group.processes.filter(process => process.requires_excel).length}
+          Workbooks uploaded: <span id="combinedUploadProgressCount">${group.processes.filter(process =>
+            process.requires_excel
+            && process.submission_id
+            && (
+              process.submission_status === "UPLOADED"
+              || (
+                process.submission_status === "SUBMITTED"
+                && !["PENDING_REQUEST", "REJECTED"].includes(process.status)
+              )
+            )
+          ).length}</span>/${group.processes.filter(process => process.requires_excel).length}
           ${role === "operator" ? `
             <button type="button" class="combined-refresh-button"
               onclick="openRequestGroup(${J(group.group_id)})">
@@ -794,9 +816,9 @@ async function openRequestGroup(groupId, targetId = null) {
       }
       ${group.processes.map(process => `
         <section class="panel">
-          <h3>${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status))}</span></h3>
+          <h3>${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status, process.requires_excel))}</span></h3>
           <div class="workflow-next-step">
-            <b>Next step:</b> ${E(workflowNextStep(process.status, role))}
+            <b>Next step:</b> ${E(workflowNextStep(process.status, role, process.requires_excel))}
           </div>
           ${dataTable(process.items)}
           ${process.requires_excel && process.submission_id ? `
@@ -853,27 +875,16 @@ async function openRequestGroup(groupId, targetId = null) {
                 )
               : ""
           }
-          ${
-            role === "operator"
-            && !process.requires_excel
-            && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
-                ? `<button type="button" class="primary"
-                     onclick="completeRequestWithoutExcel(${J(process.request_id)}, ${J(group.group_id)})">
-                     Complete Without Excel
-                   </button>`
-                : ""
-          }
-        </section>
       `).join("")}
       ${ownerRequestReviewActions(group)}
+      ${ownerGroupNoteForm(group)}
       ${ownerRequestManageActions(group)}
       ${groupTimelineSection(group.timeline)}
       ${
         role === "operator"
         && currentCombinedGroupId
         && group.processes.some(process =>
-          process.requires_excel
-          && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+          ["PENDING_REQUEST", "REJECTED"].includes(process.status)
         )
           ? `<section id="combined-submit-panel" class="panel">
                <h3>Submit Request</h3>
@@ -1160,19 +1171,78 @@ function confirmWorkflowAction(message) {
   return true;
 }
 
+function ownerGroupNoteForm(group) {
+  if (role !== "owner" || !group?.group_id) return "";
+  return `
+    <section class="panel">
+      <h3>Add Note</h3>
+      <label class="request-note-label" for="ownerGroupNote">
+        Note for this request
+        <textarea id="ownerGroupNote" maxlength="1000" rows="3"
+          placeholder="Add context or an update for the request team"></textarea>
+      </label>
+      <div id="ownerGroupNoteMessage" class="hide"></div>
+      <div class="actions">
+        <button type="button" class="primary" onclick="addOwnerGroupNote(${J(group.group_id)})">
+          Add Note
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+async function addOwnerGroupNote(groupId) {
+  if (role !== "owner" || !groupId) return;
+  const input = document.getElementById("ownerGroupNote");
+  const feedback = document.getElementById("ownerGroupNoteMessage");
+  const note = input?.value?.trim() || "";
+  if (!note) {
+    if (feedback) {
+      feedback.textContent = "Enter a note before adding it.";
+      feedback.className = "system-message";
+    }
+    input?.focus();
+    return;
+  }
+  try {
+    const result = await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/notes`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({note}),
+      }
+    );
+    await openRequestGroup(groupId);
+    const updatedFeedback = document.getElementById("ownerGroupNoteMessage");
+    if (updatedFeedback) {
+      updatedFeedback.textContent = result.message || "Note added to the request.";
+      updatedFeedback.className = "system-message";
+    }
+  } catch (error) {
+    if (feedback) {
+      feedback.textContent = error.message;
+      feedback.className = "system-message";
+    }
+  }
+}
+
 function ownerRequestReviewActions(group) {
   const processes = group.processes || [];
   const pendingReviewProcesses = processes.filter(
     process => process.status === "PENDING_REVIEW"
   );
+  const hasExcelPending = pendingReviewProcesses.some(
+    process => process.requires_excel !== false && process.requires_excel !== 0
+  );
+  const hasSubmittedExcel = pendingReviewProcesses.some(
+    process => process.submission_id && process.submission_status === "SUBMITTED"
+  );
   if (
     role !== "owner"
     || !processes.length
     || !pendingReviewProcesses.length
-    || !pendingReviewProcesses.every(process =>
-      !process.requires_excel
-      || (process.submission_id && process.submission_status === "SUBMITTED")
-    )
+    || (hasExcelPending && !hasSubmittedExcel)
     || processes.some(process =>
       !["PENDING_REQUEST", "PENDING_REVIEW", "APPROVED", "REJECTED"].includes(process.status)
     )
@@ -1181,7 +1251,7 @@ function ownerRequestReviewActions(group) {
   }
   return `
     <section class="panel">
-      <h3>Review ${group.is_single_request ? "Request" : "Combined Request"}</h3>
+      <h3>Review Request</h3>
       <label class="request-note-label" for="ownerReviewNote">
         Review Comment / Rejection Reason
         <textarea id="ownerReviewNote" maxlength="1000" rows="3"
@@ -1237,6 +1307,9 @@ async function reviewRequestGroup(groupId, decision) {
         ? "Request approved."
         : "Request rejected."
     );
+    if (typeof refreshWorkflowTabCounts === "function") {
+      refreshWorkflowTabCounts();
+    }
     await openRequestGroup(groupId);
   } catch (error) {
     alert(error.message);
@@ -1245,7 +1318,12 @@ async function reviewRequestGroup(groupId, decision) {
 
 function updateCombinedSubmitButton() {
   const button = document.getElementById("combined-submit-button");
-  if (!button || !currentCombinedRequestIds.length) return;
+  if (!button) return;
+  if (!currentCombinedRequestIds.length) {
+    button.disabled = false;
+    button.textContent = "Submit Request";
+    return;
+  }
   const readyCount = currentCombinedRequestIds.filter(
     requestId => currentCombinedSubmissionIds[requestId]
   ).length;
@@ -1259,8 +1337,15 @@ async function submitCombinedRequestFiles(groupId) {
   const readyCount = currentCombinedRequestIds.filter(
     requestId => currentCombinedSubmissionIds[requestId]
   ).length;
-  if (readyCount === 0) {
+  if (currentCombinedRequestIds.length > 0 && readyCount === 0) {
     alert("Upload a file for at least one process before submitting.");
+    return;
+  }
+  const confirmMessage = currentCombinedRequestIds.length > 0
+    && readyCount < currentCombinedRequestIds.length
+    ? `Submit entire Request ${groupId}? ${readyCount} of ${currentCombinedRequestIds.length} Excel-required process(es) have files uploaded; all remaining processes will also be sent for Owner review.`
+    : `Submit Request ${groupId} for Owner review?`;
+  if (!confirmWorkflowAction(confirmMessage)) {
     return;
   }
 
@@ -1269,8 +1354,11 @@ async function submitCombinedRequestFiles(groupId) {
       `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
       {method: "POST"}
     );
-    alert("Workbook submissions were sent for review.");
+    alert("Request submitted for review.");
     currentCombinedSubmissionIds = {};
+    if (typeof refreshWorkflowTabCounts === "function") {
+      refreshWorkflowTabCounts();
+    }
     await listRequestGroups(
       "PENDING_REVIEW",
       findRequestListButton("PENDING_REVIEW")
@@ -1289,6 +1377,9 @@ async function completeRequestWithoutExcel(requestId, groupId) {
       `/api/requests/${encodeURIComponent(requestId)}/complete-without-excel`,
       {method: "POST"}
     );
+    if (typeof refreshWorkflowTabCounts === "function") {
+      refreshWorkflowTabCounts();
+    }
     await openRequestGroup(groupId);
   } catch (error) {
     alert(error.message);
@@ -1325,7 +1416,7 @@ function adminGroupStatusEditor(group) {
         </label>
       </div>
       <div class="actions">
-        <button class="primary" type="button" onclick="adminUpdateRequestGroupStatus(${J(group.group_id)}, ${J(group.status)})">
+        <button class="primary" type="button" onclick="adminUpdateRequestGroupStatus(${J(group.group_id)}, ${J(group.status)}, ${Boolean(group.is_single_request)})">
           Update Status
         </button>
       </div>
@@ -1333,16 +1424,19 @@ function adminGroupStatusEditor(group) {
   `;
 }
 
-async function adminUpdateRequestGroupStatus(groupId, expectedStatus) {
+async function adminUpdateRequestGroupStatus(groupId, expectedStatus, isSingleRequest = false) {
   const newStatus = document.getElementById("adminGroupNewStatus")?.value;
   const note = document.getElementById("adminGroupStatusNote")?.value.trim();
   if (!newStatus || !note) {
     alert("Select a status and enter a change note.");
     return;
   }
+  const url = isSingleRequest
+    ? `/api/admin/requests/${encodeURIComponent(groupId)}/status`
+    : `/api/admin/request-groups/${encodeURIComponent(groupId)}/status`;
   try {
     const result = await fetchJson(
-      `/api/admin/request-groups/${encodeURIComponent(groupId)}/status`,
+      url,
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -1350,6 +1444,9 @@ async function adminUpdateRequestGroupStatus(groupId, expectedStatus) {
       }
     );
     alert(result.message || "Request status updated.");
+    if (typeof refreshWorkflowTabCounts === "function") {
+      refreshWorkflowTabCounts();
+    }
     await openRequestGroup(groupId);
   } catch (error) {
     alert(error.message);

@@ -100,16 +100,30 @@ def request_counts():
     with database.connect() as connection:
         rows = connection.execute(
             """
-                SELECT r.status, COUNT(*) AS count
+                SELECT r.status,
+                       COUNT(DISTINCT COALESCE(r.request_group_id, r.request_id)) AS count
                 FROM requests AS r
                 WHERE (
                     ? != 'OPERATOR'
-                    OR r.assigned_operator_user_id = ?
-                    OR EXISTS (
-                        SELECT 1
-                        FROM request_group_operators AS assigned_operator
-                        WHERE assigned_operator.group_id = r.request_group_id
-                          AND assigned_operator.operator_user_id = ?
+                    OR (
+                        r.request_group_id IS NOT NULL
+                        AND EXISTS (
+                            SELECT 1
+                            FROM request_group_operators AS assigned_operator
+                            WHERE assigned_operator.group_id = r.request_group_id
+                              AND assigned_operator.operator_user_id = ?
+                        )
+                    )
+                    OR (
+                        (
+                            r.request_group_id IS NULL
+                            OR NOT EXISTS (
+                                SELECT 1
+                                FROM request_group_operators AS assigned_operator
+                                WHERE assigned_operator.group_id = r.request_group_id
+                            )
+                        )
+                        AND r.assigned_operator_user_id = ?
                     )
                 )
                   AND (
@@ -129,16 +143,29 @@ def request_counts():
         ).fetchall()
         total = connection.execute(
             """
-                SELECT COUNT(*) AS count
+                SELECT COUNT(DISTINCT COALESCE(r.request_group_id, r.request_id)) AS count
                 FROM requests AS r
                 WHERE (
                     ? != 'OPERATOR'
-                    OR r.assigned_operator_user_id = ?
-                    OR EXISTS (
-                        SELECT 1
-                        FROM request_group_operators AS assigned_operator
-                        WHERE assigned_operator.group_id = r.request_group_id
-                          AND assigned_operator.operator_user_id = ?
+                    OR (
+                        r.request_group_id IS NOT NULL
+                        AND EXISTS (
+                            SELECT 1
+                            FROM request_group_operators AS assigned_operator
+                            WHERE assigned_operator.group_id = r.request_group_id
+                              AND assigned_operator.operator_user_id = ?
+                        )
+                    )
+                    OR (
+                        (
+                            r.request_group_id IS NULL
+                            OR NOT EXISTS (
+                                SELECT 1
+                                FROM request_group_operators AS assigned_operator
+                                WHERE assigned_operator.group_id = r.request_group_id
+                            )
+                        )
+                        AND r.assigned_operator_user_id = ?
                     )
                 )
                   AND (
@@ -196,11 +223,23 @@ def mark_request_tab_read(tab_key):
             FROM requests
             WHERE (
                 ? != 'OPERATOR'
-                OR assigned_operator_user_id = ?
-                OR request_group_id IN (
-                    SELECT group_id
-                    FROM request_group_operators
-                    WHERE operator_user_id = ?
+                OR (
+                    request_group_id IS NOT NULL
+                    AND request_group_id IN (
+                        SELECT group_id
+                        FROM request_group_operators
+                        WHERE operator_user_id = ?
+                    )
+                )
+                OR (
+                    (
+                        request_group_id IS NULL
+                        OR request_group_id NOT IN (
+                            SELECT group_id
+                            FROM request_group_operators
+                        )
+                    )
+                    AND assigned_operator_user_id = ?
                 )
             )
               AND (? != 'OWNER' OR created_by_user_id = ?)
@@ -298,7 +337,7 @@ def reassign_operator(request_id):
         if request_row["request_group_id"]:
             return jsonify({
                 "status": "CONFLICT",
-                "message": "Use the Combined Request operator editor.",
+                "message": "Use the Request operator editor.",
             }), 409
         if request_row["status"] in ("APPROVED", "CANCELLED"):
             return jsonify({
@@ -486,6 +525,13 @@ def add_request_note(request_id):
         }), 404
     if not operator_owns_request(request_data):
         return forbidden_other_owner_response()
+    if request_data.get("request_group_id"):
+        from app.routes.request_groups import execute_request_group_note
+
+        return execute_request_group_note(
+            request_data["request_group_id"],
+            note,
+        )
 
     author = current_user_display_name()
     now = utc_now_text()
@@ -562,6 +608,14 @@ def approve_request(request_id):
         }), 404
     if not operator_owns_request(existing_request):
         return forbidden_other_owner_response()
+    if existing_request.get("request_group_id"):
+        from app.routes.request_groups import execute_request_group_review
+
+        return execute_request_group_review(
+            existing_request["request_group_id"],
+            "APPROVED",
+            note,
+        )
 
     if (
         existing_request["status"]
@@ -659,6 +713,14 @@ def reject_request(request_id):
         }), 404
     if not operator_owns_request(existing_request):
         return forbidden_other_owner_response()
+    if existing_request.get("request_group_id"):
+        from app.routes.request_groups import execute_request_group_review
+
+        return execute_request_group_review(
+            existing_request["request_group_id"],
+            "REJECTED",
+            note,
+        )
 
     if (
         existing_request["status"]

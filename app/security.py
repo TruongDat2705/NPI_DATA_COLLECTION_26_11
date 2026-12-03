@@ -325,7 +325,7 @@ def is_password_change_required(user_id, *, auth_version=None, database_path=Non
     if row is None:
         return False
     if auth_version is not None:
-        return int(row["auth_version"]) == int(auth_version)
+        return int(auth_version) >= int(row["auth_version"])
     return True
 
 

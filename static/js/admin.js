@@ -531,7 +531,7 @@ async function approveUser(id) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({approvedRole: $(`role-${id}`).value, note: ""}),
     });
-    await loadPendingUsers();
+    await Promise.all([loadPendingUsers(), loadAllUsers()]);
   } catch (error) {
     alert(error.message);
   }
@@ -544,7 +544,7 @@ async function rejectUser(id) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({note: "Account rejected by Administrator."}),
     });
-    await loadPendingUsers();
+    await Promise.all([loadPendingUsers(), loadAllUsers()]);
   } catch (error) {
     alert(error.message);
   }

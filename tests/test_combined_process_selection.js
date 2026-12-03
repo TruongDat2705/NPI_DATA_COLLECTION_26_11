@@ -119,7 +119,8 @@ vm.runInContext(
   );
   assert.match(renderedHtml, /class="process-head combined-process-head"[\s\S]*?handleCombinedProcessHeaderClick\(event, 0\)/);
   assert.match(renderedHtml, /class="combined-process-toggle"/);
-  assert.match(renderedHtml, /class="combined-excel-required"[\s\S]*?checked/);
+  assert.match(renderedHtml, /<input type="checkbox" class="combined-excel-required"\s+data-process-index="0">/);
+  assert.doesNotMatch(renderedHtml, /class="combined-excel-required"[^>]*checked/);
   assert.match(renderedHtml, /Excel file required/);
   assert.match(renderedHtml, /class="combined-template-preview-button"[\s\S]*?Preview Template/);
   assert.match(renderedHtml, /<legend>Assigned Operators<\/legend>/);
@@ -282,6 +283,18 @@ vm.runInContext(
   );
   context.syncCombinedProcessSelection(1);
   assert.equal(emptyProcessCheck.checked, true);
+
+  const excelRequiredMap = {"0": false, "1": true};
+  context.document.querySelector = sel => {
+    if (sel.startsWith(".combined-process-check[data-process-index=")) return {checked: true};
+    const excelMatch = sel.match(/^\.combined-excel-required\[data-process-index="(\d+)"\]$/);
+    if (excelMatch) return {checked: Boolean(excelRequiredMap[excelMatch[1]])};
+    return origQuerySelector(sel);
+  };
+  context.productData.package = {PackageCode: "PKG"};
+  const payload = context.collectCombinedRequestPayload();
+  assert.equal(payload.processes[0].requiresExcel, false);
+  assert.equal(payload.processes[1].requiresExcel, true);
 
   console.log("Selecting a process selects all its data items and custom rows persist on Done.");
 })().catch(error => {

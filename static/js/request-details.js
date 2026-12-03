@@ -210,7 +210,7 @@ async function adminUpdateRequestStatus() {
 function combinedRequestSection(group) {
   return `
     <section class="panel">
-      <h3>Processes in Combined Request</h3>
+      <h3>Processes in Request</h3>
       <div class="muted">
         ${E(group.group_name)} · ${group.processes.length} process(es)
       </div>
@@ -221,13 +221,6 @@ function combinedRequestSection(group) {
               <span class="name">
                 ${escapeHtml(process.process_order)}. ${E(process.process_name)}
               </span>
-              ${
-                process.request_id
-                  ? `<button type="button" onclick="openRequest(${J(process.request_id)}, 'request-list')">
-                       Open request
-                     </button>`
-                  : ""
-              }
             </div>
             <div class="body">
               ${dataTable(process.items)}
@@ -261,6 +254,10 @@ async function openRequest(
         "/api/requests/"
         + encodeURIComponent(requestId)
       );
+
+    if (requestData.request_group_id && typeof openRequestGroup === "function") {
+      return openRequestGroup(requestData.request_group_id);
+    }
 
     currentRequest = requestData;
 

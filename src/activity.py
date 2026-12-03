@@ -385,13 +385,22 @@ def operator_assigned_to_group(connection, group_id, user_id):
 
 
 def operator_assigned_to_request(connection, request_data, user_id):
-    if str(request_data.get("assigned_operator_user_id") or "") == str(user_id):
-        return True
     group_id = request_data.get("request_group_id")
-    return bool(
-        group_id
-        and operator_assigned_to_group(connection, group_id, user_id)
-    )
+    if group_id:
+        if operator_assigned_to_group(connection, group_id, user_id):
+            return True
+        has_group_operators = connection.execute(
+            """
+            SELECT 1
+            FROM request_group_operators
+            WHERE group_id = ?
+            LIMIT 1
+            """,
+            (group_id,),
+        ).fetchone()
+        if has_group_operators is not None:
+            return False
+    return str(request_data.get("assigned_operator_user_id") or "") == str(user_id)
 
 
 def record_audit(
@@ -633,7 +642,7 @@ def create_overdue_review_reminders(
             "OWNER_REVIEW_REMINDER",
             "Owner review reminder",
             (
-                f"Combined Request {group_id} ({group_name}) has "
+                f"Request {group_id} ({group_name}) has "
                 f"{len(group_requests)} process(es) waiting for Owner review "
                 "for more than 24 hours."
             ),

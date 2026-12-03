@@ -104,6 +104,7 @@ def anonymize_account_in_connection(
     actor_user_id,
     deletion_type,
     now=None,
+    exclude_change_request_id=None,
 ):
     now = now or datetime.now(timezone.utc).isoformat()
 
@@ -184,6 +185,49 @@ def anonymize_account_in_connection(
     anonymized_id = (
         f"{user_id}-{secrets.token_hex(8)}"
     )
+    change_table_exists = connection.execute(
+        """
+        SELECT 1
+        FROM sqlite_master
+        WHERE type = 'table'
+          AND name = 'account_change_requests'
+        """
+    ).fetchone()
+    if change_table_exists:
+        if exclude_change_request_id is None:
+            connection.execute(
+                """
+                UPDATE account_change_requests
+                SET status = 'CANCELLED',
+                    reviewed_at_utc = ?,
+                    reviewed_by_user_id = ?,
+                    review_note = COALESCE(
+                        review_note,
+                        'Cancelled because the account was deleted.'
+                    )
+                WHERE user_id = ?
+                  AND status = 'PENDING'
+                """,
+                (now, actor_user_id, user_id),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE account_change_requests
+                SET status = 'CANCELLED',
+                    reviewed_at_utc = ?,
+                    reviewed_by_user_id = ?,
+                    review_note = COALESCE(
+                        review_note,
+                        'Cancelled because the account was deleted.'
+                    )
+                WHERE user_id = ?
+                  AND status = 'PENDING'
+                  AND change_request_id != ?
+                """,
+                (now, actor_user_id, user_id, exclude_change_request_id),
+            )
+
     connection.execute(
         """
         UPDATE users
@@ -192,6 +236,10 @@ def anonymize_account_in_connection(
             email = ?,
             display_name = 'Deleted account',
             password_hash = ?,
+            account_status = CASE
+                WHEN account_status = 'PENDING_APPROVAL' THEN 'REJECTED'
+                ELSE account_status
+            END,
             is_active = 0,
             auth_version = COALESCE(auth_version, 1) + 1,
             deleted_at_utc = ?

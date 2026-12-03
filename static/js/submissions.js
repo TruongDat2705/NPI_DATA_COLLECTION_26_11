@@ -38,6 +38,11 @@ async function uploadExcel(
     if (isCombined && currentCombinedGroupId) {
       currentCombinedSubmissionIds[requestId] = result.submissionId;
       updateCombinedSubmitButton();
+      const uploadedCounter = document.getElementById("combinedUploadProgressCount");
+      if (uploadedCounter && currentCombinedRequestIds.length) {
+        const uploadedCount = Object.keys(currentCombinedSubmissionIds).length;
+        uploadedCounter.textContent = String(uploadedCount);
+      }
     }
     if (!isCombined) {
       const submitButton = document.getElementById(

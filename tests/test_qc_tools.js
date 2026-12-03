@@ -222,4 +222,18 @@ assert.equal(zeroVarianceStats.ppk, null);
 const invertedLimitsStats = context.calculateSummaryStats([2, 4, 6], {lsl: 10, usl: 5});
 assert.equal(invertedLimitsStats.ppk, null);
 
+const oneSidedCapability = context.calculateCapability([2, 4, 6], {lsl: null, usl: 10});
+assert.ok(oneSidedCapability, "One-sided USL capability should compute Cpu/Cpk without fabricating LSL=0.");
+assert.equal(oneSidedCapability.cp, null);
+assert.equal(oneSidedCapability.cpl, null);
+assert.ok(Number.isFinite(oneSidedCapability.cpu));
+assert.equal(oneSidedCapability.cpk, oneSidedCapability.cpu);
+const oneSidedCapHtml = context.renderCapabilityAnalysis([2, 4, 6], {header: "Val", lsl: null, usl: 10});
+assert.match(oneSidedCapHtml, /<span>Cp<\/span><strong>-<\/strong>/);
+assert.match(oneSidedCapHtml, /<span>Cpl<\/span><strong>-<\/strong>/);
+assert.doesNotMatch(oneSidedCapHtml, /LSL 0/);
+
+const blankTargetTrend = context.trendSvg([2, 4, 6], [], {header: "Val", lsl: null, target: "", usl: 10});
+assert.doesNotMatch(blankTargetTrend, /Target\s+0/);
+
 console.log("Available QC tool options and data renderers behave as expected.");

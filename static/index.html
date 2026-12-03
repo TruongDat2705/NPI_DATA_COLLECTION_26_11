@@ -39,7 +39,7 @@
 <dialog id="profileDialog" style="width:min(680px,94vw);max-height:85vh;overflow:auto;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
     <h2 style="margin:0">My Profile</h2>
-    <button type="button" onclick="document.getElementById('profileDialog').close()">Close</button>
+    <button id="profileDialogCloseButton" type="button" onclick="document.getElementById('profileDialog').close()">Close</button>
   </div>
   <form id="profileChangeForm">
     <div class="profile-fields">
@@ -66,10 +66,10 @@
       <input id="currentPassword" type="password" autocomplete="current-password" required>
     </label>
     <label style="display:flex;flex-direction:column;gap:6px;margin:12px 0">New Password
-      <input id="newPassword" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
+      <input id="newPassword" type="password" minlength="5" maxlength="256" autocomplete="new-password" required>
     </label>
     <label style="display:flex;flex-direction:column;gap:6px;margin:12px 0">Confirm New Password
-      <input id="confirmNewPassword" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
+      <input id="confirmNewPassword" type="password" minlength="5" maxlength="256" autocomplete="new-password" required>
     </label>
     <div id="passwordChangeFeedback" class="hide"></div>
     <div class="actions">

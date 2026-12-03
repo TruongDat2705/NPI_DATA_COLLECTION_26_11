@@ -21,12 +21,14 @@ import app as app_factory
 import app.models as app_models
 from app.routes import (
     admin_libraries,
+    admin_requests,
     admin_templates,
     admin_users,
     auth as auth_route,
     dashboard,
     request_groups,
     request_records,
+    requests as requests_route,
     requirements as requirements_route,
     submissions as submissions_route,
     tickets as tickets_route,
@@ -38,6 +40,7 @@ from src.account_deletion import anonymize_account_in_connection
 from src.database import Database
 from src.excel_safety import validate_ooxml_archive
 import src.process_template_engine as template_engine
+from src.request_engine import RequestEngine
 from src.session_management import register_session, touch_session
 from src.submission_engine import SubmissionEngine
 
@@ -965,6 +968,408 @@ class BackendSecurityTests(unittest.TestCase):
                 "ACCOUNT_DELETION_REQUESTED",
             ],
         )
+
+    def test_deleting_pending_user_clears_pending_queues_and_change_requests(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        init_csrf = client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "AdminPass123!"},
+            headers={CSRF_HEADER_NAME: init_csrf},
+        )
+        self.assertEqual(login.status_code, 200)
+        csrf = login.get_json()["csrfToken"]
+
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO account_change_requests
+                    (user_id, request_type, requested_profile_json, status, requested_at_utc)
+                VALUES (4, 'PROFILE_UPDATE', '{"username":"pending2","email":"p2@example.com","displayName":"P2"}', 'PENDING', ?)
+                """,
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+            conn.commit()
+
+        before_counts = client.get("/api/admin/work-queue-counts").get_json()
+        self.assertEqual(before_counts["pendingUsers"], 1)
+        self.assertEqual(before_counts["pendingAccountChanges"], 1)
+
+        del_res = client.post(
+            "/api/admin/users/4/delete",
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(del_res.status_code, 200)
+
+        after_counts = client.get("/api/admin/work-queue-counts").get_json()
+        self.assertEqual(after_counts["pendingUsers"], 0)
+        self.assertEqual(after_counts["pendingAccountChanges"], 0)
+        self.assertEqual(client.get("/api/admin/users/pending").get_json()["users"], [])
+        self.assertEqual(client.get("/api/admin/account-change-requests").get_json()["requests"], [])
+
+        with self.db.connect() as conn:
+            u4 = conn.execute("SELECT account_status, deleted_at_utc FROM users WHERE user_id = 4").fetchone()
+            cr = conn.execute("SELECT status FROM account_change_requests WHERE user_id = 4").fetchone()
+        self.assertNotEqual(u4["account_status"], "PENDING_APPROVAL")
+        self.assertIsNotNone(u4["deleted_at_utc"])
+        self.assertEqual(cr["status"], "CANCELLED")
+
+    def test_case_insensitive_username_uniqueness_and_five_char_password_change(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        client = flask_app.test_client()
+        token = client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+
+        dup_reg = client.post(
+            "/api/auth/register",
+            json={
+                "displayName": "Owner Case",
+                "username": "OWNER",
+                "email": "ownercase@example.com",
+                "password": "abcde",
+                "requestedRole": "OWNER",
+            },
+            headers={CSRF_HEADER_NAME: token},
+        )
+        self.assertEqual(dup_reg.status_code, 409)
+
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "AdminPass123!"},
+            headers={CSRF_HEADER_NAME: token},
+        )
+        csrf = login.get_json()["csrfToken"]
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO account_change_requests
+                    (user_id, request_type, requested_profile_json, status, requested_at_utc)
+                VALUES (2, 'PROFILE_UPDATE', '{"username":"OPERATOR","email":"owner@example.com","display_name":"Owner User"}', 'PENDING', ?)
+                """,
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+            cr_id = cur.lastrowid
+            conn.commit()
+        conflict_decision = client.post(
+            f"/api/admin/account-change-requests/{cr_id}/decision",
+            json={"decision": "APPROVE"},
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(conflict_decision.status_code, 409)
+
+        too_short = client.post(
+            "/api/auth/change-password",
+            json={"currentPassword": "AdminPass123!", "newPassword": "abcd", "confirmPassword": "abcd"},
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(too_short.status_code, 400)
+        ok_five = client.post(
+            "/api/auth/change-password",
+            json={"currentPassword": "AdminPass123!", "newPassword": "abcde", "confirmPassword": "abcde"},
+            headers={CSRF_HEADER_NAME: csrf},
+        )
+        self.assertEqual(ok_five.status_code, 200)
+
+    def test_must_change_password_survives_auth_version_bump_and_admin_page_redirects(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        anon_client = flask_app.test_client()
+        anon_admin = anon_client.get("/admin", follow_redirects=False)
+        self.assertEqual(anon_admin.status_code, 302)
+        self.assertTrue(anon_admin.headers["Location"].endswith("/login"))
+
+        owner_client = flask_app.test_client()
+        owner_csrf = owner_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        owner_client.post(
+            "/api/auth/login",
+            json={"username": "owner", "password": "OwnerPass123!"},
+            headers={CSRF_HEADER_NAME: owner_csrf},
+        )
+        owner_admin = owner_client.get("/admin", follow_redirects=False)
+        self.assertEqual(owner_admin.status_code, 403)
+
+        admin_client = flask_app.test_client()
+        init_csrf = admin_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        admin_login = admin_client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "AdminPass123!"},
+            headers={CSRF_HEADER_NAME: init_csrf},
+        )
+        admin_csrf = admin_login.get_json()["csrfToken"]
+        reset_res = admin_client.post(
+            "/api/admin/users/3/reset-password",
+            headers={CSRF_HEADER_NAME: admin_csrf},
+        )
+        self.assertEqual(reset_res.status_code, 200)
+        temp_pw = reset_res.get_json()["temporaryPassword"]
+
+        op_client = flask_app.test_client()
+        op_init = op_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        op_login = op_client.post(
+            "/api/auth/login",
+            json={"username": "operator", "password": temp_pw},
+            headers={CSRF_HEADER_NAME: op_init},
+        )
+        self.assertEqual(op_login.status_code, 200)
+        self.assertTrue(op_login.get_json()["user"]["mustChangePassword"])
+        op_csrf = op_login.get_json()["csrfToken"]
+
+        # Admin bumps operator role (auth_version++) while must_change_password is still pending
+        role_res = admin_client.post(
+            "/api/admin/users/3/change-role",
+            json={"role": "OWNER"},
+            headers={CSRF_HEADER_NAME: admin_csrf},
+        )
+        self.assertEqual(role_res.status_code, 200)
+        # Re-login after auth_version revocation -> mustChangePassword MUST still be True
+        op_relogin_csrf = op_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        op_relogin = op_client.post(
+            "/api/auth/login",
+            json={"username": "operator", "password": temp_pw},
+            headers={CSRF_HEADER_NAME: op_relogin_csrf},
+        )
+        self.assertEqual(op_relogin.status_code, 200)
+        self.assertTrue(op_relogin.get_json()["user"]["mustChangePassword"])
+        me_res = op_client.get("/api/me")
+        self.assertEqual(me_res.status_code, 200)
+        self.assertTrue(me_res.get_json()["user"]["mustChangePassword"])
+        self.assertEqual(op_client.get("/api/requests").status_code, 403)
+
+        # Promote operator to active admin while must_change_password is set -> /admin redirects to /
+        promote_res = admin_client.post(
+            "/api/admin/users/3/promote-admin",
+            headers={CSRF_HEADER_NAME: admin_csrf},
+        )
+        self.assertEqual(promote_res.status_code, 200)
+        op_admin_csrf = op_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+        op_admin_login = op_client.post(
+            "/api/auth/login",
+            json={"username": "operator", "password": temp_pw},
+            headers={CSRF_HEADER_NAME: op_admin_csrf},
+        )
+        self.assertEqual(op_admin_login.status_code, 200)
+        self.assertTrue(op_admin_login.get_json()["user"]["mustChangePassword"])
+        must_admin_page = op_client.get("/admin", follow_redirects=False)
+        self.assertEqual(must_admin_page.status_code, 302)
+        self.assertTrue(must_admin_page.headers["Location"].endswith("/"))
+
+        # Approval & rejection audit logs are written
+        admin_client.post("/api/admin/users/4/approve", json={"approvedRole": "OPERATOR"}, headers={CSRF_HEADER_NAME: admin_csrf})
+        with self.db.connect() as conn:
+            user_audits = [
+                r["action_code"]
+                for r in conn.execute(
+                    "SELECT action_code FROM audit_logs WHERE entity_type='USER' AND entity_id='4' ORDER BY rowid"
+                ).fetchall()
+            ]
+        self.assertIn("USER_APPROVED", user_audits)
+
+    def test_removed_operator_loses_access_to_approved_group_child_and_admin_group_override_audits(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        patched_engine = RequestEngine(self.db)
+        sub_dir = self.root / "sec_submissions"
+        sub_dir.mkdir(exist_ok=True)
+        patched_sub_engine = SubmissionEngine(self.db, sub_dir)
+        with patch.object(request_groups, "database", self.db), \
+             patch.object(request_records, "database", self.db), \
+             patch.object(request_records, "request_engine", patched_engine), \
+             patch.object(requests_route, "database", self.db), \
+             patch.object(requests_route, "request_engine", patched_engine), \
+             patch.object(submissions_route, "database", self.db), \
+             patch.object(submissions_route, "submission_engine", patched_sub_engine), \
+             patch.object(admin_requests, "get_connection", self.db.connect):
+            with self.db.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        user_id, username, email, password_hash, display_name,
+                        requested_role, approved_role, account_status,
+                        requested_at_utc, approved_at_utc, is_active, auth_version
+                    ) VALUES (5, 'operator2', 'op2@example.com', ?, 'Operator Two',
+                              'OPERATOR', 'OPERATOR', 'ACTIVE', '2026-10-01', '2026-10-01', 1, 1)
+                    """,
+                    (self.hasher.hash("Operator2Pass!"),),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO request_groups
+                        (group_id, package_code, product_code, product_name,
+                         group_name, status, created_by, created_by_user_id,
+                         assigned_operator_user_id, assigned_operator_name, created_at)
+                    VALUES ('GRP-SEC', 'PKG-1', 'PROD-1', 'Prod One',
+                            'Security Req', 'PENDING_REQUEST', 'Owner User', 2,
+                            3, 'Operator User', '2026-10-01T00:00:00')
+                    """
+                )
+                conn.execute(
+                    "INSERT INTO request_group_operators VALUES ('GRP-SEC', 3, 'Operator User')"
+                )
+                conn.execute(
+                    """
+                    INSERT INTO request_group_processes
+                        (group_id, process_order, process_code, process_name, items_json, request_id, requires_excel)
+                    VALUES
+                        ('GRP-SEC', 1, 'P1', 'Approved Proc', '[]', 'REQ-SEC-1', 1),
+                        ('GRP-SEC', 2, 'P2', 'Open Proc', '[]', 'REQ-SEC-2', 1)
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO requests
+                        (request_id, status, request_group_id, process_name,
+                         created_by_user_id, assigned_operator_user_id, assigned_operator_name)
+                    VALUES
+                        ('REQ-SEC-1', 'APPROVED', 'GRP-SEC', 'Approved Proc', 2, 3, 'Operator User'),
+                        ('REQ-SEC-2', 'PENDING_REQUEST', 'GRP-SEC', 'Open Proc', 2, 3, 'Operator User')
+                    """
+                )
+                conn.commit()
+
+            op_client = flask_app.test_client()
+            op_init = op_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            op_login = op_client.post(
+                "/api/auth/login",
+                json={"username": "operator", "password": "OperatorPass123!"},
+                headers={CSRF_HEADER_NAME: op_init},
+            )
+            self.assertEqual(op_login.status_code, 200)
+
+            # Before removal: 2-process group counts as 1 request in /api/request-counts
+            counts_before = op_client.get("/api/request-counts").get_json()
+            self.assertEqual(counts_before["total"], 1)
+            self.assertEqual(counts_before["counts"].get("APPROVED"), 1)
+            self.assertEqual(counts_before["counts"].get("PENDING_REQUEST"), 1)
+
+            # Owner reassigns group from Operator 3 to Operator 5
+            owner_client = flask_app.test_client()
+            ow_init = owner_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            ow_login = owner_client.post(
+                "/api/auth/login",
+                json={"username": "owner", "password": "OwnerPass123!"},
+                headers={CSRF_HEADER_NAME: ow_init},
+            )
+            ow_csrf = ow_login.get_json()["csrfToken"]
+            reassign = owner_client.post(
+                "/api/request-groups/GRP-SEC/operators",
+                json={"operatorUserIds": [5], "expectedOperatorUserIds": [3]},
+                headers={CSRF_HEADER_NAME: ow_csrf},
+            )
+            self.assertEqual(reassign.status_code, 200)
+
+            # Abuse test: removed operator 3 cannot read already-APPROVED child process REQ-SEC-1
+            self.assertEqual(op_client.get("/api/requests/REQ-SEC-1").status_code, 403)
+            self.assertEqual(op_client.get("/api/request-counts").get_json()["total"], 0)
+
+            # Abuse test: operator 5 cannot submit an individual grouped process via /api/submissions/<id>/submit
+            op2_client = flask_app.test_client()
+            op2_init = op2_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            op2_login = op2_client.post(
+                "/api/auth/login",
+                json={"username": "operator2", "password": "Operator2Pass!"},
+                headers={CSRF_HEADER_NAME: op2_init},
+            )
+            op2_csrf = op2_login.get_json()["csrfToken"]
+            with self.db.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO submissions
+                        (submission_id, request_id, version, original_name,
+                         stored_path, uploaded_by, uploaded_at, status)
+                    VALUES ('SUB-SEC-2', 'REQ-SEC-2', 1, 'sec.xlsx',
+                            'REQ-SEC-2/version_001/original.xlsx', 'Operator Two',
+                            '2026-10-01T00:00:00', 'UPLOADED')
+                    """
+                )
+                conn.commit()
+            single_submit = op2_client.post(
+                "/api/submissions/SUB-SEC-2/submit",
+                headers={CSRF_HEADER_NAME: op2_csrf},
+            )
+            self.assertEqual(single_submit.status_code, 409)
+
+            # Admin status override writes audit_logs and notifies Owner + assigned Operator 5
+            admin_client = flask_app.test_client()
+            ad_init = admin_client.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            ad_login = admin_client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "AdminPass123!"},
+                headers={CSRF_HEADER_NAME: ad_init},
+            )
+            ad_csrf = ad_login.get_json()["csrfToken"]
+            override = admin_client.post(
+                "/api/admin/request-groups/GRP-SEC/status",
+                json={"newStatus": "CANCELLED", "note": "Admin audit test"},
+                headers={CSRF_HEADER_NAME: ad_csrf},
+            )
+            self.assertEqual(override.status_code, 200)
+            with self.db.connect() as conn:
+                auds = [
+                    r["action_code"]
+                    for r in conn.execute(
+                        "SELECT action_code FROM audit_logs WHERE entity_type='REQUEST_GROUP' AND entity_id='GRP-SEC' ORDER BY rowid"
+                    ).fetchall()
+                ]
+                notifs = [
+                    r["user_id"]
+                    for r in conn.execute(
+                        "SELECT user_id FROM notifications WHERE notification_type='ADMIN_REQUEST_GROUP_STATUS_CHANGED' AND request_id='GRP-SEC' ORDER BY user_id"
+                    ).fetchall()
+                ]
+            self.assertEqual(
+                auds,
+                ["REQUEST_GROUP_OPERATORS_CHANGED", "ADMIN_REQUEST_GROUP_STATUS_CHANGED"],
+            )
+            self.assertEqual(notifs, [2, 5])
+
+            # Whole-Request unification: calling child /notes, /approve, /reject, or /api/admin/requests/<child>/status mutates the ENTIRE Request
+            note_via_child = owner_client.post(
+                "/api/requests/REQ-SEC-2/notes",
+                json={"note": "Whole request note via child"},
+                headers={CSRF_HEADER_NAME: ow_csrf},
+            )
+            self.assertEqual(note_via_child.status_code, 201)
+            with self.db.connect() as conn:
+                note_targets = [
+                    r["request_id"]
+                    for r in conn.execute(
+                        "SELECT request_id FROM history WHERE note='Owner note: Whole request note via child' ORDER BY request_id"
+                    ).fetchall()
+                ]
+            self.assertEqual(note_targets, ["REQ-SEC-1", "REQ-SEC-2"])
+
+            # Admin status override on child REQ-SEC-1 updates GRP-SEC and BOTH children to PENDING_REVIEW
+            with self.db.connect() as conn:
+                conn.execute("UPDATE submissions SET status='SUBMITTED' WHERE submission_id='SUB-SEC-2'")
+                conn.commit()
+            admin_via_child = admin_client.post(
+                "/api/admin/requests/REQ-SEC-1/status",
+                json={"newStatus": "PENDING_REVIEW", "note": "Reset full request via child"},
+                headers={CSRF_HEADER_NAME: ad_csrf},
+            )
+            self.assertEqual(admin_via_child.status_code, 200)
+            with self.db.connect() as conn:
+                child_statuses = [
+                    (r["request_id"], r["status"])
+                    for r in conn.execute("SELECT request_id, status FROM requests WHERE request_group_id='GRP-SEC' ORDER BY request_id").fetchall()
+                ]
+                grp_status = conn.execute("SELECT status FROM request_groups WHERE group_id='GRP-SEC'").fetchone()["status"]
+            self.assertEqual(child_statuses, [("REQ-SEC-1", "PENDING_REVIEW"), ("REQ-SEC-2", "PENDING_REVIEW")])
+            self.assertEqual(grp_status, "PENDING_REVIEW")
+
+            # Owner approving child REQ-SEC-1 approves the ENTIRE Request (GRP-SEC + BOTH children)
+            approve_via_child = owner_client.post(
+                "/api/requests/REQ-SEC-1/approve",
+                json={"note": "Approve whole request via child"},
+                headers={CSRF_HEADER_NAME: ow_csrf},
+            )
+            self.assertEqual(approve_via_child.status_code, 200)
+            with self.db.connect() as conn:
+                final_statuses = [
+                    (r["request_id"], r["status"])
+                    for r in conn.execute("SELECT request_id, status FROM requests WHERE request_group_id='GRP-SEC' ORDER BY request_id").fetchall()
+                ]
+                final_grp = conn.execute("SELECT status FROM request_groups WHERE group_id='GRP-SEC'").fetchone()["status"]
+            self.assertEqual(final_statuses, [("REQ-SEC-1", "APPROVED"), ("REQ-SEC-2", "APPROVED")])
+            self.assertEqual(final_grp, "APPROVED")
 
 
 if __name__ == "__main__":

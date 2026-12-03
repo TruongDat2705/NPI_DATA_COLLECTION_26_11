@@ -121,7 +121,7 @@ function qcToolUnavailableReason(toolId, sheet, column) {
     return "Control Chart needs at least two numeric samples.";
   }
   if (toolId === "capability" && !calculateCapability(values.map(Number), column)) {
-    return "Capability analysis requires at least two varying measurements and valid LSL and USL limits.";
+    return "Capability analysis requires at least two varying measurements and at least one valid specification limit (LSL or USL).";
   }
   return "";
 }
@@ -195,9 +195,11 @@ function renderSelectedAnalysis(sheet, column, toolId, selectionIndex) {
         `).join("")
       : `<td>${index + 1}</td>`;
     const number = Number(value);
-    const outOfSpec = (column.lsl != null && number < column.lsl)
-      || (column.usl != null && number > column.usl);
-    const specificationStatus = column.lsl == null && column.usl == null
+    const lslLimit = parseSpecLimit(column.lsl);
+    const uslLimit = parseSpecLimit(column.usl);
+    const outOfSpec = (lslLimit !== null && number < lslLimit)
+      || (uslLimit !== null && number > uslLimit);
+    const specificationStatus = lslLimit === null && uslLimit === null
       ? "No limits"
       : outOfSpec ? "Out of spec" : "In spec";
     return `<tr>${hierarchy}<td>${escapeHtml(value)}</td><td>${specificationStatus}</td></tr>`;
@@ -205,14 +207,15 @@ function renderSelectedAnalysis(sheet, column, toolId, selectionIndex) {
   const hierarchyHeaders = axes.length
     ? axes.map(axis => `<th>${escapeHtml(axis.column)}${axis.level ? ` (X${escapeHtml(axis.level)})` : ""}</th>`).join("")
     : "<th>Row</th>";
+  const formatLimitValue = value => (value === null || value === undefined || value === "" ? "-" : value);
   const info = [
     ["Worksheet", sheet.name],
     ["Data code", column.dataCode || "-"],
     ["Unit", column.unit || "-"],
     ["X hierarchy", axes.map(axis => `${axis.level}: ${axis.column}`).join(" → ") || "-"],
-    ["LSL", column.lsl ?? "-"],
-    ["Target", column.target ?? "-"],
-    ["USL", column.usl ?? "-"],
+    ["LSL", formatLimitValue(column.lsl)],
+    ["Target", formatLimitValue(column.target)],
+    ["USL", formatLimitValue(column.usl)],
     ["Out of spec", column.outOfSpec ?? 0],
   ];
 
@@ -391,11 +394,13 @@ function exportAnalysisCsv() {
     capability?.cpl,
     capability?.sigma,
   ];
+  const lslLimit = parseSpecLimit(column.lsl);
+  const uslLimit = parseSpecLimit(column.usl);
   const rows = [headers, ...numericValues.map((value, index) => {
     const hierarchy = column.xHierarchyValues?.[index] || [];
-    const outOfSpec = (column.lsl != null && value < Number(column.lsl))
-      || (column.usl != null && value > Number(column.usl));
-    const specStatus = column.lsl == null && column.usl == null
+    const outOfSpec = (lslLimit !== null && value < lslLimit)
+      || (uslLimit !== null && value > uslLimit);
+    const specStatus = lslLimit === null && uslLimit === null
       ? "No limits"
       : outOfSpec ? "Out of spec" : "In spec";
     return [
@@ -708,13 +713,12 @@ function paretoSvg(values, column, axisIndex, zoomScale = 1) {
 }
 
 function calculateCapability(values, column) {
-  const lsl = Number(column.lsl);
-  const usl = Number(column.usl);
+  const lsl = parseSpecLimit(column?.lsl);
+  const usl = parseSpecLimit(column?.usl);
   if (
     values.length < 2
-    || !Number.isFinite(lsl)
-    || !Number.isFinite(usl)
-    || usl <= lsl
+    || (lsl === null && usl === null)
+    || (lsl !== null && usl !== null && usl <= lsl)
   ) {
     return null;
   }
@@ -723,15 +727,17 @@ function calculateCapability(values, column) {
     / (values.length - 1);
   const sigma = Math.sqrt(variance);
   if (!Number.isFinite(sigma) || sigma === 0) return null;
-  const cpu = (usl - mean) / (3 * sigma);
-  const cpl = (mean - lsl) / (3 * sigma);
+  const cpu = usl !== null ? (usl - mean) / (3 * sigma) : null;
+  const cpl = lsl !== null ? (mean - lsl) / (3 * sigma) : null;
+  const cp = lsl !== null && usl !== null ? (usl - lsl) / (6 * sigma) : null;
+  const cpk = cpl !== null && cpu !== null ? Math.min(cpu, cpl) : (cpl ?? cpu);
   return {
     mean,
     sigma,
     cpu,
     cpl,
-    cp: (usl - lsl) / (6 * sigma),
-    cpk: Math.min(cpu, cpl),
+    cp,
+    cpk,
     lsl,
     usl,
   };
@@ -753,8 +759,8 @@ function capabilitySvg(values, column, capability, zoomScale = 1) {
     + spread * 0.08;
   const viewMin = baseMin;
   const viewMax = baseMax;
-  const showLsl = capability.lsl >= viewMin && capability.lsl <= viewMax;
-  const showUsl = capability.usl >= viewMin && capability.usl <= viewMax;
+  const showLsl = capability.lsl !== null && capability.lsl >= viewMin && capability.lsl <= viewMax;
+  const showUsl = capability.usl !== null && capability.usl >= viewMin && capability.usl <= viewMax;
   const x = value => margin.left + (value - viewMin) * plotWidth / (viewMax - viewMin);
   const binCount = Math.max(5, Math.min(20, Math.ceil(Math.sqrt(values.length))));
   const binWidth = (viewMax - viewMin) / binCount;
@@ -789,8 +795,8 @@ function capabilitySvg(values, column, capability, zoomScale = 1) {
     `;
   }).join("");
   const specs = [
-    {label: "LSL", value: capability.lsl, visible: showLsl},
-    {label: "USL", value: capability.usl, visible: showUsl},
+    ...(capability.lsl !== null ? [{label: "LSL", value: capability.lsl, visible: showLsl}] : []),
+    ...(capability.usl !== null ? [{label: "USL", value: capability.usl, visible: showUsl}] : []),
   ].map(spec => spec.visible
     ? `<line class="capability-spec-line" x1="${x(spec.value)}" y1="${margin.top}" x2="${x(spec.value)}" y2="${margin.top + plotHeight}"/><text class="capability-spec-label" x="${x(spec.value) + 6}" y="${margin.top + 16}">${spec.label} ${spec.value}</text>`
     : `<text class="capability-spec-offscale" x="${spec.label === "LSL" ? margin.left : margin.left + plotWidth}" y="${margin.top + (spec.label === "LSL" ? 34 : 50)}" text-anchor="${spec.label === "LSL" ? "start" : "end"}">${spec.label} ${spec.value} (outside view)</text>`
@@ -822,7 +828,7 @@ function capabilitySvg(values, column, capability, zoomScale = 1) {
 function renderCapabilityAnalysis(values, column, zoomScale = 1) {
   const capability = calculateCapability(values, column);
   if (!capability) {
-    return '<div class="empty">Capability analysis requires at least two varying measurements and valid LSL and USL limits.</div>';
+    return '<div class="empty">Capability analysis requires at least two varying measurements and at least one valid specification limit (LSL or USL).</div>';
   }
   const metrics = [
     ["Cp", capability.cp],
@@ -837,7 +843,7 @@ function renderCapabilityAnalysis(values, column, zoomScale = 1) {
       <div class="capability-metrics">
         ${metrics.map(([label, value]) => `
           <div class="${label === "Cpk" ? "capability-primary" : ""}">
-            <span>${label}</span><strong>${value.toFixed(3)}</strong>
+            <span>${label}</span><strong>${value === null || value === undefined ? "-" : value.toFixed(3)}</strong>
           </div>
         `).join("")}
       </div>
@@ -863,12 +869,11 @@ function trendSvg(values, xAxes, column, zoomScale = 1) {
   const plotWidth = width - margin.left - margin.right;
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
   const referenceLines = [
-    {label: "USL", value: column.usl, color: "var(--npi-danger)", dash: "7 5"},
-    {label: "Target", value: column.target, color: "var(--npi-muted)", dash: "3 4"},
+    {label: "USL", value: parseSpecLimit(column.usl), color: "var(--npi-danger)", dash: "7 5"},
+    {label: "Target", value: parseSpecLimit(column.target), color: "var(--npi-muted)", dash: "3 4"},
     {label: "Mean", value: mean, color: "var(--npi-chart-teal)", dash: "2 5"},
-    {label: "LSL", value: column.lsl, color: "var(--npi-danger)", dash: "7 5"},
-  ].filter(line => line.value != null && Number.isFinite(Number(line.value)))
-    .map(line => ({...line, value: Number(line.value)}));
+    {label: "LSL", value: parseSpecLimit(column.lsl), color: "var(--npi-danger)", dash: "7 5"},
+  ].filter(line => line.value !== null && Number.isFinite(line.value));
   const domainValues = [...values, ...referenceLines.map(line => line.value)];
   let min = domainValues.reduce((current, value) => Math.min(current, value), Infinity);
   let max = domainValues.reduce((current, value) => Math.max(current, value), -Infinity);

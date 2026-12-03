@@ -226,7 +226,7 @@ class DashboardWorkloadTests(unittest.TestCase):
             {"REQ-1", "REQ-2"},
         )
 
-    def test_partially_submitted_group_hides_from_operator_action_queue(self):
+    def test_partially_submitted_group_remains_in_operator_action_queue(self):
         with dashboard.database.connect() as connection:
             connection.execute(
                 """
@@ -258,7 +258,7 @@ class DashboardWorkloadTests(unittest.TestCase):
         owner_items = self.request_as(1, "/api/owner/dashboard").get_json()["actionItems"]["items"]
         operator_items = self.request_as(2, "/api/operator/dashboard").get_json()["actionItems"]["items"]
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
-        self.assertNotIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
+        self.assertIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
 
 
 if __name__ == "__main__":

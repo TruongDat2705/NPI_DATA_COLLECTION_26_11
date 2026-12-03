@@ -45,7 +45,7 @@ const multipleActions = context.ownerRequestReviewActions({
     },
   ],
 });
-assert.match(multipleActions, /Review Combined Request/);
+assert.match(multipleActions, /Review Request/);
 assert.equal((multipleActions.match(/reviewRequestGroup\(/g) || []).length, 2);
 
 const partialActions = context.ownerRequestReviewActions({
@@ -60,7 +60,36 @@ const partialActions = context.ownerRequestReviewActions({
     },
   ],
 });
-assert.match(partialActions, /Review Combined Request/);
+assert.match(partialActions, /Review Request/);
+
+const mixedSubmittedActions = context.ownerRequestReviewActions({
+  group_id: "GRP-2B",
+  processes: [
+    {...readyProcess, requires_excel: 1},
+    {
+      request_id: "REQ-3B",
+      requires_excel: 1,
+      status: "PENDING_REVIEW",
+      submission_id: null,
+      submission_status: null,
+    },
+  ],
+});
+assert.match(mixedSubmittedActions, /Review Request/);
+
+const nonExcelOnlyActions = context.ownerRequestReviewActions({
+  group_id: "GRP-2C",
+  processes: [
+    {
+      request_id: "REQ-3C",
+      requires_excel: 0,
+      status: "PENDING_REVIEW",
+      submission_id: null,
+      submission_status: null,
+    },
+  ],
+});
+assert.match(nonExcelOnlyActions, /Review Request/);
 assert.equal(context.ownerRequestReviewActions({
   group_id: "GRP-3",
   processes: [{
@@ -70,11 +99,39 @@ assert.equal(context.ownerRequestReviewActions({
     submission_status: null,
   }],
 }), "");
+context.role = "owner";
+context.escapeHtml = context.E;
+context.workflowStatusLabel = value => value;
+const groupNoteHtml = context.ownerGroupNoteForm({
+  group_id: "GRP-1",
+  is_single_request: false,
+  processes: [readyProcess],
+});
+assert.match(groupNoteHtml, /id="ownerGroupNote"/);
+assert.match(groupNoteHtml, /addOwnerGroupNote\(&quot;GRP-1&quot;\)/);
+
+const adminSingleEditor = context.adminGroupStatusEditor({
+  group_id: "REQ-1",
+  status: "PENDING_REQUEST",
+  is_single_request: true,
+});
+assert.match(adminSingleEditor, /adminUpdateRequestGroupStatus\(&quot;REQ-1&quot;, &quot;PENDING_REQUEST&quot;, true\)/);
+const adminGroupEditor = context.adminGroupStatusEditor({
+  group_id: "GRP-1",
+  status: "PENDING_REQUEST",
+  is_single_request: false,
+});
+assert.match(adminGroupEditor, /adminUpdateRequestGroupStatus\(&quot;GRP-1&quot;, &quot;PENDING_REQUEST&quot;, false\)/);
+
 context.role = "operator";
 assert.equal(context.ownerRequestReviewActions({
   group_id: "REQ-1",
   is_single_request: true,
   processes: [readyProcess],
 }), "");
+assert.equal(context.ownerGroupNoteForm({
+  group_id: "GRP-1",
+  processes: [readyProcess],
+}), "");
 
-console.log("One aggregate Owner review action appears for ready single and combined requests.");
+console.log("One aggregate Owner review action appears for ready single and multi-process requests.");

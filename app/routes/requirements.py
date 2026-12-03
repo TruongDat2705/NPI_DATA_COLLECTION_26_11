@@ -454,6 +454,7 @@ def search_requirement_products():
             {
                 "productCode": path.stem,
                 "productName": "",
+                "packageCode": "",
             }
             for path in PRODUCT_ACTIVE_DIRECTORY.glob("*.xlsx")
             if path.is_file()

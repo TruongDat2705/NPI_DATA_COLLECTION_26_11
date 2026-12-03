@@ -158,13 +158,11 @@ async function loadCurrentUser() {
     }
 
     const userManagementButton = document.getElementById("userManagementButton");
-    if (userManagementButton && currentUser.role === "ADMIN") {
+    if (userManagementButton && currentUser.role === "ADMIN" && !currentUser.mustChangePassword) {
       userManagementButton.classList.remove("hide");
-      if (!currentUser.mustChangePassword) {
-        refreshUserManagementCount();
-        window.setInterval(refreshUserManagementCount, 60000);
-        document.getElementById("workspaceAdminButton")?.classList.remove("hide");
-      }
+      refreshUserManagementCount();
+      window.setInterval(refreshUserManagementCount, 60000);
+      document.getElementById("workspaceAdminButton")?.classList.remove("hide");
     }
 
     const userArea = document.querySelector(".user-area");
@@ -197,9 +195,19 @@ async function loadCurrentUser() {
     if (currentUser.mustChangePassword) {
       const dialog = document.getElementById("profileDialog");
       const feedback = document.getElementById("passwordChangeFeedback");
+      document.getElementById("profileDialogCloseButton")?.classList.add("hide");
+      document.getElementById("profileChangeForm")?.classList.add("hide");
       if (feedback) {
         feedback.textContent = "You must change your temporary password before continuing.";
         feedback.className = "system-message";
+      }
+      if (dialog && !dialog.dataset.mustChangeBound) {
+        dialog.dataset.mustChangeBound = "1";
+        dialog.addEventListener("cancel", event => {
+          if (currentUser?.mustChangePassword) {
+            event.preventDefault();
+          }
+        });
       }
       if (dialog && !dialog.open) {
         dialog.showModal();
@@ -207,6 +215,14 @@ async function loadCurrentUser() {
       const passwordDetails = dialog?.querySelector("details.profile-password");
       if (passwordDetails) {
         passwordDetails.open = true;
+        if (!passwordDetails.dataset.mustChangeBound) {
+          passwordDetails.dataset.mustChangeBound = "1";
+          passwordDetails.addEventListener("toggle", () => {
+            if (currentUser?.mustChangePassword && !passwordDetails.open) {
+              passwordDetails.open = true;
+            }
+          });
+        }
       }
       document.getElementById("currentPassword")?.focus();
       return true;
@@ -265,11 +281,36 @@ function initializeAccountMenu() {
 
 async function openProfileDialog() {
   const dialog = document.getElementById("profileDialog");
-  if (!dialog.open) dialog.showModal();
-  await loadAccountChangeRequestStatus();
+  const mustChange = Boolean(currentUser?.mustChangePassword);
+  document.getElementById("profileDialogCloseButton")?.classList.toggle("hide", mustChange);
+  document.getElementById("profileChangeForm")?.classList.toggle("hide", mustChange);
+  if (!mustChange) {
+    try {
+      const me = await fetchJson("/api/me", {cache: "no-store"});
+      if (me?.user) {
+        currentUser = me.user;
+        const displayEl = document.getElementById("profileDisplayName");
+        const usernameEl = document.getElementById("profileUsername");
+        const emailEl = document.getElementById("profileEmail");
+        if (displayEl) displayEl.value = currentUser.displayName || "";
+        if (usernameEl) usernameEl.value = currentUser.username || "";
+        if (emailEl) emailEl.value = currentUser.email || "";
+        const nameEl = document.getElementById("currentUserName");
+        if (nameEl) {
+          nameEl.textContent = currentUser.displayName || currentUser.username || "";
+        }
+      }
+    } catch (error) {
+      console.error("Unable to refresh current user profile.", error);
+    }
+  }
+  if (dialog && !dialog.open) dialog.showModal();
+  if (!currentUser?.mustChangePassword) {
+    await loadAccountChangeRequestStatus();
+  }
 }
 
-async function loadAccountChangeRequestStatus() {
+async function loadAccountChangeRequestStatus(preserveFeedback = false) {
   try {
     const result = await fetchJson("/api/auth/account-change-request", {
       cache: "no-store",
@@ -277,16 +318,40 @@ async function loadAccountChangeRequestStatus() {
     const item = result.request;
     const pending = item?.status === "PENDING";
     const isAdmin = currentUser?.role === "ADMIN";
-    document.getElementById("cancelAccountChangeButton").classList.toggle("hide", !pending);
-    document.getElementById("deleteOwnAccountButton").disabled =
-      pending && (!isAdmin || item.request_type === "ACCOUNT_DELETION");
-    document.querySelector("#profileChangeForm button[type='submit']").disabled =
-      pending && !isAdmin;
+    document.getElementById("cancelAccountChangeButton")?.classList.toggle("hide", !pending);
+    const deleteBtn = document.getElementById("deleteOwnAccountButton");
+    if (deleteBtn) {
+      deleteBtn.disabled = pending && (!isAdmin || item.request_type === "ACCOUNT_DELETION");
+    }
+    const submitBtn = document.querySelector("#profileChangeForm button[type='submit']");
+    if (submitBtn) {
+      submitBtn.disabled = pending && !isAdmin;
+      submitBtn.textContent = isAdmin ? "Save Profile" : "Submit Profile Change";
+    }
     ["profileDisplayName", "profileUsername", "profileEmail"].forEach(id => {
-      document.getElementById(id).disabled = pending && !isAdmin;
+      const input = document.getElementById(id);
+      if (input) input.disabled = pending && !isAdmin;
     });
-    document.querySelector("#profileChangeForm button[type='submit']").textContent =
-      isAdmin ? "Save Profile" : "Submit Profile Change";
+    const feedback = document.getElementById("profileFeedback");
+    if (feedback && !preserveFeedback) {
+      if (item?.status === "PENDING") {
+        feedback.textContent = "Your account change request is pending Administrator review.";
+        feedback.className = "system-message";
+      } else if (item?.status === "APPROVED") {
+        feedback.textContent = item.review_note
+          ? `Your latest account change request was approved. Note: ${item.review_note}`
+          : "Your latest account change request was approved.";
+        feedback.className = "system-message";
+      } else if (item?.status === "REJECTED") {
+        feedback.textContent = item.review_note
+          ? `Your latest account change request was rejected. Reason: ${item.review_note}`
+          : "Your latest account change request was rejected.";
+        feedback.className = "system-message";
+      } else {
+        feedback.textContent = "";
+        feedback.className = "hide";
+      }
+    }
   } catch (error) {
     console.error("Unable to load account change status.", error);
   }
@@ -318,13 +383,12 @@ document.getElementById("profileChangeForm")?.addEventListener("submit", async e
     }
     feedback.textContent = result.message;
     feedback.className = "system-message";
-    await loadAccountChangeRequestStatus();
   } catch (error) {
     feedback.textContent = error.message;
     feedback.className = "system-message";
   } finally {
     submit.disabled = false;
-    await loadAccountChangeRequestStatus();
+    await loadAccountChangeRequestStatus(true);
   }
 });
 
@@ -371,7 +435,7 @@ async function cancelAccountChangeRequest() {
     });
     document.getElementById("profileFeedback").textContent = result.message;
     document.getElementById("profileFeedback").className = "system-message";
-    await loadAccountChangeRequestStatus();
+    await loadAccountChangeRequestStatus(true);
   } catch (error) {
     document.getElementById("profileFeedback").textContent = error.message;
     document.getElementById("profileFeedback").className = "system-message";
@@ -416,7 +480,7 @@ async function deleteOwnAccount() {
 
     document.getElementById("profileFeedback").textContent = result.message;
     document.getElementById("profileFeedback").className = "system-message";
-    await loadAccountChangeRequestStatus();
+    await loadAccountChangeRequestStatus(true);
   } catch (error) {
     window.alert(error.message);
   }

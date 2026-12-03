@@ -127,80 +127,85 @@ class SubmissionEngine:
         results = self.submit_many([sid], user)
         return results[0] if results else None
 
-    def submit_many(self, submission_ids, user):
+    def _submit_many_in_connection(self, c, submission_ids, user):
         now = datetime.now().isoformat(timespec="seconds")
+        validated = []
+        for sid in submission_ids:
+            s = c.execute(
+                "SELECT * FROM submissions WHERE submission_id=?",
+                (sid,),
+            ).fetchone()
+            if not s:
+                return None
+            request_row = c.execute(
+                "SELECT status FROM requests WHERE request_id=?",
+                (s["request_id"],),
+            ).fetchone()
+            if not request_row:
+                return None
+            latest = c.execute(
+                "SELECT submission_id,status FROM submissions "
+                "WHERE request_id=? ORDER BY version DESC LIMIT 1",
+                (s["request_id"],),
+            ).fetchone()
+            if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+                raise ValueError(
+                    "This request is no longer accepting submissions."
+                )
+            if (
+                s["status"] != "UPLOADED"
+                or latest["submission_id"] != sid
+                or latest["status"] != "UPLOADED"
+            ):
+                raise ValueError(
+                    "Only the latest uploaded version can be submitted."
+                )
+            validated.append((sid, s["request_id"], request_row["status"]))
+
+        results = []
+        for sid, request_id, old_status in validated:
+            submission_update = c.execute(
+                "UPDATE submissions SET status=?,submitted_at=? "
+                "WHERE submission_id=? AND status=?",
+                ("SUBMITTED", now, sid, "UPLOADED"),
+            )
+            request_update = c.execute(
+                "UPDATE requests SET status=? "
+                "WHERE request_id=? AND status=?",
+                ("PENDING_REVIEW", request_id, old_status),
+            )
+            if (
+                submission_update.rowcount != 1
+                or request_update.rowcount != 1
+            ):
+                raise ValueError(
+                    "This request changed while it was being submitted. "
+                    "Refresh and try again."
+                )
+            c.execute(
+                "INSERT INTO history("
+                "request_id,old_status,new_status,changed_by,changed_at,note"
+                ") VALUES(?,?,?,?,?,?)",
+                (
+                    request_id,
+                    old_status,
+                    "PENDING_REVIEW",
+                    user,
+                    now,
+                    "Excel file submitted for Owner review.",
+                ),
+            )
+            results.append(
+                {"status": "PENDING_REVIEW", "requestId": request_id}
+            )
+        return results
+
+    def submit_many(self, submission_ids, user, connection=None):
+        if connection is not None:
+            return self._submit_many_in_connection(connection, submission_ids, user)
         with self.db.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            validated = []
-            for sid in submission_ids:
-                s = c.execute(
-                    "SELECT * FROM submissions WHERE submission_id=?",
-                    (sid,),
-                ).fetchone()
-                if not s:
-                    return None
-                request_row = c.execute(
-                    "SELECT status FROM requests WHERE request_id=?",
-                    (s["request_id"],),
-                ).fetchone()
-                if not request_row:
-                    return None
-                latest = c.execute(
-                    "SELECT submission_id,status FROM submissions "
-                    "WHERE request_id=? ORDER BY version DESC LIMIT 1",
-                    (s["request_id"],),
-                ).fetchone()
-                if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
-                    raise ValueError(
-                        "This request is no longer accepting submissions."
-                    )
-                if (
-                    s["status"] != "UPLOADED"
-                    or latest["submission_id"] != sid
-                    or latest["status"] != "UPLOADED"
-                ):
-                    raise ValueError(
-                        "Only the latest uploaded version can be submitted."
-                    )
-                validated.append((sid, s["request_id"], request_row["status"]))
-
-            results = []
-            for sid, request_id, old_status in validated:
-                submission_update = c.execute(
-                    "UPDATE submissions SET status=?,submitted_at=? "
-                    "WHERE submission_id=? AND status=?",
-                    ("SUBMITTED", now, sid, "UPLOADED"),
-                )
-                request_update = c.execute(
-                    "UPDATE requests SET status=? "
-                    "WHERE request_id=? AND status=?",
-                    ("PENDING_REVIEW", request_id, old_status),
-                )
-                if (
-                    submission_update.rowcount != 1
-                    or request_update.rowcount != 1
-                ):
-                    raise ValueError(
-                        "This request changed while it was being submitted. "
-                        "Refresh and try again."
-                    )
-                c.execute(
-                    "INSERT INTO history("
-                    "request_id,old_status,new_status,changed_by,changed_at,note"
-                    ") VALUES(?,?,?,?,?,?)",
-                    (
-                        request_id,
-                        old_status,
-                        "PENDING_REVIEW",
-                        user,
-                        now,
-                        "Excel file submitted for Owner review.",
-                    ),
-                )
-                results.append(
-                    {"status": "PENDING_REVIEW", "requestId": request_id}
-                )
-        return results
+            return self._submit_many_in_connection(c, submission_ids, user)
 
     def get(self, sid):
         with self.db.connect() as c:
@@ -309,6 +314,7 @@ class SubmissionEngine:
             image_type = {
                 "png": "image/png",
                 "jpeg": "image/jpeg",
+                "jpg": "image/jpeg",
                 "gif": "image/gif",
                 "bmp": "image/bmp",
             }.get(str(image.format).lower())

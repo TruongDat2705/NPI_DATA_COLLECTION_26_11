@@ -123,6 +123,7 @@ def pending_users():
                 requested_at_utc
             FROM users
             WHERE account_status = 'PENDING_APPROVAL'
+              AND deleted_at_utc IS NULL
             ORDER BY requested_at_utc, user_id
             """
         ).fetchall()
@@ -166,13 +167,16 @@ def admin_work_queue_counts():
             SELECT COUNT(*)
             FROM users
             WHERE account_status = 'PENDING_APPROVAL'
+              AND deleted_at_utc IS NULL
             """
         ).fetchone()[0]
         pending_account_changes = connection.execute(
             """
             SELECT COUNT(*)
             FROM account_change_requests AS requests
+            JOIN users ON users.user_id = requests.user_id
             WHERE requests.status = 'PENDING'
+              AND users.deleted_at_utc IS NULL
               AND NOT EXISTS (
                   SELECT 1
                   FROM account_change_request_reads AS reads
@@ -236,6 +240,7 @@ def pending_account_change_requests():
             FROM account_change_requests AS requests
             JOIN users ON users.user_id = requests.user_id
             WHERE requests.status = 'PENDING'
+              AND users.deleted_at_utc IS NULL
             ORDER BY requests.requested_at_utc, requests.change_request_id
             LIMIT 500
             """
@@ -298,7 +303,37 @@ def decide_account_change_request(change_request_id):
                     profile = json.loads(
                         change_request["requested_profile_json"] or "{}"
                     )
-                    connection.execute(
+                    username_conflict = connection.execute(
+                        """
+                        SELECT 1
+                        FROM users
+                        WHERE LOWER(username) = LOWER(?)
+                          AND user_id != ?
+                        LIMIT 1
+                        """,
+                        (profile["username"], change_request["user_id"]),
+                    ).fetchone()
+                    if username_conflict is not None:
+                        return jsonify({
+                            "status": "CONFLICT",
+                            "message": "The requested username is already in use.",
+                        }), 409
+                    email_conflict = connection.execute(
+                        """
+                        SELECT 1
+                        FROM users
+                        WHERE LOWER(email) = LOWER(?)
+                          AND user_id != ?
+                        LIMIT 1
+                        """,
+                        (profile["email"], change_request["user_id"]),
+                    ).fetchone()
+                    if email_conflict is not None:
+                        return jsonify({
+                            "status": "CONFLICT",
+                            "message": "The requested email address is already in use.",
+                        }), 409
+                    updated = connection.execute(
                         """
                         UPDATE users
                         SET username = ?, email = ?, display_name = ?
@@ -311,6 +346,11 @@ def decide_account_change_request(change_request_id):
                             change_request["user_id"],
                         ),
                     )
+                    if updated.rowcount != 1:
+                        return jsonify({
+                            "status": "NOT_FOUND",
+                            "message": "The account was not found.",
+                        }), 404
                     action_code = "PROFILE_CHANGE_APPROVED"
                 else:
                     deletion_result = anonymize_account_in_connection(
@@ -319,6 +359,7 @@ def decide_account_change_request(change_request_id):
                         current_user.user_id,
                         "USER_REQUEST_APPROVED",
                         now,
+                        exclude_change_request_id=change_request_id,
                     )
                     if deletion_result == "LAST_ADMIN":
                         return jsonify({
@@ -942,6 +983,15 @@ def approve_user(user_id):
                 now,
             ),
         )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "USER_APPROVED",
+            "USER",
+            str(user_id),
+            {"approvedRole": approved_role, "note": note or None},
+            now,
+        )
         connection.commit()
 
     return jsonify({
@@ -1031,6 +1081,15 @@ def reject_user(user_id):
                 current_user.user_id,
                 now,
             ),
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "USER_REJECTED",
+            "USER",
+            str(user_id),
+            {"note": note},
+            now,
         )
         connection.commit()
 

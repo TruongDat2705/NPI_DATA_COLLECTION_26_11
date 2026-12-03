@@ -55,6 +55,18 @@ vm.runInContext(
   assert.match(renderedHtml, /Transfer Operator/);
   assert.match(renderedHtml, /review\('approve'\)/);
 
+  // Grouped child request delegates to whole-Request view
+  const openedGroups = [];
+  context.openRequestGroup = groupId => {
+    openedGroups.push(groupId);
+    return groupId;
+  };
+  const prevFetch = context.fetchJson;
+  context.fetchJson = async () => ({...requestData, request_id: "REQ-CHILD-1", request_group_id: "GRP-9"});
+  await context.openRequest("REQ-CHILD-1", "notification");
+  assert.deepEqual(openedGroups, ["GRP-9"]);
+  context.fetchJson = prevFetch;
+
   console.log("Notification navigation opens request details without Owner controls.");
 })().catch(error => {
   console.error(error);

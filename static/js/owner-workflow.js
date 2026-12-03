@@ -263,7 +263,7 @@ async function ownerProductSearch() {
             product => `
               <button
                 type="button"
-                onclick="ownerLastQuery=${J(product.ProductCode)}; ownerSearch.value=${J(product.ProductCode)}; ownerProductSearch();"
+                onclick="ownerLastQuery=${J(product.ProductCode)}; const select = document.getElementById('ownerProductSelect'); if (select) select.value = ${J(product.ProductCode)}; ownerProductSearch();"
               >
                 ${
                   E(product.ProductName)

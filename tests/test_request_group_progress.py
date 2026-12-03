@@ -642,6 +642,99 @@ class RequestGroupProgressTests(unittest.TestCase):
         )
         self.assertEqual(group_status, "APPROVED")
 
+    def test_partial_non_excel_completion_notifies_owner_and_preserves_open_list_visibility(self):
+        with request_groups.database.connect() as connection:
+            connection.execute("UPDATE request_groups SET status='PENDING_REQUEST' WHERE group_id='GRP-1'")
+            connection.execute(
+                """
+                INSERT INTO requests
+                    (request_id, status, request_group_id, process_name,
+                     created_by_user_id, assigned_operator_user_id)
+                VALUES ('REQ-STANDALONE-NE', 'PENDING_REQUEST', NULL, 'Visual Check', 7, 8)
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO request_group_processes
+                    (group_id, process_order, process_code, process_name,
+                     items_json, request_id, requires_excel)
+                VALUES (NULL, 1, 'VIS', 'Visual Check', '[]', 'REQ-STANDALONE-NE', 0)
+                """
+            )
+            connection.commit()
+
+        with self.client.session_transaction() as session:
+            session["_user_id"] = "8"
+
+        app = self.client.application
+        with app.app_context():
+            original_loader = app.login_manager._user_callback
+            class OperatorUser(UserMixin):
+                id = "8"
+                user_id = 8
+                approved_role = "OPERATOR"
+                account_status = "ACTIVE"
+                display_name = "Assigned Operator"
+                username = "op8"
+            app.login_manager.user_loader(lambda uid: OperatorUser() if str(uid) == "8" else TestUser())
+            try:
+                # Per-process complete-without-excel is blocked for grouped Requests
+                blocked_res = self.client.post("/api/requests/REQ-1/complete-without-excel")
+                self.assertEqual(blocked_res.status_code, 409)
+
+                # Legacy standalone non-Excel request still notifies Owner
+                complete_res = self.client.post("/api/requests/REQ-STANDALONE-NE/complete-without-excel")
+                self.assertEqual(complete_res.status_code, 200)
+
+                pending_list = self.client.get("/api/request-groups?status=PENDING_REQUEST")
+                self.assertEqual(pending_list.status_code, 200)
+                self.assertIn("GRP-1", [g["group_id"] for g in pending_list.get_json()])
+
+                detail_res = self.client.get("/api/request-groups/GRP-1")
+                self.assertEqual(detail_res.status_code, 200)
+                self.assertEqual(detail_res.get_json()["status"], "PENDING_REVIEW")
+            finally:
+                app.login_manager.user_loader(original_loader)
+
+        with request_groups.database.connect() as connection:
+            owner_notifs = connection.execute(
+                "SELECT user_id, notification_type FROM notifications WHERE user_id=7 AND request_id='REQ-STANDALONE-NE'"
+            ).fetchall()
+        self.assertEqual(len(owner_notifs), 1)
+        self.assertEqual(owner_notifs[0]["notification_type"], "REQUEST_PENDING_REVIEW")
+
+    def test_group_note_applies_to_all_processes_and_confirm_rejects_individual_rejections(self):
+        note_res = self.client.post(
+            "/api/request-groups/GRP-1/notes",
+            json={"note": "Whole request team note"},
+        )
+        self.assertEqual(note_res.status_code, 201, note_res.get_json())
+        with request_groups.database.connect() as connection:
+            history_rows = connection.execute(
+                "SELECT request_id, note FROM history WHERE request_id IN ('REQ-1', 'REQ-2') ORDER BY request_id"
+            ).fetchall()
+            notif_rows = connection.execute(
+                "SELECT user_id, request_id, notification_type FROM notifications WHERE notification_type='REQUEST_NOTE_ADDED'"
+            ).fetchall()
+            audit_row = connection.execute(
+                "SELECT action_code, entity_id FROM audit_logs WHERE action_code='REQUEST_GROUP_NOTE_ADDED'"
+            ).fetchone()
+        self.assertEqual(
+            [(r["request_id"], r["note"]) for r in history_rows],
+            [("REQ-1", "Owner note: Whole request team note"), ("REQ-2", "Owner note: Whole request team note")],
+        )
+        self.assertEqual(
+            [(r["user_id"], r["request_id"]) for r in notif_rows],
+            [(8, "GRP-1")],
+        )
+        self.assertEqual((audit_row["action_code"], audit_row["entity_id"]), ("REQUEST_GROUP_NOTE_ADDED", "GRP-1"))
+
+        bad_confirm = self.client.post(
+            "/api/request-groups/GRP-1/confirm",
+            json={"rejectedRequestIds": ["REQ-2"], "note": "Reject one"},
+        )
+        self.assertEqual(bad_confirm.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

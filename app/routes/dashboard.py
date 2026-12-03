@@ -186,7 +186,7 @@ _OPERATOR_ACTION_ITEMS_SQL = """
             )
         )
           AND r.status IN ('PENDING_REQUEST', 'REJECTED')
-          AND (g.status IS NULL OR g.status IN ('PENDING_REQUEST', 'REJECTED'))
+          AND (g.status IS NULL OR g.status NOT IN ('APPROVED', 'CANCELLED'))
     )
     SELECT group_id,
            MIN(request_id) AS request_id,
@@ -327,7 +327,7 @@ def export_request_report():
     report = csv.writer(output)
     report.writerow([
         "Request ID",
-        "Combined Request ID",
+        "Request Group ID",
         "Package Code",
         "Product Code",
         "Product Name",

@@ -77,9 +77,15 @@ vm.runInContext(
   assert.match(renderedHtml, /<h3>Submit Request<\/h3>/);
   assert.doesNotMatch(renderedHtml, /Submit Combined Request/);
   assert.match(renderedHtml, /Submit Request/);
-  assert.match(renderedHtml, /Complete Without Excel/);
+  assert.doesNotMatch(renderedHtml, /Complete Without Excel/);
   assert.deepEqual(context.currentCombinedRequestIds, ["REQ-1"]);
   assert.equal(context.currentCombinedSubmissionIds["REQ-1"], "SUB-1");
+  assert.equal(submitButton.disabled, false);
+  assert.equal(submitButton.textContent, "Submit Request");
+
+  context.currentCombinedRequestIds = [];
+  context.currentCombinedSubmissionIds = {};
+  context.updateCombinedSubmitButton();
   assert.equal(submitButton.disabled, false);
   assert.equal(submitButton.textContent, "Submit Request");
 

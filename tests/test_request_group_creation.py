@@ -461,20 +461,6 @@ class RequestGroupCreationTests(unittest.TestCase):
         submissions_route.submission_engine.upload(
             required_id, "required.xlsx", file_data, "Test Operator"
         )
-        self.auth_user = GroupOperatorUser()
-        with self.client.session_transaction() as session:
-            session["_user_id"] = GroupOperatorUser.id
-        submitted = self.client.post(f"/api/request-groups/{group_id}/submit")
-        self.assertEqual(submitted.status_code, 200, submitted.get_json())
-        with self.database.connect() as connection:
-            statuses = connection.execute(
-                "SELECT status FROM requests ORDER BY process_code"
-            ).fetchall()
-        self.assertEqual(
-            [row["status"] for row in statuses],
-            ["PENDING_REVIEW", "PENDING_REQUEST"],
-        )
-
         self.auth_user = UnassignedOperatorUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = UnassignedOperatorUser.id
@@ -486,10 +472,24 @@ class RequestGroupCreationTests(unittest.TestCase):
         self.auth_user = GroupOperatorUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupOperatorUser.id
-        completed = self.client.post(
+        grouped_blocked = self.client.post(
             f"/api/requests/{optional_id}/complete-without-excel"
         )
-        self.assertEqual(completed.status_code, 200, completed.get_json())
+        self.assertEqual(grouped_blocked.status_code, 409)
+
+        submitted = self.client.post(f"/api/request-groups/{group_id}/submit")
+        self.assertEqual(submitted.status_code, 200, submitted.get_json())
+        self.assertEqual(submitted.get_json()["submissionCount"], 1)
+        self.assertEqual(submitted.get_json()["processCount"], 2)
+        with self.database.connect() as connection:
+            statuses = connection.execute(
+                "SELECT status FROM requests ORDER BY process_code"
+            ).fetchall()
+        self.assertEqual(
+            [row["status"] for row in statuses],
+            ["PENDING_REVIEW", "PENDING_REVIEW"],
+        )
+
         self.auth_user = GroupCreationUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupCreationUser.id
@@ -518,7 +518,7 @@ class RequestGroupCreationTests(unittest.TestCase):
                 FROM audit_logs
                 WHERE entity_id=?
                 """,
-                (optional_id,),
+                (group_id,),
             ).fetchall()
         self.assertEqual(
             [row["status"] for row in final_statuses],
@@ -529,11 +529,8 @@ class RequestGroupCreationTests(unittest.TestCase):
             [("PENDING_REQUEST", "PENDING_REVIEW"),
              ("PENDING_REVIEW", "APPROVED")],
         )
-        self.assertIn("without Excel", history[1]["note"])
-        self.assertEqual(
-            [row["action_code"] for row in audit],
-            ["REQUEST_COMPLETED_WITHOUT_EXCEL"],
-        )
+        self.assertIn("Excel file not required", history[1]["note"])
+        self.assertIn("REQUEST_GROUP_SUBMITTED", [row["action_code"] for row in audit])
 
     def test_single_process_request_supports_custom_data_and_request_only_specs(self):
         response = self.client.post(
@@ -723,37 +720,20 @@ class RequestGroupCreationTests(unittest.TestCase):
         submissions_route.submission_engine.upload(
             request_ids[0], "process-one.xlsx", file_data, "Test Operator"
         )
-        partial_submit = self.client.post(
+        whole_submit = self.client.post(
             f"/api/request-groups/{group_id}/submit"
         )
-        self.assertEqual(partial_submit.status_code, 200, partial_submit.get_json())
-        self.assertEqual(partial_submit.get_json()["submissionCount"], 1)
+        self.assertEqual(whole_submit.status_code, 200, whole_submit.get_json())
+        self.assertEqual(whole_submit.get_json()["submissionCount"], 1)
+        self.assertEqual(whole_submit.get_json()["processCount"], 2)
         with self.database.connect() as connection:
-            partial_statuses = connection.execute(
+            request_statuses = connection.execute(
                 "SELECT status FROM requests ORDER BY process_code"
             ).fetchall()
             group_status = connection.execute(
                 "SELECT status FROM request_groups WHERE group_id=?",
                 (group_id,),
             ).fetchone()["status"]
-        self.assertEqual(
-            [row["status"] for row in partial_statuses],
-            ["PENDING_REVIEW", "PENDING_REQUEST"],
-        )
-        self.assertEqual(group_status, "PENDING_REVIEW")
-
-        submissions_route.submission_engine.upload(
-            request_ids[1], "process-two.xlsx", file_data, "Second Operator"
-        )
-        submitted = self.client.post(
-            f"/api/request-groups/{group_id}/submit"
-        )
-        self.assertEqual(submitted.status_code, 200, submitted.get_json())
-        self.assertEqual(submitted.get_json()["submissionCount"], 1)
-        with self.database.connect() as connection:
-            request_statuses = connection.execute(
-                "SELECT status FROM requests ORDER BY process_code"
-            ).fetchall()
             submission_statuses = connection.execute(
                 "SELECT status FROM submissions ORDER BY request_id"
             ).fetchall()
@@ -769,16 +749,66 @@ class RequestGroupCreationTests(unittest.TestCase):
             [row["status"] for row in request_statuses],
             ["PENDING_REVIEW", "PENDING_REVIEW"],
         )
+        self.assertEqual(group_status, "PENDING_REVIEW")
         self.assertEqual(
             [row["status"] for row in submission_statuses],
-            ["SUBMITTED", "SUBMITTED"],
+            ["SUBMITTED"],
         )
         self.assertEqual(
             [(row["request_id"], row["notification_type"]) for row in notices],
-            [(group_id, "REQUEST_GROUP_PENDING_REVIEW")] * 4,
+            [(group_id, "REQUEST_GROUP_PENDING_REVIEW")] * 2,
         )
-        self.assertIn("1 process file(s) submitted for review.", notices[0]["message"])
-        self.assertIn("all processes ready for review.", notices[-1]["message"])
+        self.assertIn("1 file(s) uploaded, 2 process(es) total", notices[0]["message"])
+
+        repeat_submit = self.client.post(f"/api/request-groups/{group_id}/submit")
+        self.assertEqual(repeat_submit.status_code, 400)
+
+        # Also verify an all-non-Excel Request can be submitted with 0 files and approved
+        self.auth_user = GroupCreationUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupCreationUser.id
+        non_excel_created = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG",
+                "productCode": "PRODUCT",
+                "assignedOperatorUserIds": [22, 23],
+                "build": "Qual",
+                "priority": "Medium",
+                "processes": [
+                    {
+                        "processCode": "P1",
+                        "processName": "Visual 1",
+                        "requiresExcel": False,
+                        "items": [{"DataCode": "D1", "DataName": "Visual Check"}],
+                    },
+                    {
+                        "processCode": "P2",
+                        "processName": "Visual 2",
+                        "requiresExcel": False,
+                        "items": [{"DataCode": "D2", "DataName": "Sign Off"}],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(non_excel_created.status_code, 201, non_excel_created.get_json())
+        ne_group_id = non_excel_created.get_json()["groupId"]
+        self.auth_user = GroupOperatorUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupOperatorUser.id
+        ne_submit = self.client.post(f"/api/request-groups/{ne_group_id}/submit")
+        self.assertEqual(ne_submit.status_code, 200, ne_submit.get_json())
+        self.assertEqual(ne_submit.get_json()["submissionCount"], 0)
+        self.assertEqual(ne_submit.get_json()["processCount"], 2)
+
+        self.auth_user = GroupCreationUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = GroupCreationUser.id
+        ne_review = self.client.post(
+            f"/api/request-groups/{ne_group_id}/review",
+            json={"decision": "APPROVED", "note": ""},
+        )
+        self.assertEqual(ne_review.status_code, 200, ne_review.get_json())
 
     def test_other_owner_cannot_view_or_mutate_another_owners_group(self):
         with self.database.connect() as connection:

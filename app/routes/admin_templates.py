@@ -6,6 +6,7 @@ from flask import (
     current_app,
     jsonify,
     make_response,
+    redirect,
     request,
     send_file,
     send_from_directory,
@@ -508,11 +509,22 @@ def process_template_availability(product_code, process_code):
 
 
 @admin_blueprint.get("/admin")
-@require_role("ADMIN")
 def admin_page():
+    if not current_user.is_authenticated:
+        return redirect("/login")
+    if getattr(current_user, "must_change_password", False):
+        return redirect("/")
+    if (
+        current_user.account_status != "ACTIVE"
+        or current_user.approved_role != "ADMIN"
+    ):
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "Permission denied.",
+        }), 403
     get_csrf_token()
     response = make_response(
         send_from_directory(str(STATIC_DIRECTORY), "admin.html")
     )
-    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Cache-Control"] = "no-store"
     return response

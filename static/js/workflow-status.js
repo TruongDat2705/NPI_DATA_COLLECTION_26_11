@@ -7,11 +7,28 @@ const REQUEST_STATUS_LABELS = {
   CANCELLED: "Cancelled",
 };
 
-function workflowStatusLabel(status) {
+function workflowStatusLabel(status, requiresExcel = true) {
+  if (requiresExcel === false && status === "PENDING_REQUEST") {
+    return "Waiting for Operator completion";
+  }
   return REQUEST_STATUS_LABELS[status] || String(status || "Unknown").replaceAll("_", " ");
 }
 
-function workflowNextStep(status, viewerRole) {
+function workflowNextStep(status, viewerRole, requiresExcel = true) {
+  if (requiresExcel === false) {
+    if (status === "PENDING_REQUEST") {
+      if (viewerRole === "operator") {
+        return "Excel file not required. Click Submit Request below when ready to send the Request for Owner review.";
+      }
+      if (viewerRole === "owner") {
+        return "Waiting for the Operator to submit the Request (no Excel file required for this process).";
+      }
+      return "Waiting for Request submission (no Excel file required for this process).";
+    }
+    if (status === "REJECTED" && viewerRole === "operator") {
+      return "Review the rejection note, then click Submit Request below when ready.";
+    }
+  }
   const steps = {
     PENDING_REQUEST: {
       owner: "Waiting for the assigned Operator to upload and submit the workbook.",

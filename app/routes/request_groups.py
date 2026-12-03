@@ -47,17 +47,18 @@ _LIST_GROUPS_SQL = """
     WHERE (
         ? = ''
         OR (
-            ? = 'PENDING_REVIEW'
+            ? IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED')
             AND EXISTS (
                 SELECT 1
                 FROM request_group_processes AS review_process
                 JOIN requests AS review_request
                   ON review_request.request_id = review_process.request_id
                 WHERE review_process.group_id = g.group_id
-                  AND review_request.status = 'PENDING_REVIEW'
+                  AND review_request.status = ?
             )
+            AND (? = 'PENDING_REVIEW' OR g.status NOT IN ('APPROVED', 'CANCELLED'))
         )
-        OR (? != 'PENDING_REVIEW' AND g.status = ?)
+        OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
         ? != 'OPERATOR'
@@ -101,17 +102,18 @@ _LIST_GROUPS_BY_PRODUCT_SQL = """
       AND (
         ? = ''
         OR (
-            ? = 'PENDING_REVIEW'
+            ? IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED')
             AND EXISTS (
                 SELECT 1
                 FROM request_group_processes AS review_process
                 JOIN requests AS review_request
                   ON review_request.request_id = review_process.request_id
                 WHERE review_process.group_id = g.group_id
-                  AND review_request.status = 'PENDING_REVIEW'
+                  AND review_request.status = ?
             )
+            AND (? = 'PENDING_REVIEW' OR g.status NOT IN ('APPROVED', 'CANCELLED'))
         )
-        OR (? != 'PENDING_REVIEW' AND g.status = ?)
+        OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
         ? != 'OPERATOR'
@@ -194,12 +196,35 @@ def list_request_groups():
         if product:
             groups = connection.execute(
                 _LIST_GROUPS_BY_PRODUCT_SQL,
-                (product, status, status, status, status, role, user_id, role, user_id),
+                (
+                    product,
+                    status,
+                    status,
+                    status,
+                    status,
+                    status,
+                    status,
+                    role,
+                    user_id,
+                    role,
+                    user_id,
+                ),
             ).fetchall()
         else:
             groups = connection.execute(
                 _LIST_GROUPS_SQL,
-                (status, status, status, status, role, user_id, role, user_id),
+                (
+                    status,
+                    status,
+                    status,
+                    status,
+                    status,
+                    status,
+                    role,
+                    user_id,
+                    role,
+                    user_id,
+                ),
             ).fetchall()
         result = []
         for group in groups:
@@ -425,7 +450,7 @@ def get_request_group(group_id):
         ):
             return jsonify({
                 "status": "FORBIDDEN",
-                "message": "This combined request is assigned to another Operator.",
+                "message": "This request is assigned to another Operator.",
             }), 403
         result = dict(group)
         operator_rows = connection.execute(
@@ -527,6 +552,20 @@ def get_request_group(group_id):
             process["status"] == "PENDING_REVIEW"
             for process in result["processes"]
         )
+        result["approved_process_count"] = sum(
+            process["status"] == "APPROVED"
+            for process in result["processes"]
+        )
+        process_statuses = {
+            process["status"] for process in result["processes"]
+        }
+        if result["pending_review_process_count"]:
+            result["status"] = "PENDING_REVIEW"
+        elif (
+            result["status"] == "PENDING_REVIEW"
+            and process_statuses == {"APPROVED"}
+        ):
+            result["status"] = "APPROVED"
         result["process_count"] = len(result["processes"])
         result["uploaded_process_count"] = sum(
             process["submission_id"] is not None
@@ -760,7 +799,7 @@ def create_request_group():
                     str(payload["packageCode"]).strip(),
                     str(payload["productCode"]).strip(),
                     str(payload.get("productName") or "").strip(),
-                    str(payload.get("groupName") or f"Combined request {group_id}").strip(),
+                    str(payload.get("groupName") or f"Request {group_id}").strip(),
                     str(payload.get("lotId") or "").strip(),
                     str(payload.get("quantity") or "").strip(),
                     str(payload.get("dueDate") or "").strip(),
@@ -850,7 +889,7 @@ def create_request_group():
                     (
                         assigned_id,
                         group_id,
-                        "New combined request",
+                        "New request",
                         f"{group_id} contains {len(clean_processes)} process request(s).",
                         now,
                     ),
@@ -872,12 +911,12 @@ def create_request_group():
             connection.commit()
     except (sqlite3.Error, TypeError, ValueError, KeyError):
         current_app.logger.exception(
-            "Unable to create combined request %s.",
+            "Unable to create request %s.",
             group_id,
         )
         return jsonify({
             "status": "CREATE_FAILED",
-            "message": "Unable to create the combined request. No changes were saved.",
+            "message": "Unable to create the request. No changes were saved.",
         }), 500
     return jsonify({
         "status": "COMPLETED",
@@ -903,7 +942,7 @@ def _update_request_group_review(
             return None, (
                 jsonify({
                     "status": "NOT_FOUND",
-                    "message": "Combined Request was not found.",
+                    "message": "Request was not found.",
                 }),
                 404,
             )
@@ -923,7 +962,7 @@ def _update_request_group_review(
             return None, (
                 jsonify({
                     "status": "INVALID_REQUEST",
-                    "message": "Combined Request has no process requests.",
+                    "message": "Request has no process requests.",
                 }),
                 400,
             )
@@ -1003,7 +1042,7 @@ def _update_request_group_review(
                     "assigned_operator_user_id": group["assigned_operator_user_id"],
                 },
                 "REQUEST_GROUP_REJECTED",
-                "Processes rejected in Combined Request",
+                "Processes rejected in Request",
                 (
                     f"{len(rejected)} process(es) in {group_id} were rejected. "
                     "Please upload new files for the rejected processes."
@@ -1043,7 +1082,12 @@ def _update_request_group_review(
 def confirm_request_group(group_id):
     payload = request.get_json(silent=True) or {}
     rejected_request_ids = payload.get("rejectedRequestIds") or []
-    note = str(payload.get("note") or "Combined Request confirmed by Owner.").strip()
+    if rejected_request_ids:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Processes cannot be rejected individually. Review the full Request instead.",
+        }), 400
+    note = str(payload.get("note") or "Request confirmed by Owner.").strip()
     if len(note) > 2000:
         return jsonify({
             "status": "INVALID_REQUEST",
@@ -1053,21 +1097,14 @@ def confirm_request_group(group_id):
         group_id,
         "APPROVED",
         note,
-        rejected_request_ids,
+        [],
     )
     if error:
         return error
     return jsonify(result), 200
 
 
-@request_blueprint.post(
-    "/api/request-groups/<string:group_id>/review"
-)
-@require_role("OWNER")
-def review_request_group(group_id):
-    payload = request.get_json(silent=True) or {}
-    decision = str(payload.get("decision") or "").strip().upper()
-    note = str(payload.get("note") or "").strip()
+def execute_request_group_review(group_id, decision, note):
     if decision not in ("APPROVED", "REJECTED"):
         return jsonify({
             "status": "INVALID_REQUEST",
@@ -1155,17 +1192,17 @@ def review_request_group(group_id):
         pending_review_rows = [
             row for row in requests if row["status"] == "PENDING_REVIEW"
         ]
+        has_excel_pending = any(
+            row["requires_excel"] for row in pending_review_rows
+        )
+        has_submitted_excel = any(
+            row["submission_id"] and row["submission_status"] == "SUBMITTED"
+            for row in pending_review_rows
+        )
         if (
             not pending_review_rows
             or any(row["status"] not in allowed_group_statuses for row in requests)
-            or any(
-                row["requires_excel"]
-                and (
-                    not row["submission_id"]
-                    or row["submission_status"] != "SUBMITTED"
-                )
-                for row in pending_review_rows
-            )
+            or (has_excel_pending and not has_submitted_excel)
         ):
             return jsonify({
                 "status": "CONFLICT",
@@ -1245,12 +1282,12 @@ def review_request_group(group_id):
                 },
                 "REQUEST_GROUP_REVIEWED",
                 (
-                    "Combined Request approved by Owner"
+                    "Request approved by Owner"
                     if decision == "APPROVED"
-                    else "Combined Request rejected by Owner"
+                    else "Request rejected by Owner"
                 ),
                 (
-                    f"Combined Request {group_id} with {len(requests)} process(es) "
+                    f"Request {group_id} with {len(requests)} process(es) "
                     f"was {decision.lower()} by the Project Owner."
                 ),
                 exclude_user_id=current_user.user_id,
@@ -1284,6 +1321,143 @@ def review_request_group(group_id):
         "groupId": group_id if group is not None else None,
         "requestIds": [row["request_id"] for row in requests],
     }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/review"
+)
+@require_role("OWNER")
+def review_request_group(group_id):
+    payload = request.get_json(silent=True) or {}
+    decision = str(payload.get("decision") or "").strip().upper()
+    note = str(payload.get("note") or "").strip()
+    return execute_request_group_review(group_id, decision, note)
+
+
+def execute_request_group_note(group_id, note):
+    note = str(note or "").strip()
+    if not note:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A note is required.",
+        }), 400
+    if len(note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A note cannot exceed 1,000 characters.",
+        }), 400
+
+    author = current_user_display_name()
+    now = utc_now_text()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group = connection.execute(
+            "SELECT * FROM request_groups WHERE group_id=?",
+            (group_id,),
+        ).fetchone()
+        if group is None:
+            rows = connection.execute(
+                """
+                SELECT *
+                FROM requests
+                WHERE request_id=?
+                  AND request_group_id IS NULL
+                """,
+                (group_id,),
+            ).fetchall()
+            entity_type = "REQUEST"
+            action_code = "REQUEST_NOTE_ADDED"
+        else:
+            rows = connection.execute(
+                """
+                SELECT r.*
+                FROM request_group_processes AS p
+                JOIN requests AS r ON r.request_id = p.request_id
+                WHERE p.group_id=?
+                ORDER BY p.process_order
+                """,
+                (group_id,),
+            ).fetchall()
+            if not rows:
+                rows = connection.execute(
+                    "SELECT * FROM requests WHERE request_group_id=? ORDER BY id",
+                    (group_id,),
+                ).fetchall()
+            entity_type = "REQUEST_GROUP"
+            action_code = "REQUEST_GROUP_NOTE_ADDED"
+
+        if not rows and group is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+
+        for row in rows:
+            connection.execute(
+                """
+                INSERT INTO history
+                    (request_id, old_status, new_status, changed_by,
+                     changed_at, note)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["request_id"],
+                    row["status"],
+                    row["status"],
+                    author,
+                    now,
+                    f"Owner note: {note}",
+                ),
+            )
+        notify_data = (
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            }
+            if group is not None
+            else dict(rows[0])
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            action_code,
+            entity_type,
+            group_id,
+            {"note": note, "requestIds": [row["request_id"] for row in rows]},
+            now,
+        )
+        notify_request_participants(
+            connection,
+            notify_data,
+            "REQUEST_NOTE_ADDED",
+            "New request note",
+            f"An Owner added a note to {group_id}.",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "Note added to the request.",
+        "groupId": group_id if group is not None else None,
+    }), 201
+
+
+@request_blueprint.post("/api/request-groups/<string:group_id>/notes")
+@require_role("OWNER")
+def add_request_group_note(group_id):
+    payload = request.get_json(silent=True) or {}
+    return execute_request_group_note(group_id, payload.get("note"))
 
 
 OPEN_REQUEST_STATUSES = {
@@ -1411,9 +1585,9 @@ def cancel_request_group(group_id):
             }
             entity_type = "REQUEST_GROUP"
             action_code = "REQUEST_GROUP_CANCELLED"
-            title = "Combined Request cancelled by Owner"
+            title = "Request cancelled by Owner"
             message = (
-                f"Combined Request {group_id} ({len(cancelled_ids)} process(es)) "
+                f"Request {group_id} ({len(cancelled_ids)} process(es)) "
                 f"was cancelled by {owner_name}: {note}"
             )
         else:
@@ -1627,6 +1801,11 @@ def complete_request_without_excel(request_id):
                     "status": "FORBIDDEN",
                     "message": "This request is assigned to another Operator.",
                 }), 403
+        if request_row["request_group_id"]:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Use Submit Request to submit the entire Request.",
+            }), 409
         if request_row["requires_excel"] != 0:
             return jsonify({
                 "status": "CONFLICT",
@@ -1694,11 +1873,43 @@ def complete_request_without_excel(request_id):
                         "assigned_operator_user_id": group["assigned_operator_user_id"],
                     },
                     "REQUEST_GROUP_PENDING_REVIEW",
-                    "Combined Request ready for review",
-                    f"Combined Request {group_id} has all processes ready for review.",
+                    "Request ready for review",
+                    f"Request {group_id} has all processes ready for review.",
                     exclude_user_id=current_user.user_id,
                     created_at=now,
                 )
+            elif group is not None:
+                notify_request_participants(
+                    connection,
+                    {
+                        "request_id": group_id,
+                        "request_group_id": group_id,
+                        "created_by_user_id": group["created_by_user_id"],
+                    },
+                    "REQUEST_GROUP_PENDING_REVIEW",
+                    "Process ready for review",
+                    (
+                        f"Request {group_id}: {request_row['process_name']} "
+                        "was completed without Excel and is ready for review."
+                    ),
+                    exclude_user_id=current_user.user_id,
+                    include_operator=False,
+                    created_at=now,
+                )
+        else:
+            notify_request_participants(
+                connection,
+                dict(request_row),
+                "REQUEST_PENDING_REVIEW",
+                "Request ready for review",
+                (
+                    f"Request {request_id} ({request_row['process_name']}) "
+                    "was completed without Excel and is ready for review."
+                ),
+                exclude_user_id=current_user.user_id,
+                include_operator=False,
+                created_at=now,
+            )
         record_audit(
             connection,
             current_user.user_id,
@@ -1770,7 +1981,7 @@ def update_request_group_operators(group_id):
         if group is None:
             return jsonify({
                 "status": "NOT_FOUND",
-                "message": "Combined Request was not found.",
+                "message": "Request was not found.",
             }), 404
         if not owner_can_access(group["created_by_user_id"]):
             return forbidden_other_owner_response()
@@ -1791,7 +2002,7 @@ def update_request_group_operators(group_id):
         ):
             return jsonify({
                 "status": "CONFLICT",
-                "message": "Only open Combined Requests can have their assigned Operators updated.",
+                "message": "Only open Requests can have their assigned Operators updated.",
             }), 409
 
         current_rows = connection.execute(
@@ -1871,11 +2082,13 @@ def update_request_group_operators(group_id):
             """,
             (primary_id, primary_name, group_id),
         )
-        open_child_rows = [
-            row for row in child_rows if row["status"] not in closed_statuses
-        ]
+        open_child_ids = {
+            row["request_id"]
+            for row in child_rows
+            if row["status"] not in closed_statuses
+        }
         history_note = f"Operators changed: {old_names_text} → {new_names_text}"
-        for child in open_child_rows:
+        for child in child_rows:
             connection.execute(
                 """
                 UPDATE requests
@@ -1884,21 +2097,22 @@ def update_request_group_operators(group_id):
                 """,
                 (primary_id, primary_name, child["request_id"]),
             )
-            connection.execute(
-                """
-                INSERT INTO history
-                    (request_id, old_status, new_status, changed_by, changed_at, note)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    child["request_id"],
-                    child["status"],
-                    child["status"],
-                    actor_name,
-                    now,
-                    history_note,
-                ),
-            )
+            if child["request_id"] in open_child_ids:
+                connection.execute(
+                    """
+                    INSERT INTO history
+                        (request_id, old_status, new_status, changed_by, changed_at, note)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        child["request_id"],
+                        child["status"],
+                        child["status"],
+                        actor_name,
+                        now,
+                        history_note,
+                    ),
+                )
 
         record_audit(
             connection,
@@ -1924,8 +2138,8 @@ def update_request_group_operators(group_id):
                 op_id,
                 group_id,
                 "OPERATOR_REASSIGNED",
-                "Assigned to Combined Request",
-                f"You were assigned to Combined Request {group_id}.",
+                "Assigned to Request",
+                f"You were assigned to Request {group_id}.",
                 created_at=now,
             )
         for op_id in removed_ids:
@@ -1936,8 +2150,8 @@ def update_request_group_operators(group_id):
                 op_id,
                 group_id,
                 "OPERATOR_REASSIGNED",
-                "Removed from Combined Request",
-                f"You were removed from Combined Request {group_id}.",
+                "Removed from Request",
+                f"You were removed from Request {group_id}.",
                 created_at=now,
             )
         connection.commit()

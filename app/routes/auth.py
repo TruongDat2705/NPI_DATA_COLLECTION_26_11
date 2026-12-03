@@ -369,6 +369,24 @@ def register():
 
     try:
         with get_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute(
+                "SELECT 1 FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
+                (username,),
+            ).fetchone() is not None:
+                return jsonify({
+                    "status": "CONFLICT",
+                    "message": "This username is already registered.",
+                }), 409
+            if connection.execute(
+                "SELECT 1 FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+                (email,),
+            ).fetchone() is not None:
+                return jsonify({
+                    "status": "CONFLICT",
+                    "message": "This email address is already registered.",
+                }), 409
+
             cursor = connection.execute(
                 """
                 INSERT INTO users
@@ -968,10 +986,10 @@ def change_password():
             "status": "INVALID_PASSWORD",
             "message": "The current password is incorrect.",
         }), 403
-    if len(new_password) < 10:
+    if len(new_password) < 5:
         return jsonify({
             "status": "INVALID_REQUEST",
-            "message": "New password must contain at least 10 characters.",
+            "message": "New password must contain at least 5 characters.",
         }), 400
     if len(new_password) > 256:
         return jsonify({
