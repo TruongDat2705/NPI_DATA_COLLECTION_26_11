@@ -118,12 +118,16 @@ class DashboardWorkloadTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
-        # Owner workload only includes requests awaiting Owner review (PENDING_REVIEW)
+        # Owner workload includes all open requests (PENDING_REQUEST, ASSIGNED, PENDING_REVIEW, REJECTED)
         self.assertEqual(result["priorityCounts"], {
             "High": 1,
+            "Low": 1,
         })
         self.assertNotIn("Urgent", result["requestsByPriority"])
-        self.assertNotIn("Low", result["requestsByPriority"])
+        self.assertEqual(
+            [item["groupId"] for item in result["requestsByPriority"]["Low"]],
+            ["REQ-2"],
+        )
         self.assertEqual(
             [item["groupId"] for item in result["requestsByPriority"]["High"]],
             ["GRP-1"],
@@ -290,10 +294,18 @@ class DashboardWorkloadTests(unittest.TestCase):
             connection.commit()
 
         owner_res = self.request_as(1, "/api/owner/dashboard").get_json()
-        self.assertEqual(owner_res["priorityCounts"], {"High": 1})
+        self.assertEqual(owner_res["priorityCounts"], {"High": 2, "Low": 1, "Medium": 1})
         self.assertEqual(
             [item["groupId"] for item in owner_res["requestsByPriority"]["High"]],
-            ["GRP-1"],
+            ["GRP-ASSIGNED", "GRP-1"],
+        )
+        self.assertEqual(
+            [item["groupId"] for item in owner_res["requestsByPriority"]["Medium"]],
+            ["GRP-OPEN"],
+        )
+        self.assertEqual(
+            [item["groupId"] for item in owner_res["requestsByPriority"]["Low"]],
+            ["REQ-2"],
         )
 
         op_res = self.request_as(2, "/api/operator/dashboard").get_json()

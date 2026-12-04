@@ -46,7 +46,7 @@ _OWNER_WORKLOAD_SQL = """
         FROM requests AS r
         WHERE r.request_group_id IS NULL
           AND r.created_by_user_id = ?
-          AND r.status = 'PENDING_REVIEW'
+          AND r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'PENDING_REVIEW', 'REJECTED')
         UNION ALL
         SELECT g.status,
                g.group_id,
@@ -64,7 +64,7 @@ _OWNER_WORKLOAD_SQL = """
                ) AS process_count
         FROM request_groups AS g
         WHERE g.created_by_user_id = ?
-          AND g.status = 'PENDING_REVIEW'
+          AND g.status IN ('PENDING_REQUEST', 'ASSIGNED', 'PENDING_REVIEW', 'REJECTED')
     )
     WHERE priority IN ('High', 'Medium', 'Low')
     ORDER BY priority, group_name, group_id
