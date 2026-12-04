@@ -46,6 +46,7 @@ _OWNER_WORKLOAD_SQL = """
         FROM requests AS r
         WHERE r.request_group_id IS NULL
           AND r.created_by_user_id = ?
+          AND r.status = 'PENDING_REVIEW'
         UNION ALL
         SELECT g.status,
                g.group_id,
@@ -63,6 +64,7 @@ _OWNER_WORKLOAD_SQL = """
                ) AS process_count
         FROM request_groups AS g
         WHERE g.created_by_user_id = ?
+          AND g.status = 'PENDING_REVIEW'
     )
     WHERE priority IN ('High', 'Medium', 'Low')
     ORDER BY priority, group_name, group_id
@@ -83,6 +85,7 @@ _OPERATOR_WORKLOAD_SQL = """
                1 AS process_count
         FROM requests AS r
         WHERE r.request_group_id IS NULL
+          AND r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'REJECTED')
           AND (
               r.assigned_operator_user_id = ?
               OR r.request_group_id IN (
@@ -107,7 +110,8 @@ _OPERATOR_WORKLOAD_SQL = """
                    WHERE process.group_id = g.group_id
                ) AS process_count
         FROM request_groups AS g
-        WHERE EXISTS (
+        WHERE g.status IN ('PENDING_REQUEST', 'ASSIGNED', 'REJECTED')
+          AND EXISTS (
             SELECT 1
             FROM request_group_operators AS assigned
             WHERE assigned.group_id = g.group_id
@@ -407,24 +411,6 @@ def owner_dashboard():
             """,
             (current_user.user_id,),
         ).fetchall()
-        priority_rows = connection.execute(
-            """
-            SELECT priority, COUNT(*) AS count
-            FROM (
-                SELECT priority
-                FROM requests
-                WHERE created_by_user_id = ?
-                  AND request_group_id IS NULL
-                UNION ALL
-                SELECT priority
-                FROM request_groups
-                WHERE created_by_user_id = ?
-            )
-            WHERE priority IN ('High', 'Medium', 'Low')
-            GROUP BY priority
-            """,
-            (current_user.user_id, current_user.user_id),
-        ).fetchall()
         requests_by_priority = _dashboard_request_workload(
             connection,
             "OWNER",
@@ -439,8 +425,8 @@ def owner_dashboard():
         "status": "COMPLETED",
         "products": [dict(row) for row in products],
         "priorityCounts": {
-            row["priority"] or "Not set": row["count"]
-            for row in priority_rows
+            priority: len(items)
+            for priority, items in requests_by_priority.items()
         },
         "requestsByPriority": requests_by_priority,
         "actionItems": action_items,
@@ -465,39 +451,6 @@ def operator_dashboard():
             """,
             (current_user.user_id, current_user.user_id),
         ).fetchall()
-        priority_rows = connection.execute(
-            """
-            SELECT priority, COUNT(*) AS count
-            FROM (
-                SELECT priority
-                FROM requests
-                WHERE (
-                    assigned_operator_user_id = ?
-                    OR request_group_id IN (
-                        SELECT group_id
-                        FROM request_group_operators
-                        WHERE operator_user_id = ?
-                    )
-                )
-                  AND request_group_id IS NULL
-                UNION ALL
-                SELECT priority
-                FROM request_groups
-                WHERE group_id IN (
-                    SELECT group_id
-                    FROM request_group_operators
-                    WHERE operator_user_id = ?
-                )
-            )
-            WHERE priority IN ('High', 'Medium', 'Low')
-            GROUP BY priority
-            """,
-            (
-                current_user.user_id,
-                current_user.user_id,
-                current_user.user_id,
-            ),
-        ).fetchall()
         requests_by_priority = _dashboard_request_workload(
             connection,
             "OPERATOR",
@@ -512,8 +465,8 @@ def operator_dashboard():
         "status": "COMPLETED",
         "products": [dict(row) for row in products],
         "priorityCounts": {
-            row["priority"] or "Not set": row["count"]
-            for row in priority_rows
+            priority: len(items)
+            for priority, items in requests_by_priority.items()
         },
         "requestsByPriority": requests_by_priority,
         "actionItems": action_items,

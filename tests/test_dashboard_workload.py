@@ -118,15 +118,12 @@ class DashboardWorkloadTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
+        # Owner workload only includes requests awaiting Owner review (PENDING_REVIEW)
         self.assertEqual(result["priorityCounts"], {
             "High": 1,
-            "Low": 1,
         })
         self.assertNotIn("Urgent", result["requestsByPriority"])
-        self.assertEqual(
-            [item["groupId"] for item in result["requestsByPriority"]["Low"]],
-            ["REQ-2"],
-        )
+        self.assertNotIn("Low", result["requestsByPriority"])
         self.assertEqual(
             [item["groupId"] for item in result["requestsByPriority"]["High"]],
             ["GRP-1"],
@@ -208,18 +205,15 @@ class DashboardWorkloadTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
+        # Operator workload excludes PENDING_REVIEW, APPROVED, and CANCELLED
         self.assertEqual(result["priorityCounts"], {
-            "High": 1,
             "Low": 1,
         })
         self.assertNotIn("Urgent", result["requestsByPriority"])
+        self.assertNotIn("High", result["requestsByPriority"])
         self.assertEqual(
             [item["groupId"] for item in result["requestsByPriority"]["Low"]],
             ["REQ-2"],
-        )
-        self.assertEqual(
-            [item["groupId"] for item in result["requestsByPriority"]["High"]],
-            ["GRP-1"],
         )
         self.assertEqual(
             {item["request_id"] for item in result["actionItems"]["items"]},
@@ -259,6 +253,63 @@ class DashboardWorkloadTests(unittest.TestCase):
         operator_items = self.request_as(2, "/api/operator/dashboard").get_json()["actionItems"]["items"]
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
+
+    def test_workload_excludes_finished_and_other_role_requests(self):
+        with dashboard.database.connect() as connection:
+            connection.executemany(
+                """
+                INSERT INTO request_groups
+                    (group_id, product_code, product_name, group_name,
+                     lot_id, due_date, created_by_user_id, status, priority)
+                VALUES (?, 'P-1', 'Product', ?, 'LOT-W', '2026-12-12', 1, ?, ?)
+                """,
+                [
+                    ("GRP-OPEN", "Open For Op", "PENDING_REQUEST", "Medium"),
+                    ("GRP-ASSIGNED", "Assigned For Op", "ASSIGNED", "High"),
+                    ("GRP-APPROVED", "Done Approved", "APPROVED", "High"),
+                    ("GRP-CANCELLED", "Done Cancelled", "CANCELLED", "Medium"),
+                ],
+            )
+            connection.executemany(
+                "INSERT INTO request_group_operators VALUES (?, 2)",
+                [("GRP-OPEN",), ("GRP-ASSIGNED",), ("GRP-APPROVED",), ("GRP-CANCELLED",)],
+            )
+            connection.executemany(
+                """
+                INSERT INTO requests
+                    (request_id, request_group_id, product_code, product_name,
+                     process_name, lot_id, due_date, created_by_user_id,
+                     assigned_operator_user_id, status, priority)
+                VALUES (?, NULL, 'P-1', 'Product', ?, 'LOT-S', '2026-12-13', 1, 2, ?, ?)
+                """,
+                [
+                    ("REQ-APPROVED", "Solo Approved", "APPROVED", "Medium"),
+                    ("REQ-CANCELLED", "Solo Cancelled", "CANCELLED", "High"),
+                ],
+            )
+            connection.commit()
+
+        owner_res = self.request_as(1, "/api/owner/dashboard").get_json()
+        self.assertEqual(owner_res["priorityCounts"], {"High": 1})
+        self.assertEqual(
+            [item["groupId"] for item in owner_res["requestsByPriority"]["High"]],
+            ["GRP-1"],
+        )
+
+        op_res = self.request_as(2, "/api/operator/dashboard").get_json()
+        self.assertEqual(op_res["priorityCounts"], {"High": 1, "Low": 1, "Medium": 1})
+        self.assertEqual(
+            [item["groupId"] for item in op_res["requestsByPriority"]["High"]],
+            ["GRP-ASSIGNED"],
+        )
+        self.assertEqual(
+            [item["groupId"] for item in op_res["requestsByPriority"]["Medium"]],
+            ["GRP-OPEN"],
+        )
+        self.assertEqual(
+            [item["groupId"] for item in op_res["requestsByPriority"]["Low"]],
+            ["REQ-2"],
+        )
 
 
 if __name__ == "__main__":
