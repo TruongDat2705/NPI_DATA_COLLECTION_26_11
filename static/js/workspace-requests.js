@@ -52,6 +52,12 @@ function openWorkspaceFilter(filter) {
   mainTab("workflow", document.getElementById("workflowTab"), "history");
 }
 
+function openWorkspaceRequestRow(event, groupId) {
+  if (event?.target?.closest?.("a, button, input, select, textarea, label")) return;
+  if (typeof window !== "undefined" && window.getSelection?.().toString()) return;
+  openRequestGroup(groupId, "requestHistoryDetail");
+}
+
 function workspaceRequestTable(groups, selectedId, viewRole) {
   if (!groups.length) return '<div class="empty" role="status">No requests match these filters.</div>';
   return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table">
@@ -62,7 +68,7 @@ function workspaceRequestTable(groups, selectedId, viewRole) {
       const total = Number(group.process_count || 0);
       const approved = Number(group.approved_process_count);
       const overdue = requestOverdueDays(group.due_date, group.status);
-      return `<tr><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
+      return `<tr class="request-history-tr" onclick="openWorkspaceRequestRow(event, ${J(group.group_id)})"><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>

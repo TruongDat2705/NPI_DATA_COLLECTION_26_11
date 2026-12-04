@@ -2,12 +2,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const test = require("node:test");
+const openedRequests = [];
+let selectedText = "";
 const context = {
   E: value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"),
-  J: value => JSON.stringify(value),
+  J: value => context.E(JSON.stringify(value ?? "")),
   workflowStatusLabel: value => value,
   requestOverdueDays: (due, status) => due === "2000-01-01" && !["APPROVED", "CANCELLED"].includes(status) ? 1 : 0,
+  openRequestGroup: (id, target) => openedRequests.push([id, target]),
+  window: {getSelection: () => ({toString: () => selectedText})},
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
@@ -52,4 +56,22 @@ test("production shell wires real wizard and keeps one main landmark with role-p
   assert.ok(html.indexOf("workspace-requests.js") < html.indexOf("dashboard.js"));
   assert.ok(html.indexOf("combined-requests.js") < html.indexOf("combined-request-wizard.js"));
   assert.doesNotMatch(html, /Preview role|Prototype controls/);
+});
+test("entire request row opens request details without double-triggering buttons or blocking text selection", () => {
+  const html = context.workspaceRequestTable(groups, "A", "owner");
+  assert.match(html, /<tr class="request-history-tr" onclick="openWorkspaceRequestRow\(event, &quot;A&quot;\)">/);
+
+  openedRequests.length = 0;
+  selectedText = "";
+  context.openWorkspaceRequestRow({target: {closest: () => null}}, "A");
+  assert.deepEqual(openedRequests, [["A", "requestHistoryDetail"]]);
+
+  openedRequests.length = 0;
+  context.openWorkspaceRequestRow({target: {closest: sel => (sel.includes("button") ? {} : null)}}, "A");
+  assert.deepEqual(openedRequests, []);
+
+  selectedText = "REQ-2026";
+  context.openWorkspaceRequestRow({target: {closest: () => null}}, "A");
+  assert.deepEqual(openedRequests, []);
+  selectedText = "";
 });

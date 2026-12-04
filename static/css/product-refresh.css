@@ -1449,6 +1449,8 @@ body.workspace-app:has(#mainNavigation) .request-history-table{width:100%;border
 body.workspace-app:has(#mainNavigation) .request-history-table caption{text-align:left;padding:0 0 10px;font-size:12px;color:var(--npi-muted)}
 body.workspace-app:has(#mainNavigation) .request-history-table th{padding:10px;text-align:left;background:var(--npi-surface-raised);color:var(--npi-muted);white-space:nowrap}
 body.workspace-app:has(#mainNavigation) .request-history-table td{padding:12px 10px;vertical-align:top;border-bottom:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr{cursor:pointer}
+body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr:hover td{background:var(--npi-surface-hover)}
 body.workspace-app:has(#mainNavigation) .request-history-table td small{display:block;font-size:11px;color:var(--npi-muted);margin-top:4px}
 body.workspace-app:has(#mainNavigation) .request-history-table td progress{display:block;width:100%;height:5px;margin-top:7px}
 body.workspace-app:has(#mainNavigation) .request-history-row{border:0;box-shadow:none;background:none;padding:0;border-radius:3px;width:auto;text-align:left;color:var(--npi-brand);min-height:30px}
