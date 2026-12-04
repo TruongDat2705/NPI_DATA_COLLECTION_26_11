@@ -543,6 +543,10 @@ def upload_submission(request_id):
 
     now = utc_now_text()
     with database.connect() as connection:
+        request_row = connection.execute(
+            "SELECT * FROM requests WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()
         record_audit(
             connection,
             current_user.user_id,
@@ -555,6 +559,34 @@ def upload_submission(request_id):
             },
             now,
         )
+        request_dict = dict(request_row) if request_row is not None else {}
+        group_id = request_dict.get("request_group_id")
+        if group_id:
+            co_operator = connection.execute(
+                """
+                SELECT 1
+                FROM request_group_operators
+                WHERE group_id = ? AND operator_user_id != ?
+                LIMIT 1
+                """,
+                (group_id, current_user.user_id),
+            ).fetchone()
+            if co_operator is not None:
+                notify_request_participants(
+                    connection,
+                    {**request_dict, "request_id": group_id},
+                    "SUBMISSION_UPLOADED",
+                    "New Excel file uploaded",
+                    (
+                        f"{current_user.display_name} uploaded {original_file_name} "
+                        f"(v{result.get('version', 1)}) for "
+                        f"{request_dict.get('process_name') or request_id}."
+                    ),
+                    exclude_user_id=current_user.user_id,
+                    include_owner=False,
+                    include_operator=True,
+                    created_at=now,
+                )
         connection.commit()
 
     return jsonify(result), 201
@@ -722,6 +754,27 @@ def submit_request_group(group_id):
                 "status": "FILES_REQUIRED",
                 "message": "Upload a file for at least one process before submitting.",
             }), 400
+        payload = request.get_json(silent=True)
+        if isinstance(payload, dict) and "expectedSubmissionIds" in payload:
+            raw_expected = payload.get("expectedSubmissionIds")
+            if not isinstance(raw_expected, dict):
+                return jsonify({
+                    "status": "INVALID_REQUEST",
+                    "message": "Expected submission map must be an object.",
+                }), 400
+            expected_ids = {str(k): str(v) for k, v in raw_expected.items() if v}
+            actual_ids = {
+                str(submission["request_id"]): str(submission["submission_id"])
+                for submission in submission_rows
+            }
+            if expected_ids != actual_ids:
+                return jsonify({
+                    "status": "STALE_SUBMISSIONS",
+                    "message": (
+                        "Another Operator uploaded a newer file for this Request. "
+                        "Refresh to review the latest files before submitting."
+                    ),
+                }), 409
 
         submitted = []
         if submission_rows:

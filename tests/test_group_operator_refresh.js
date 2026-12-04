@@ -3,6 +3,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 let renderedHtml = "";
+let drawerHtml = "";
+const fetchCalls = [];
+let submitResponseError = null;
 const group = {
   group_id: "GRP-1",
   group_name: "Shared request",
@@ -41,7 +44,14 @@ const context = {
   currentCombinedRequestIds: [],
   E(value) { return String(value ?? ""); },
   J(value) { return JSON.stringify(value); },
-  async fetchJson() { return group; },
+  async fetchJson(url, options = {}) {
+    fetchCalls.push({url, options});
+    if (String(url).endsWith("/submit") && submitResponseError) {
+      throw submitResponseError;
+    }
+    if (String(url).endsWith("/submit")) return {status: "PENDING_REVIEW"};
+    return group;
+  },
   workflowStatusLabel(value) { return value; },
   workflowNextStep(value) { return value; },
   dataTable() { return ""; },
@@ -52,12 +62,21 @@ const context = {
   checkProcessTemplateAvailability() {},
   formatSubmissionTimestamp(value) { return value; },
   ownerRequestReviewActions() { return ""; },
+  showRequestDrawer() {},
+  workspaceReplaceRequest() {},
+  requestHistorySelectedId: null,
+  requestDetailSequence: 0,
+  alert() {},
+  confirmWorkflowAction() { return true; },
   document: {
     getElementById(id) {
       if (id === "work") return {isConnected: true, set innerHTML(value) { renderedHtml = value; }};
+      if (id === "requestHistoryDetail") return {isConnected: true, set innerHTML(value) { drawerHtml = value; }};
+      if (id === "requestHistoryLayout") return {isConnected: true};
       if (id === "combined-submit-button") return submitButton;
       return null;
     },
+    querySelectorAll() { return []; },
   },
 };
 
@@ -104,6 +123,25 @@ vm.runInContext(
   context.updateCombinedSubmitButton();
   assert.equal(submitButton.disabled, false);
   assert.equal(submitButton.textContent, "Submit Request");
+
+  // Drawer mode preserves targetId on Refresh & Submit and auto-refreshes drawer on stale submit
+  await context.openRequestGroup("GRP-1", "requestHistoryDetail");
+  assert.match(drawerHtml, /onclick='openRequestGroup\("GRP-1", "requestHistoryDetail"\)'|onclick="openRequestGroup\(&quot;GRP-1&quot;, &quot;requestHistoryDetail&quot;\)"|openRequestGroup\("GRP-1", "requestHistoryDetail"\)/);
+  assert.match(drawerHtml, /submitCombinedRequestFiles\([^)]*"requestHistoryDetail"/);
+
+  fetchCalls.length = 0;
+  submitResponseError = new Error(
+    "Another Operator uploaded a newer file for this Request. Refresh to review the latest files before submitting."
+  );
+  await context.submitCombinedRequestFiles("GRP-1", "requestHistoryDetail");
+  submitResponseError = null;
+  assert.equal(fetchCalls[0].url, "/api/request-groups/GRP-1/submit");
+  assert.deepEqual(
+    JSON.parse(fetchCalls[0].options.body),
+    {expectedSubmissionIds: {"REQ-1": "SUB-1"}}
+  );
+  assert.equal(fetchCalls[1].url, "/api/request-groups/GRP-1");
+  assert.match(drawerHtml, /REQ-1|Refresh/);
 
   console.log("Operators can refresh shared uploads without duplicating process files.");
 })().catch(error => {

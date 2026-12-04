@@ -803,7 +803,7 @@ async function openRequestGroup(groupId, targetId = null) {
           ).length}</span>/${group.processes.filter(process => process.requires_excel).length}
           ${role === "operator" ? `
             <button type="button" class="combined-refresh-button"
-              onclick="openRequestGroup(${J(group.group_id)})">
+              onclick="openRequestGroup(${J(group.group_id)}${splitView ? `, ${J(targetId)}` : ""})">
               Refresh
             </button>
           ` : ""}
@@ -888,7 +888,7 @@ async function openRequestGroup(groupId, targetId = null) {
         )
           ? `<section id="combined-submit-panel" class="panel">
                <h3>Submit Request</h3>
-               <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)})">
+               <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)}${splitView ? `, ${J(targetId)}` : ""})">
                  Submit Request
                </button>
              </section>`
@@ -1333,7 +1333,7 @@ function updateCombinedSubmitButton() {
     : `Submit Request (${readyCount}/${currentCombinedRequestIds.length} files ready)`;
 }
 
-async function submitCombinedRequestFiles(groupId) {
+async function submitCombinedRequestFiles(groupId, targetId = "") {
   const readyCount = currentCombinedRequestIds.filter(
     requestId => currentCombinedSubmissionIds[requestId]
   ).length;
@@ -1341,6 +1341,11 @@ async function submitCombinedRequestFiles(groupId) {
     alert("Upload a file for at least one process before submitting.");
     return;
   }
+  const expectedSubmissionIds = Object.fromEntries(
+    currentCombinedRequestIds
+      .filter(requestId => currentCombinedSubmissionIds[requestId])
+      .map(requestId => [requestId, currentCombinedSubmissionIds[requestId]])
+  );
   const confirmMessage = currentCombinedRequestIds.length > 0
     && readyCount < currentCombinedRequestIds.length
     ? `Submit entire Request ${groupId}? ${readyCount} of ${currentCombinedRequestIds.length} Excel-required process(es) have files uploaded; all remaining processes will also be sent for Owner review.`
@@ -1352,7 +1357,11 @@ async function submitCombinedRequestFiles(groupId) {
   try {
     await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
-      {method: "POST"}
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({expectedSubmissionIds}),
+      }
     );
     alert("Request submitted for review.");
     currentCombinedSubmissionIds = {};
@@ -1365,6 +1374,9 @@ async function submitCombinedRequestFiles(groupId) {
     );
   } catch (error) {
     alert(error.message);
+    if (/refresh|newer file|changed/i.test(String(error?.message || ""))) {
+      await openRequestGroup(groupId, targetId);
+    }
   }
 }
 

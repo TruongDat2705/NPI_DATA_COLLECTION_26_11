@@ -1507,6 +1507,137 @@ class BackendSecurityTests(unittest.TestCase):
             self.assertEqual(final_statuses, [("REQ-SEC-1", "APPROVED"), ("REQ-SEC-2", "APPROVED")])
             self.assertEqual(final_grp, "APPROVED")
 
+    def test_co_operator_upload_notifies_teammate_and_guards_stale_submit(self):
+        flask_app = self._make_full_app(allow_lan_http=True)
+        patched_engine = RequestEngine(self.db)
+        sub_dir = self.root / "coop_submissions"
+        sub_dir.mkdir(exist_ok=True)
+        patched_sub_engine = SubmissionEngine(self.db, sub_dir)
+        with patch.object(request_groups, "database", self.db), \
+             patch.object(request_records, "database", self.db), \
+             patch.object(request_records, "request_engine", patched_engine), \
+             patch.object(requests_route, "database", self.db), \
+             patch.object(requests_route, "request_engine", patched_engine), \
+             patch.object(submissions_route, "database", self.db), \
+             patch.object(submissions_route, "submission_engine", patched_sub_engine):
+            with self.db.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        user_id, username, email, password_hash, display_name,
+                        requested_role, approved_role, account_status,
+                        requested_at_utc, approved_at_utc, is_active, auth_version
+                    ) VALUES (5, 'operator2', 'no-email+op2@local.invalid', ?, 'Operator Two',
+                              'OPERATOR', 'OPERATOR', 'ACTIVE', '2026-10-01', '2026-10-01', 1, 1)
+                    """,
+                    (self.hasher.hash("Operator2Pass!"),),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO request_groups
+                        (group_id, package_code, product_code, product_name, group_name,
+                         status, created_by, created_by_user_id, assigned_operator_user_id,
+                         assigned_operator_name, created_at)
+                    VALUES ('GRP-COOP', 'PKG-1', 'PROD-1', 'Product One', 'Coop Request',
+                            'PENDING_REQUEST', 'Owner User', 2, 3, 'Operator User', '2026-10-01')
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO request_group_operators (group_id, operator_user_id, operator_name)
+                    VALUES ('GRP-COOP', 3, 'Operator User'), ('GRP-COOP', 5, 'Operator Two')
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO requests
+                        (request_id, package_code, product_code, product_name, process_code,
+                         process_name, status, created_by, created_by_user_id,
+                         assigned_operator_user_id, assigned_operator_name, created_at,
+                         request_group_id)
+                    VALUES ('REQ-COOP-1', 'PKG-1', 'PROD-1', 'Product One', 'PROC-1',
+                            'Process 1', 'PENDING_REQUEST', 'Owner User', 2, 3,
+                            'Operator User', '2026-10-01', 'GRP-COOP')
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO request_group_processes
+                        (group_id, process_order, process_code, process_name, items_json,
+                         request_id, requires_excel)
+                    VALUES ('GRP-COOP', 1, 'PROC-1', 'Process 1', '[]', 'REQ-COOP-1', 1)
+                    """
+                )
+                conn.commit()
+
+            op1 = flask_app.test_client()
+            op1_init = op1.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            op1_csrf = op1.post(
+                "/api/auth/login",
+                json={"username": "operator", "password": "OperatorPass123!"},
+                headers={CSRF_HEADER_NAME: op1_init},
+            ).get_json()["csrfToken"]
+
+            op2 = flask_app.test_client()
+            op2_init = op2.get("/api/auth/csrf-token").get_json()["csrfToken"]
+            op2_csrf = op2.post(
+                "/api/auth/login",
+                json={"username": "operator2", "password": "Operator2Pass!"},
+                headers={CSRF_HEADER_NAME: op2_init},
+            ).get_json()["csrfToken"]
+
+            # 1. Op1 uploads v1 -> notifies Op2 (user 5) only, not self (user 3) and not Owner (user 2)
+            up1 = op1.post(
+                "/api/requests/REQ-COOP-1/upload",
+                data={"file": (BytesIO(_make_valid_xlsx_bytes()), "coop_v1.xlsx")},
+                content_type="multipart/form-data",
+                headers={CSRF_HEADER_NAME: op1_csrf},
+            )
+            self.assertEqual(up1.status_code, 201)
+            sub_v1 = up1.get_json()["submissionId"]
+
+            with self.db.connect() as conn:
+                notif_targets = [
+                    (r["user_id"], r["notification_type"], r["request_id"])
+                    for r in conn.execute(
+                        "SELECT user_id, notification_type, request_id FROM notifications ORDER BY notification_id"
+                    ).fetchall()
+                ]
+            self.assertEqual(notif_targets, [(5, "SUBMISSION_UPLOADED", "GRP-COOP")])
+
+            # 2. Op1 uploads newer v2 while Op2 still expects v1 -> Op2's stale submit gets 409 STALE_SUBMISSIONS
+            up2 = op1.post(
+                "/api/requests/REQ-COOP-1/upload",
+                data={"file": (BytesIO(_make_valid_xlsx_bytes()), "coop_v2.xlsx")},
+                content_type="multipart/form-data",
+                headers={CSRF_HEADER_NAME: op1_csrf},
+            )
+            self.assertEqual(up2.status_code, 201)
+            sub_v2 = up2.get_json()["submissionId"]
+            self.assertNotEqual(sub_v1, sub_v2)
+
+            stale_submit = op2.post(
+                "/api/request-groups/GRP-COOP/submit",
+                json={"expectedSubmissionIds": {"REQ-COOP-1": sub_v1}},
+                headers={CSRF_HEADER_NAME: op2_csrf},
+            )
+            self.assertEqual(stale_submit.status_code, 409)
+            self.assertEqual(stale_submit.get_json()["status"], "STALE_SUBMISSIONS")
+            with self.db.connect() as conn:
+                grp_status = conn.execute(
+                    "SELECT status FROM request_groups WHERE group_id = 'GRP-COOP'"
+                ).fetchone()["status"]
+            self.assertEqual(grp_status, "PENDING_REQUEST")
+
+            # 3. Op2 refreshes and submits with v2 -> 200 PENDING_REVIEW
+            ok_submit = op2.post(
+                "/api/request-groups/GRP-COOP/submit",
+                json={"expectedSubmissionIds": {"REQ-COOP-1": sub_v2}},
+                headers={CSRF_HEADER_NAME: op2_csrf},
+            )
+            self.assertEqual(ok_submit.status_code, 200)
+            self.assertEqual(ok_submit.get_json()["status"], "PENDING_REVIEW")
+
 
 if __name__ == "__main__":
     unittest.main()
