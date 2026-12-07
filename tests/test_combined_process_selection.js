@@ -296,6 +296,23 @@ vm.runInContext(
   assert.equal(payload.processes[0].requiresExcel, false);
   assert.equal(payload.processes[1].requiresExcel, true);
 
+  // "+ Add Process / Step" lives inside Create Request Step 1 (not in owner-workflow preview)
+  const ownerWorkflowSource = fs.readFileSync("static/js/owner-workflow.js", "utf8");
+  assert.doesNotMatch(ownerWorkflowSource, /openAddProcessDialog|\+ Add Process \/ Step/);
+
+  const savedProcesses = context.productData.processes;
+  context.role = "owner";
+  context.productData.processes = [];
+  await context.openCombinedRequestBuilder();
+  assert.match(renderedHtml, /id="combinedWizardStep1"[\s\S]*openAddProcessFromCombinedWizard\(\)/);
+  assert.match(renderedHtml, /\+ Add Process \/ Step/);
+  assert.match(renderedHtml, /No processes configured for this Product yet\./);
+
+  context.role = "operator";
+  await context.openCombinedRequestBuilder();
+  assert.doesNotMatch(renderedHtml, /openAddProcessFromCombinedWizard/);
+  context.productData.processes = savedProcesses;
+
   console.log("Selecting a process selects all its data items and custom rows persist on Done.");
 })().catch(error => {
   console.error(error);

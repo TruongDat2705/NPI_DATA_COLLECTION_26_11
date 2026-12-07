@@ -1568,6 +1568,36 @@ dialog.catalog-modal .process-group-rules-grid label {
   margin-top: 6px;
   font-weight: 400;
 }
+dialog.catalog-modal .process-group-picker {
+  margin-top: 10px;
+}
+dialog.catalog-modal .process-group-picker .process-group-filter {
+  margin: 6px 0 8px;
+}
+dialog.catalog-modal .process-group-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 12px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid #d7e0ea;
+  border-radius: 6px;
+  background: #f9fbfd;
+  margin-bottom: 8px;
+}
+dialog.catalog-modal .process-group-checkbox-grid .process-group-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+dialog.catalog-modal .process-group-assigned-hint {
+  color: #8a5a00;
+  font-size: 0.85em;
+}
 
 body.workspace-app:has(#mainNavigation) .chipping-summary-panel {
   margin: 14px 0;

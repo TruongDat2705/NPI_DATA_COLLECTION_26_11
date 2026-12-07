@@ -66,10 +66,12 @@ function syncCombinedTemplateSelection(processIndex) {
 }
 
 async function openCombinedRequestBuilder() {
-  if (!productData?.processes?.length) {
-    alert("No processes are available for this Product.");
+  if (!productData?.product?.ProductCode) {
+    alert("Select a Product first before creating a request.");
     return;
   }
+  const canAddProcess = typeof role === "string" && (role === "owner" || role === "admin");
+  const processes = Array.isArray(productData.processes) ? productData.processes : [];
   const builderRequest = ++workspaceListSequence;
   const builderProduct = productData;
   try {
@@ -91,12 +93,14 @@ async function openCombinedRequestBuilder() {
     </ol>
     <p class="muted">Draft stays on this page while you move between steps.</p>
     <section id="combinedWizardStep1" aria-labelledby="combinedWizardProcessTitle">
-      <h3 id="combinedWizardProcessTitle" tabindex="-1">Select processes and data</h3>
-    ${productData.processes.map((process, processIndex) => {
+      <div class="actions" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+        <h3 id="combinedWizardProcessTitle" tabindex="-1" style="margin:0">Select processes and data</h3>
+        ${canAddProcess ? `
+          <button type="button" onclick="openAddProcessFromCombinedWizard()">+ Add Process / Step</button>
+        ` : ""}
+      </div>
+    ${processes.length ? processes.map((process, processIndex) => {
       const allowedProfiles = combinedProcessAllowedProfiles(process);
-      const groupName = process?.ProcessGroup?.groupCode && process.ProcessGroup.groupCode !== "DEFAULT"
-        ? process.ProcessGroup.groupName
-        : "";
       return `
       <section class="panel combined-process-panel">
         <div class="process-head combined-process-head"
@@ -112,7 +116,6 @@ async function openCombinedRequestBuilder() {
             aria-expanded="false"
             aria-controls="combined-process-body-${processIndex}">
             ${processIndex + 1}. ${E(process.ProcessName)}
-            ${groupName ? `<span class="tag">${E(groupName)}</span>` : ""}
           </button>
         </div>
         <div id="combined-process-body-${processIndex}" class="body hide">
@@ -163,7 +166,9 @@ async function openCombinedRequestBuilder() {
         </div>
       </section>
     `;
-    }).join("")}
+    }).join("") : `
+      <p class="muted">No processes configured for this Product yet.${canAddProcess ? ' Use "+ Add Process / Step" to add one.' : ""}</p>
+    `}
     </section>
     <section id="combinedWizardStep2" hidden aria-labelledby="combinedWizardDetailsTitle">
     <h3 id="combinedWizardDetailsTitle" tabindex="-1">${E(productData.product.ProductName)} · Request details</h3>
@@ -219,6 +224,122 @@ async function openCombinedRequestBuilder() {
   });
   syncCombinedDynamicRequestFields();
   void loadCombinedTemplateAvailability();
+}
+
+function openAddProcessFromCombinedWizard() {
+  const productCode = productData?.product?.ProductCode;
+  if (!productCode || typeof openAddProcessDialog !== "function") return;
+  openAddProcessDialog(productCode, {
+    nextOrder: (productData.processes || []).length + 1,
+    onSuccess: added => reloadCombinedWizardProcesses(added),
+  });
+}
+
+async function reloadCombinedWizardProcesses(addedProcess = null) {
+  const productCode = productData?.product?.ProductCode;
+  if (!productCode) return;
+
+  // Snapshot existing selections and Step 2 details before re-rendering Step 1
+  const savedProcesses = new Map();
+  (productData.processes || []).forEach((proc, idx) => {
+    const code = String(proc?.ProcessCode || "").trim().toUpperCase();
+    const processChecked = Boolean(
+      document.querySelector(`.combined-process-check[data-process-index="${idx}"]`)?.checked
+    );
+    const requiresExcel = Boolean(
+      document.querySelector(`.combined-excel-required[data-process-index="${idx}"]`)?.checked
+    );
+    const templateProfile = String(
+      document.querySelector(`.combined-template-profile[data-process-index="${idx}"]`)?.value || ""
+    ).trim().toUpperCase();
+    const checkedCodes = new Set();
+    document.querySelectorAll(`.combined-item-check[data-process-index="${idx}"]:checked`).forEach(input => {
+      const row = input.closest(".combined-data-row");
+      const codeField = row?.querySelector('[data-field="DataCode"]');
+      const itemCode = String(codeField?.value || "").trim().toUpperCase();
+      if (itemCode) checkedCodes.add(itemCode);
+    });
+    if (code && (processChecked || requiresExcel || templateProfile || checkedCodes.size)) {
+      savedProcesses.set(code, {processChecked, requiresExcel, templateProfile, checkedCodes});
+    }
+  });
+  const step2Snapshot = {
+    groupName: document.getElementById("combinedGroupName")?.value || "",
+    lotId: document.getElementById("combinedLot")?.value || "",
+    quantity: document.getElementById("combinedQty")?.value || "",
+    laserscribe: document.getElementById("combinedLaserscribe")?.value || "",
+    build: document.getElementById("combinedBuild")?.value || "",
+    otherBuild: document.getElementById("combinedOtherBuild")?.value || "",
+    priority: document.getElementById("combinedPriority")?.value || "",
+    dueDate: document.getElementById("combinedDate")?.value || "",
+    note: document.getElementById("combinedNote")?.value || "",
+    operatorIds: new Set(
+      [...document.querySelectorAll(".combined-operator-check:checked")].map(el => String(el.value))
+    ),
+  };
+
+  try {
+    const refreshed = typeof getRequirement === "function"
+      ? await getRequirement(productCode)
+      : await fetchJson("/api/requirement?q=" + encodeURIComponent(productCode), {cache: "no-store"});
+    if (refreshed?.status === "COMPLETED" && refreshed.product) {
+      productData = refreshed;
+    }
+  } catch (error) {
+    console.error("Unable to refresh product processes.", error);
+    return;
+  }
+
+  await openCombinedRequestBuilder();
+
+  const addedCode = String(
+    addedProcess?.ProcessCode || addedProcess?.processCode || ""
+  ).trim().toUpperCase();
+  (productData.processes || []).forEach((proc, idx) => {
+    const code = String(proc?.ProcessCode || "").trim().toUpperCase();
+    const saved = savedProcesses.get(code);
+    const processCheck = document.querySelector(`.combined-process-check[data-process-index="${idx}"]`);
+    const excelCheck = document.querySelector(`.combined-excel-required[data-process-index="${idx}"]`);
+    const profileSelect = document.querySelector(`.combined-template-profile[data-process-index="${idx}"]`);
+    if (saved) {
+      if (excelCheck) excelCheck.checked = saved.requiresExcel;
+      if (profileSelect && saved.templateProfile && [...profileSelect.options].some(o => o.value === saved.templateProfile)) {
+        profileSelect.value = saved.templateProfile;
+        syncCombinedTemplateSelection(idx);
+      }
+      if (saved.checkedCodes.size) {
+        document.querySelectorAll(`.combined-item-check[data-process-index="${idx}"]`).forEach(input => {
+          const row = input.closest(".combined-data-row");
+          const itemCode = String(row?.querySelector('[data-field="DataCode"]')?.value || "").trim().toUpperCase();
+          input.checked = saved.checkedCodes.has(itemCode);
+        });
+      }
+      if (processCheck) processCheck.checked = saved.processChecked;
+    } else if (addedCode && code === addedCode) {
+      if (processCheck) processCheck.checked = true;
+      toggleCombinedProcessItems(idx, true);
+      expandCombinedProcess(idx);
+    }
+  });
+
+  const restoreValue = (id, value) => {
+    const el = document.getElementById(id);
+    if (el && value) el.value = value;
+  };
+  restoreValue("combinedGroupName", step2Snapshot.groupName);
+  restoreValue("combinedLot", step2Snapshot.lotId);
+  restoreValue("combinedQty", step2Snapshot.quantity);
+  restoreValue("combinedLaserscribe", step2Snapshot.laserscribe);
+  restoreValue("combinedBuild", step2Snapshot.build);
+  restoreValue("combinedOtherBuild", step2Snapshot.otherBuild);
+  toggleCombinedOtherBuild(step2Snapshot.build);
+  restoreValue("combinedPriority", step2Snapshot.priority);
+  restoreValue("combinedDate", step2Snapshot.dueDate);
+  restoreValue("combinedNote", step2Snapshot.note);
+  document.querySelectorAll(".combined-operator-check").forEach(input => {
+    input.checked = step2Snapshot.operatorIds.has(String(input.value));
+  });
+  syncCombinedDynamicRequestFields();
 }
 
 function resizeCombinedDataField(field) {
