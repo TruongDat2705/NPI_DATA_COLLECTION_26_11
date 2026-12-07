@@ -2,11 +2,6 @@ let combinedWizardStep = 1;
 
 function combinedWizardError(step, payload) {
   if (step === 1 || step === 3) {
-    if (!payload.assignedOperatorUserIds?.length) return "Select at least one active Operator.";
-    if (!payload.build?.trim()) return "Select a build and enter the Other build name when needed.";
-    if (!payload.priority) return "Select priority.";
-  }
-  if (step === 2 || step === 3) {
     if (!payload.processes?.length) return "Select at least one process.";
     if (payload.processes.some(process => process.hasDataRequirements !== false && !process.items.length)) {
       return "Each selected process needs at least one data item.";
@@ -14,6 +9,11 @@ function combinedWizardError(step, payload) {
     if (payload.processes.some(process => process.items.some(item => !item.DataCode?.trim() || !item.DataName?.trim()))) {
       return "Every selected data item must have a Data Code and Name.";
     }
+  }
+  if (step === 2 || step === 3) {
+    if (!payload.assignedOperatorUserIds?.length) return "Select at least one active Operator.";
+    if (!payload.build?.trim()) return "Select a build and enter the Other build name when needed.";
+    if (!payload.priority) return "Select priority.";
   }
   return "";
 }
@@ -41,22 +41,30 @@ function moveCombinedWizard(direction) {
   document.getElementById("combinedWizardPrevious").hidden = combinedWizardStep === 1;
   document.getElementById("combinedWizardNext").hidden = combinedWizardStep === 3;
   document.getElementById("combinedWizardSubmit").hidden = combinedWizardStep !== 3;
-  document.getElementById("combinedWizardNext").textContent = combinedWizardStep === 1 ? "Next: Processes & data" : "Next: Review";
+  document.getElementById("combinedWizardNext").textContent =
+    combinedWizardStep === 1 ? "Next: Request details" : "Next: Review";
+  if (combinedWizardStep === 2 && typeof syncCombinedDynamicRequestFields === "function") {
+    syncCombinedDynamicRequestFields();
+  }
   if (combinedWizardStep === 3) {
     const operators = activeOperators.filter(operator => payload.assignedOperatorUserIds.includes(Number(operator.user_id)));
+    const showLaserscribe = typeof syncCombinedRequiresLaserscribe === "function"
+      ? syncCombinedRequiresLaserscribe(payload.processes)
+      : Boolean(payload.laserscribe);
     document.getElementById("combinedWizardReview").innerHTML = `
       <dl class="combined-review-details"><dt>Request</dt><dd>${E(payload.groupName || payload.productName)}</dd>
       <dt>Product</dt><dd>${E(payload.productCode)} · ${E(payload.productName)}</dd>
       <dt>Build / priority</dt><dd>${E(payload.build)} · ${E(payload.priority)}</dd>
       <dt>Operators</dt><dd>${operators.map(operator => E(operator.display_name || operator.username)).join(", ")}</dd>
       <dt>Lot / quantity</dt><dd>${E(payload.lotId || "-")} · ${E(payload.quantity || "-")}</dd>
+      ${showLaserscribe ? `<dt>Laserscribe</dt><dd>${E(payload.laserscribe || "-")}</dd>` : ""}
       <dt>Due date</dt><dd>${E(payload.dueDate || "Not set")}</dd>
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>
       <h4>${payload.processes.length} selected processes</h4>
       ${payload.processes.map(process => `<div class="combined-review-process"><strong>${E(process.processName)}</strong>
-        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}</span>
+        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}${process.templateProfileLabel ? ` · Form: ${E(process.templateProfileLabel)}` : ""}</span>
         ${process.items.length ? `<ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul>` : ""}</div>`).join("")}`;
   }
-  const heading = {1: "Details", 2: "Process", 3: "Review"}[combinedWizardStep];
+  const heading = {1: "Process", 2: "Details", 3: "Review"}[combinedWizardStep];
   document.getElementById(`combinedWizard${heading}Title`).focus();
 }

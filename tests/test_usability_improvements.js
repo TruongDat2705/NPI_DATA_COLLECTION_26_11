@@ -323,7 +323,7 @@ function createDomStubs(initialElements = {}) {
   assert.match(resultsHtml, /Overdue \d+d/);
   await context.openRequestGroup("REQ-FIRST", "requestHistoryDetail");
   assert.match(detailHtml, /Overdue \d+d/);
-  assert.match(detailHtml, /Manage Request Schedule \/ Status/);
+  assert.match(detailHtml, /Manage Request (Priority \/ )?Schedule \/ Status/);
 
   overdueCheckbox.checked = true;
   overdueChangeListener();

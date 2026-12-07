@@ -4,6 +4,12 @@ from contextlib import nullcontext
 import uuid
 import json
 
+from src.request_metadata_store import (
+    load_group_metadata,
+    load_request_metadata,
+    save_request_metadata,
+)
+
 
 class RequestConflictError(Exception):
     pass
@@ -30,94 +36,39 @@ class RequestEngine:
             + uuid.uuid4().hex[:6].upper()
         )
 
+        extra_fields = payload.get("extraFields")
+        laserscribe = payload.get("laserscribe") or ""
+        template_profile = payload.get("templateProfile") or ""
         with connection_context as connection:
             connection.execute(
                 """
                 INSERT INTO requests
                 (
-                    request_id,
-                    package_code,
-                    product_code,
-                    product_name,
-                    process_code,
-                    process_name,
-                    lot_id,
-                    quantity,
-                    due_date,
-                    note,
-                    status,
-                    created_by,
-                    created_by_user_id,
-                    created_at,
-                    assigned_operator_user_id,
-                    assigned_operator_name,
-                    build,
-                    priority
+                    request_id, package_code, product_code, product_name,
+                    process_code, process_name, lot_id, quantity, due_date,
+                    note, status, created_by, created_by_user_id, created_at,
+                    assigned_operator_user_id, assigned_operator_name,
+                    build, priority
                 )
-                VALUES
-                (
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    'PENDING_REQUEST',
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?,
-                    ?
-                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REQUEST',
+                        ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     request_id,
                     payload["packageCode"],
                     payload["productCode"],
-                    payload.get(
-                        "productName",
-                        "",
-                    ),
+                    payload.get("productName", ""),
                     payload["processCode"],
-                    payload.get(
-                        "processName",
-                        payload["processCode"],
-                    ),
-                    payload.get(
-                        "lotId",
-                        "",
-                    ),
-                    payload.get(
-                        "quantity",
-                        "",
-                    ),
-                    payload.get(
-                        "dueDate",
-                        "",
-                    ),
-                    payload.get(
-                        "note",
-                        "",
-                    ),
-                    payload.get(
-                        "createdBy",
-                        "Project Owner",
-                    ),
+                    payload.get("processName", payload["processCode"]),
+                    payload.get("lotId", ""),
+                    payload.get("quantity", ""),
+                    payload.get("dueDate", ""),
+                    payload.get("note", ""),
+                    payload.get("createdBy", "Project Owner"),
                     payload.get("createdByUserId"),
                     now,
-                    payload.get(
-                        "assignedOperatorUserId"
-                    ),
-                    payload.get(
-                        "assignedOperatorName",
-                        "",
-                    ),
+                    payload.get("assignedOperatorUserId"),
+                    payload.get("assignedOperatorName", ""),
                     payload.get("build"),
                     payload.get("priority"),
                 ),
@@ -224,6 +175,15 @@ class RequestEngine:
             if owns_connection:
                 connection.commit()
 
+        if owns_connection:
+            save_request_metadata(
+                request_id,
+                laserscribe=laserscribe,
+                extra_fields=extra_fields,
+                template_profile=template_profile,
+                database_path=self.db.database_path,
+            )
+
         return (
             self.get(request_id)
             if owns_connection
@@ -242,7 +202,7 @@ class RequestEngine:
         product_text = str(product or "")
         statuses_json = json.dumps(statuses)
         with self.db.connect() as c:
-            return [
+            rows = [
                 dict(r)
                 for r in c.execute(
                     """
@@ -268,6 +228,15 @@ class RequestEngine:
                     ),
                 )
             ]
+        for row in rows:
+            meta = load_request_metadata(
+                row["request_id"],
+                database_path=self.db.database_path,
+            )
+            row["laserscribe"] = meta["laserscribe"]
+            row["extra_fields"] = meta["extraFields"]
+            row["template_profile"] = meta["templateProfile"]
+        return rows
 
     def get(self, rid):
         with self.db.connect() as c:
@@ -300,6 +269,10 @@ class RequestEngine:
                     (rid,),
                 )
             ]
+            meta = load_request_metadata(rid, database_path=self.db.database_path)
+            o["laserscribe"] = meta["laserscribe"]
+            o["extra_fields"] = meta["extraFields"]
+            o["template_profile"] = meta["templateProfile"]
             group_id = o.get("request_group_id")
             o["request_group"] = None
             if group_id:
@@ -309,6 +282,12 @@ class RequestEngine:
                 ).fetchone()
                 if group:
                     group_data = dict(group)
+                    group_meta = load_group_metadata(
+                        group_id,
+                        database_path=self.db.database_path,
+                    )
+                    group_data["laserscribe"] = group_meta["laserscribe"]
+                    group_data["extra_fields"] = group_meta["extraFields"]
                     group_data["processes"] = []
                     for process in c.execute(
                         """
@@ -323,6 +302,22 @@ class RequestEngine:
                         process_data = dict(process)
                         process_data["items"] = json.loads(
                             process_data.pop("items_json")
+                        )
+                        proc_req_id = process_data.get("request_id")
+                        proc_meta = (
+                            load_request_metadata(
+                                proc_req_id,
+                                database_path=self.db.database_path,
+                            )
+                            if proc_req_id
+                            else {"templateProfile": ""}
+                        )
+                        process_data["template_profile"] = (
+                            proc_meta["templateProfile"]
+                            or group_meta["processProfiles"].get(
+                                process_data.get("process_code", ""),
+                                "",
+                            )
                         )
                         group_data["processes"].append(process_data)
                     o["request_group"] = group_data

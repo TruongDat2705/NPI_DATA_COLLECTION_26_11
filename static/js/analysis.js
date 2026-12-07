@@ -26,12 +26,150 @@ async function loadPreviewAnalysis(submissionId) {
   }
 }
 
+function _formatChippingNumber(value, digits = 2) {
+  if (value === null || value === undefined || value === "") return "-";
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(digits) : escapeHtml(value);
+}
+
+function _chippingVerdictBadge(verdict) {
+  const code = String(verdict || "NO_SPEC").toUpperCase();
+  const cls = code === "PASS"
+    ? "verdict-badge verdict-badge--pass"
+    : code === "FAIL"
+      ? "verdict-badge verdict-badge--fail"
+      : "verdict-badge verdict-badge--none";
+  const label = code === "NO_SPEC" ? "NO SPEC" : code;
+  return `<span class="${cls}">${escapeHtml(label)}</span>`;
+}
+
+function renderChippingSummaryPanel(summary) {
+  if (!summary) return "";
+  const h = summary.highlights || {};
+  const highlightCards = [
+    ["Highest Top Side Chipping", h.topSide],
+    ["Highest Back Side Chipping (Thickness)", h.backSide],
+    h.backSideLength ? ["Highest Back Side Chipping (Length)", h.backSideLength] : null,
+    h.wallSide ? ["Highest Side Wall Chipping", h.wallSide] : null,
+  ].filter(Boolean);
+
+  const metrics = Array.isArray(summary.metrics) ? summary.metrics : [];
+  const metadataList = Object.values(summary.formMetadata || {});
+  const photos = (Array.isArray(summary.photos) ? summary.photos : []).filter(
+    photo => String(photo.imageUrl || "").startsWith("/api/submissions/")
+  );
+
+  return `
+    <section class="panel chipping-summary-panel" aria-label="Chipping Summary">
+      <div class="chipping-summary-header">
+        <div>
+          <h4 style="margin:0">Chipping Fixed-Form Analysis (${escapeHtml(summary.sheetName || "Chipping")})</h4>
+          <small class="muted">
+            Detected form: <b>${escapeHtml(summary.detectedProfileLabel || summary.detectedProfile || "-")}</b>
+            ${summary.expectedProfileLabel ? ` · Expected: <b>${escapeHtml(summary.expectedProfileLabel)}</b>` : ""}
+          </small>
+        </div>
+        <div class="chipping-overall-verdict">
+          <span class="muted">Overall Spec Verdict:</span>
+          ${_chippingVerdictBadge(summary.overallVerdict)}
+        </div>
+      </div>
+
+      ${highlightCards.length ? `
+        <div class="chipping-highlight-grid">
+          ${highlightCards.map(([title, item]) => item ? `
+            <article class="chipping-highlight-card">
+              <div class="chipping-highlight-top">
+                <span class="muted">${escapeHtml(title)}</span>
+                ${_chippingVerdictBadge(item.verdict)}
+              </div>
+              <div class="chipping-highlight-value">
+                <strong>${_formatChippingNumber(item.max, 2)}</strong>
+                <span>${escapeHtml(item.unit || "um")}</span>
+                <small class="muted">${escapeHtml(item.maxChannel || "-")} · No. ${escapeHtml(item.maxSampleNo ?? "-")}</small>
+              </div>
+              <div class="chipping-highlight-sub">
+                <span>CH1 Max: <b>${_formatChippingNumber(item.ch1Max, 2)}</b> (No. ${escapeHtml(item.ch1MaxSampleNo ?? "-")})</span>
+                <span>CH2 Max: <b>${_formatChippingNumber(item.ch2Max, 2)}</b> (No. ${escapeHtml(item.ch2MaxSampleNo ?? "-")})</span>
+                <span>Spec USL: <b>${item.usl !== null && item.usl !== undefined ? `${_formatChippingNumber(item.usl, 2)} ${escapeHtml(item.unit || "")}` : "-"}</b>${item.specSource === "FORM_SPEC" ? " (Form)" : item.specSource === "REQUEST_SPEC" ? " (Request)" : ""}</span>
+              </div>
+            </article>
+          ` : "").join("")}
+        </div>
+      ` : ""}
+
+      ${metrics.length ? `
+        <div class="wrap" style="margin-top:12px">
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>CH1 Max (No.)</th>
+                <th>CH2 Max (No.)</th>
+                <th>Overall Max (No.)</th>
+                <th>Ave</th>
+                <th>Std</th>
+                <th>USL</th>
+                <th>Out of Spec</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${metrics.map(m => `
+                <tr>
+                  <td><b>${escapeHtml(m.dataName || m.key)}</b></td>
+                  <td>${_formatChippingNumber(m.ch1?.max, 2)} (No. ${escapeHtml(m.ch1?.maxSampleNo ?? "-")})</td>
+                  <td>${_formatChippingNumber(m.ch2?.max, 2)} (No. ${escapeHtml(m.ch2?.maxSampleNo ?? "-")})</td>
+                  <td><b>${_formatChippingNumber(m.overall?.max, 2)}</b> (${escapeHtml(m.overall?.maxChannel || "-")} · No. ${escapeHtml(m.overall?.maxSampleNo ?? "-")})</td>
+                  <td>${_formatChippingNumber(m.overall?.ave, 3)}</td>
+                  <td>${_formatChippingNumber(m.overall?.std, 3)}</td>
+                  <td>${m.usl !== null && m.usl !== undefined ? _formatChippingNumber(m.usl, 2) : "-"}</td>
+                  <td>${escapeHtml(m.outOfSpec ?? 0)} / ${escapeHtml(m.overall?.count ?? 0)}</td>
+                  <td>${_chippingVerdictBadge(m.verdict)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : ""}
+
+      ${metadataList.length ? `
+        <details class="analysis-details">
+          <summary>Form Metadata &amp; Dimensions (${metadataList.length})</summary>
+          <div class="analysis-summary">
+            ${metadataList.map(meta => `
+              <div>
+                <span>${escapeHtml(meta.label || meta.key)}</span>
+                <strong>${escapeHtml(meta.value === "" ? "-" : meta.value)}${meta.limit !== null && meta.limit !== undefined ? ` (Limit: ${_formatChippingNumber(meta.limit, 2)})` : ""}</strong>
+              </div>
+            `).join("")}
+          </div>
+        </details>
+      ` : ""}
+
+      ${photos.length ? `
+        <details class="analysis-details" open>
+          <summary>Inspection Photos (${photos.length})</summary>
+          <div class="chipping-photo-grid">
+            ${photos.map(photo => `
+              <figure class="chipping-photo-card">
+                <figcaption>${escapeHtml(photo.label || photo.category || "Photo")}</figcaption>
+                <img src="${escapeHtml(photo.imageUrl)}" alt="${escapeHtml(photo.label || "Chipping inspection photo")}" loading="lazy">
+              </figure>
+            `).join("")}
+          </div>
+        </details>
+      ` : ""}
+    </section>
+  `;
+}
+
 function renderAnalysisTab(selectedIndex = "") {
   const columns = (currentAnalysisData?.sheets || []).flatMap(sheet =>
     (sheet.columns || []).map(column => ({sheet, column}))
   );
   const content = document.getElementById("previewAnalysisContent");
-  if (!columns.length) {
+  if (!columns.length && !currentAnalysisData?.chippingSummary) {
     content.innerHTML = `
       <h3>Data Analysis</h3>
       <div class="empty">No Y-column parameters with data were found.</div>
@@ -60,6 +198,7 @@ function renderAnalysisTab(selectedIndex = "") {
       · ${escapeHtml(formatAnalysisTimestamp(currentAnalysisData.submission?.uploadedAt))}
     </div>
     ${currentAnalysisData.warnings?.length ? `<div class="system-message">${currentAnalysisData.warnings.map(escapeHtml).join("<br>")}</div>` : ""}
+    ${renderChippingSummaryPanel(currentAnalysisData?.chippingSummary)}
     <div class="analysis-controls">
       <label for="analysisParameter">Y-column parameter</label>
       <select id="analysisParameter" onchange="selectAnalysisParameter(this.value)">

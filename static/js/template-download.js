@@ -98,6 +98,9 @@ function _renderTemplatePreviewBody(dialog, data) {
   const requestSuffix = data.requestId
     ? `&requestId=${encodeURIComponent(data.requestId)}`
     : "";
+  const profileSuffix = dialog._previewState?.templateProfile
+    ? `&templateProfile=${encodeURIComponent(dialog._previewState.templateProfile)}`
+    : "";
   const comments = data.headerComments || {};
   const rows = Array.isArray(data.rows) ? data.rows : [];
   const columnLabels = Array.isArray(data.columnLabels) ? data.columnLabels : [];
@@ -131,7 +134,7 @@ function _renderTemplatePreviewBody(dialog, data) {
                     const safeImageBaseUrl = _safeTemplateUrl(data.imageBaseUrl);
                     const imageIndex = Number(image.index);
                     if (!safeImageBaseUrl || !Number.isInteger(imageIndex) || imageIndex < 0) return "";
-                    const imageUrl = `${safeImageBaseUrl}/${imageIndex}?sheet=${encodeURIComponent(data.sheetName || "")}${requestSuffix}`;
+                    const imageUrl = `${safeImageBaseUrl}/${imageIndex}?sheet=${encodeURIComponent(data.sheetName || "")}${requestSuffix}${profileSuffix}`;
                     return `<img class="workbook-cell-image" src="${esc(imageUrl)}" alt="Template image in row ${rowNumber}" loading="lazy">`;
                   }).join("");
                   return `
@@ -208,6 +211,7 @@ async function openProcessTemplatePreview(options = {}) {
     processCode,
     processName: options.processName || processCode,
     requestId: options.requestId || "",
+    templateProfile: options.templateProfile || "",
     downloadUrl: options.downloadUrl || "",
     draftItems: Array.isArray(options.draftItems) ? options.draftItems : null,
     sheet: options.sheet || "",
@@ -235,6 +239,7 @@ async function openProcessTemplatePreview(options = {}) {
         body: JSON.stringify({
           productCode,
           processCode,
+          templateProfile: state.templateProfile || undefined,
           items: state.draftItems,
           sheet: state.sheet,
         }),
@@ -242,6 +247,7 @@ async function openProcessTemplatePreview(options = {}) {
     } else {
       const pairs = [];
       if (state.requestId) pairs.push(`requestId=${encodeURIComponent(state.requestId)}`);
+      if (state.templateProfile) pairs.push(`templateProfile=${encodeURIComponent(state.templateProfile)}`);
       if (state.sheet) pairs.push(`sheet=${encodeURIComponent(state.sheet)}`);
       const query = pairs.join("&");
       const url = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/preview${query ? `?${query}` : ""}`;

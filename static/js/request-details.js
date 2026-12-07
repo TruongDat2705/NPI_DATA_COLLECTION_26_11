@@ -630,16 +630,20 @@ function uploadArea(
   `;
 }
 
-function processTemplateDownloadArea(requestId, productCode, processCode) {
-  const downloadUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/download?requestId=${encodeURIComponent(requestId)}`;
-  const availabilityUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/availability`;
+function processTemplateDownloadArea(requestId, productCode, processCode, templateProfile = "") {
+  const profileParam = templateProfile
+    ? `&templateProfile=${encodeURIComponent(templateProfile)}`
+    : "";
+  const downloadUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/download?requestId=${encodeURIComponent(requestId)}${profileParam}`;
+  const availabilityUrl = `/api/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(processCode)}/availability?requestId=${encodeURIComponent(requestId)}${profileParam}`;
   return `
     <section class="process-template-download panel"
       data-template-availability="${E(availabilityUrl)}"
       data-template-download="${E(downloadUrl)}"
       data-template-product="${E(productCode)}"
       data-template-process="${E(processCode)}"
-      data-template-request-id="${E(requestId)}">
+      data-template-request-id="${E(requestId)}"
+      data-template-profile="${E(templateProfile)}">
       <div>
         <h3>Process Template</h3>
         <p class="process-template-download-status" role="status" aria-live="polite">
@@ -667,6 +671,7 @@ function openProcessTemplatePreviewFromControl(button) {
     productCode: control.dataset.templateProduct || "",
     processCode: control.dataset.templateProcess || "",
     requestId: control.dataset.templateRequestId || "",
+    templateProfile: control.dataset.templateProfile || "",
     downloadUrl: control.dataset.templateDownload || "",
   });
   return false;

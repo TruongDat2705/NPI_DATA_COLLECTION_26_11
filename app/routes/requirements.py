@@ -22,14 +22,28 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 from app.decorators import require_role
+from app.routes import requests as request_routes
 from app.security import resolve_path_within, sanitize_download_name
+from src.activity import record_audit, utc_now_text
 from src.database import get_application_root
+import src.requirement_file_manager as requirement_file_manager
+from src.process_group_engine import (
+    AVAILABLE_EXTRA_FIELDS,
+    AVAILABLE_TEMPLATE_PROFILES,
+    assign_process_to_group,
+    list_known_processes,
+    load_process_groups,
+    resolve_group_for_process,
+    save_process_groups,
+)
 from src.requirement_engine import (
     RequirementEngine,
 )
 from src.requirement_file_manager import (
     ACTIVE_FILE_PATH,
     PRODUCT_ACTIVE_DIRECTORY,
+    add_process_to_product,
+    add_product_to_catalog,
     product_requirement_paths,
     read_product_catalog,
 )
@@ -606,6 +620,17 @@ def search_requirement():
                     )
                     or catalog_product.get("packageCode", ""),
                 }
+            group_config = load_process_groups()
+            for process in result.get("processes") or []:
+                proc_group = resolve_group_for_process(
+                    process.get("ProcessCode"),
+                    config=group_config,
+                )
+                process["ProcessGroup"] = {
+                    "groupCode": proc_group["groupCode"],
+                    "groupName": proc_group["groupName"],
+                    "rules": proc_group.get("rules") or {},
+                }
     except FileNotFoundError as error:
         return jsonify({
             "status": "CONFIGURATION_MISSING",
@@ -634,3 +659,180 @@ def search_requirement():
     return jsonify(
         result
     ), 200
+
+
+@requirement_blueprint.post("/api/requirements/products")
+@require_role("OWNER", "ADMIN")
+def create_catalog_product():
+    payload = request.get_json(silent=True) or {}
+    package_code = str(payload.get("packageCode") or "").strip()
+    package_name = str(payload.get("packageName") or "").strip() or package_code
+    product_code = str(payload.get("productCode") or "").strip()
+    product_name = str(payload.get("productName") or "").strip() or product_code
+    clone_from = str(payload.get("cloneFromProductCode") or "").strip() or None
+    actor_name = (
+        getattr(current_user, "display_name", None)
+        or getattr(current_user, "username", None)
+        or "User"
+    )
+    try:
+        created = add_product_to_catalog(
+            package_code=package_code,
+            product_code=product_code,
+            product_name=product_name,
+            added_by=actor_name,
+            package_name=package_name,
+            clone_from_product_code=clone_from,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "VALIDATION_FAILED",
+            "message": str(error),
+        }), 400
+    except OSError:
+        current_app.logger.exception("Unable to add product to catalog.")
+        return jsonify({
+            "status": "FILE_SYSTEM_ERROR",
+            "message": "Unable to add the new Product.",
+        }), 500
+
+    with request_routes.database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "CATALOG_PRODUCT_ADDED",
+            "PRODUCT",
+            created["productCode"],
+            created,
+            utc_now_text(),
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"Product {created['productCode']} added successfully.",
+        "product": created,
+    }), 201
+
+
+@requirement_blueprint.post("/api/requirements/products/<string:product_code>/processes")
+@require_role("OWNER", "ADMIN")
+def add_product_process_step(product_code):
+    payload = request.get_json(silent=True) or {}
+    process_code = str(payload.get("processCode") or "").strip()
+    process_name = str(payload.get("processName") or "").strip()
+    process_order = payload.get("processOrder")
+    group_code = str(payload.get("groupCode") or "").strip().upper()
+    items = payload.get("items")
+    actor_name = (
+        getattr(current_user, "display_name", None)
+        or getattr(current_user, "username", None)
+        or "User"
+    )
+    try:
+        if group_code and group_code != "DEFAULT":
+            groups_cfg = load_process_groups().get("groups") or []
+            if not any(g.get("groupCode") == group_code for g in groups_cfg):
+                raise ValueError(f"Process Group '{group_code}' does not exist.")
+        created = add_process_to_product(
+            product_code=product_code,
+            process_code=process_code,
+            process_name=process_name,
+            added_by=actor_name,
+            process_order=process_order,
+            items=items,
+        )
+        if group_code and group_code != "DEFAULT":
+            assign_process_to_group(
+                created["processCode"],
+                group_code,
+                updated_by=actor_name,
+            )
+    except ValueError as error:
+        return jsonify({
+            "status": "VALIDATION_FAILED",
+            "message": str(error),
+        }), 400
+    except OSError:
+        current_app.logger.exception("Unable to add process to product %s.", product_code)
+        return jsonify({
+            "status": "FILE_SYSTEM_ERROR",
+            "message": "Unable to add the new Process.",
+        }), 500
+
+    with request_routes.database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "PRODUCT_PROCESS_ADDED",
+            "PRODUCT",
+            created["productCode"],
+            {**created, "groupCode": group_code or "DEFAULT"},
+            utc_now_text(),
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"Process {created['processCode']} added to {created['productCode']}.",
+        "process": created,
+    }), 201
+
+
+@requirement_blueprint.get("/api/process-groups")
+@require_role("ADMIN", "OWNER", "OPERATOR")
+def get_process_groups_route():
+    config = load_process_groups()
+    return jsonify({
+        "status": "COMPLETED",
+        "groups": config.get("groups") or [],
+        "availableExtraFields": list(AVAILABLE_EXTRA_FIELDS),
+        "availableTemplateProfiles": list(AVAILABLE_TEMPLATE_PROFILES),
+        "knownProcesses": list_known_processes(requirement_file_manager.PRODUCT_ACTIVE_DIRECTORY),
+        "updatedAtUtc": config.get("updatedAtUtc") or "",
+        "updatedBy": config.get("updatedBy") or "",
+    }), 200
+
+
+@requirement_blueprint.put("/api/process-groups")
+@require_role("ADMIN", "OWNER")
+def save_process_groups_route():
+    payload = request.get_json(silent=True) or {}
+    actor_name = (
+        getattr(current_user, "display_name", None)
+        or getattr(current_user, "username", None)
+        or "User"
+    )
+    try:
+        saved = save_process_groups(payload, updated_by=actor_name)
+    except ValueError as error:
+        return jsonify({
+            "status": "VALIDATION_FAILED",
+            "message": str(error),
+        }), 400
+    except OSError:
+        current_app.logger.exception("Unable to save process groups configuration.")
+        return jsonify({
+            "status": "FILE_SYSTEM_ERROR",
+            "message": "Unable to save Process Groups configuration.",
+        }), 500
+
+    with request_routes.database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "PROCESS_GROUPS_UPDATED",
+            "PROCESS_GROUP",
+            "ALL",
+            {"groupCount": len(saved.get("groups") or [])},
+            utc_now_text(),
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": "Process groups and rules updated.",
+        "groups": saved.get("groups") or [],
+        "updatedAtUtc": saved.get("updatedAtUtc") or "",
+        "updatedBy": saved.get("updatedBy") or "",
+    }), 200

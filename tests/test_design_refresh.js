@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
-const stylesheet = "/static/css/product-refresh.css?v=2";
+const stylesheet = "/static/css/product-refresh.css?v=3";
 const pages = ["index.html", "admin.html", "login.html", "register.html"];
 
 for (const page of pages) {

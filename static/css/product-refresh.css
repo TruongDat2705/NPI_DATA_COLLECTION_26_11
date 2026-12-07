@@ -1509,3 +1509,160 @@ body.workspace-app:has(#mainNavigation) .requirement-heading{margin-bottom:4px}
   body.workspace-app:has(#mainNavigation) dialog.request-drawer{width:100vw}
   body.workspace-app:has(#mainNavigation) .request-drawer .request-history-detail{padding:12px}
 }
+
+body.workspace-app:has(#mainNavigation) .spec-editor-panel {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--npi-brand-line);
+  border-radius: 8px;
+  background: var(--npi-surface-raised);
+}
+body.workspace-app:has(#mainNavigation) .spec-editor-panel h4 {
+  margin: 0 0 10px;
+}
+body.workspace-app:has(#mainNavigation) .spec-editor-panel input[type="text"] {
+  width: 100%;
+  min-width: 72px;
+  box-sizing: border-box;
+}
+
+body.workspace-app:has(#mainNavigation) .process-template-profile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+dialog.catalog-modal {
+  width: min(860px, 95vw);
+  max-height: 88vh;
+  overflow: auto;
+  border: 1px solid var(--npi-line-strong);
+  border-radius: 10px;
+  padding: 20px;
+  background: var(--npi-surface);
+}
+dialog.catalog-modal .catalog-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+dialog.catalog-modal .catalog-items-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+}
+dialog.catalog-modal .process-group-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+dialog.catalog-modal .process-group-rules-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-weight: 400;
+}
+
+body.workspace-app:has(#mainNavigation) .chipping-summary-panel {
+  margin: 14px 0;
+  border-left: 4px solid var(--npi-brand);
+}
+body.workspace-app:has(#mainNavigation) .chipping-summary-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-overall-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+body.workspace-app:has(#mainNavigation) .verdict-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+body.workspace-app:has(#mainNavigation) .verdict-badge--pass {
+  background: var(--npi-success-soft);
+  color: var(--npi-success);
+  border: 1px solid var(--npi-success);
+}
+body.workspace-app:has(#mainNavigation) .verdict-badge--fail {
+  background: var(--npi-danger-soft);
+  color: var(--npi-danger);
+  border: 1px solid var(--npi-danger);
+}
+body.workspace-app:has(#mainNavigation) .verdict-badge--none {
+  background: var(--npi-surface-raised);
+  color: var(--npi-muted);
+  border: 1px solid var(--npi-line);
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-card {
+  padding: 12px;
+  border: 1px solid var(--npi-line);
+  border-radius: 8px;
+  background: var(--npi-surface-raised);
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-value {
+  margin: 8px 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-value strong {
+  font-size: 24px;
+  color: var(--npi-ink);
+}
+body.workspace-app:has(#mainNavigation) .chipping-highlight-sub {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--npi-muted);
+}
+body.workspace-app:has(#mainNavigation) .chipping-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-photo-card {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--npi-line);
+  border-radius: 8px;
+  background: var(--npi-surface);
+}
+body.workspace-app:has(#mainNavigation) .chipping-photo-card figcaption {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  display: block;
+}

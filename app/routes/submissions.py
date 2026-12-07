@@ -31,7 +31,12 @@ from src.submission_engine import (
     SubmissionEngine,
     legacy_submission_tail,
 )
+from src.chipping_form_parser import (
+    detect_chipping_worksheet,
+    parse_chipping_workbook,
+)
 from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
+from src.request_metadata_store import load_request_metadata
 
 
 PROJECT_ROOT = get_application_root()
@@ -177,212 +182,250 @@ def analyze_submission(submission_id):
         }), 422
     sheets = []
     warnings = []
+    chipping_summary = None
     try:
-        template_config = {}
-        config_sheet_name = CONFIG_SHEET_NAME
-        if config_sheet_name not in workbook.sheetnames:
-            config_sheet_name = "_TemplateConfig"
-        if config_sheet_name in workbook.sheetnames:
-            config_rows = workbook[config_sheet_name].iter_rows(
-                values_only=True
+        has_explicit_config = (
+            CONFIG_SHEET_NAME in workbook.sheetnames
+            or "_TemplateConfig" in workbook.sheetnames
+        )
+        chipping_sheet, _ = (
+            (None, None)
+            if has_explicit_config
+            else detect_chipping_worksheet(workbook)
+        )
+        if chipping_sheet is not None:
+            # Fixed chipping parsing needs merged_cells and _images, unavailable in read_only=True.
+            workbook.close()
+            workbook = safe_load_workbook(
+                stored_file,
+                data_only=True,
+                read_only=False,
             )
-            config_headers = list(next(config_rows, ()))
-            for row in config_rows:
-                config = dict(zip(config_headers, row))
-                sheet_name = str(config.get("SheetName") or "")
-                column_name = str(config.get("ColumnName") or "").upper()
-                if sheet_name and column_name:
-                    if "Axis" in config:
-                        axis = str(
-                            config.get("Axis") or "Y"
-                        ).upper()
-                        config["Role"] = {
-                            "X": "X_AXIS",
-                            "IGNORE": "IGNORE",
-                        }.get(axis, "Y_AXIS")
-                    template_config[(sheet_name, column_name)] = config
-        if config_sheet_name == CONFIG_SHEET_NAME:
-            configured_levels = {}
-            valid_axes = {"X", "Y", "IGNORE"}
-            for key, config in template_config.items():
-                axis = str(config.get("Axis") or "").upper()
-                if axis not in valid_axes:
-                    warnings.append(
-                        f"{key[0]}.{key[1]} has invalid Axis '{axis}'."
-                    )
-                if axis == "X":
-                    level = config.get("Level")
-                    try:
-                        level = int(level)
-                    except (TypeError, ValueError):
-                        level = None
-                    if level is None or level < 1:
+            req_meta = (
+                load_request_metadata(
+                    submission["request_id"],
+                    database_path=database.database_path,
+                )
+                if submission.get("request_id")
+                else {"templateProfile": ""}
+            )
+            expected_profile = req_meta.get("templateProfile") or None
+            parsed = parse_chipping_workbook(
+                workbook,
+                request_items=[dict(row) for row in item_rows],
+                expected_template_profile=expected_profile,
+                submission_id=submission_id,
+            )
+            if parsed is not None:
+                sheets = parsed["sheets"]
+                warnings = parsed["warnings"]
+                chipping_summary = parsed["chippingSummary"]
+        if chipping_summary is None:
+            template_config = {}
+            config_sheet_name = CONFIG_SHEET_NAME
+            if config_sheet_name not in workbook.sheetnames:
+                config_sheet_name = "_TemplateConfig"
+            if config_sheet_name in workbook.sheetnames:
+                config_rows = workbook[config_sheet_name].iter_rows(
+                    values_only=True
+                )
+                config_headers = list(next(config_rows, ()))
+                for row in config_rows:
+                    config = dict(zip(config_headers, row))
+                    sheet_name = str(config.get("SheetName") or "")
+                    column_name = str(config.get("ColumnName") or "").upper()
+                    if sheet_name and column_name:
+                        if "Axis" in config:
+                            axis = str(
+                                config.get("Axis") or "Y"
+                            ).upper()
+                            config["Role"] = {
+                                "X": "X_AXIS",
+                                "IGNORE": "IGNORE",
+                            }.get(axis, "Y_AXIS")
+                        template_config[(sheet_name, column_name)] = config
+            if config_sheet_name == CONFIG_SHEET_NAME:
+                configured_levels = {}
+                valid_axes = {"X", "Y", "IGNORE"}
+                for key, config in template_config.items():
+                    axis = str(config.get("Axis") or "").upper()
+                    if axis not in valid_axes:
                         warnings.append(
-                            f"{key[0]}.{key[1]} must have a positive X Level."
+                            f"{key[0]}.{key[1]} has invalid Axis '{axis}'."
                         )
-                    else:
-                        configured_levels.setdefault(key[0], []).append(level)
-            for sheet_name, levels in configured_levels.items():
-                duplicates = sorted({
-                    level for level in levels if levels.count(level) > 1
-                })
-                if duplicates:
-                    warnings.append(
-                        f"{sheet_name} has duplicate X levels: "
-                        + ", ".join(str(level) for level in duplicates)
-                        + "."
-                    )
-        for worksheet in workbook.worksheets:
-            if worksheet.title.startswith("_") or is_image_sheet(worksheet.title):
-                continue
-            rows = list(worksheet.iter_rows(values_only=True))
-            if not rows:
-                continue
-            headers = [
-                str(value).strip() if value is not None else ""
-                for value in rows[0]
-            ]
-            columns = []
-            for column_index, header in enumerate(headers):
-                values = [
-                    row[column_index]
-                    for row in rows[1:]
-                    if column_index < len(row)
-                    and row[column_index] not in (None, "")
-                ]
-                if not values:
-                    continue
-                config = template_config.get(
-                    (worksheet.title, header.upper()),
-                    {},
-                )
-                configured_role = config.get("Role") or "Y_AXIS"
-                if configured_role in {"X_AXIS", "IGNORE"}:
-                    continue
-                item = item_by_header.get(header.upper(), {})
-                numeric_values = []
-                x_values = []
-                x_hierarchy_values = []
-                x_axis_columns = sorted(
-                    (
-                        (
-                            str(
-                                template_config.get(
-                                    (
-                                        worksheet.title,
-                                        configured_header.upper(),
-                                    ),
-                                    {},
-                                ).get("Level")
-                                or "999"
-                            ).isdigit()
-                            and int(
-                                template_config.get(
-                                    (
-                                        worksheet.title,
-                                        configured_header.upper(),
-                                    ),
-                                    {},
-                                ).get("Level")
-                                or 999
+                    if axis == "X":
+                        level = config.get("Level")
+                        try:
+                            level = int(level)
+                        except (TypeError, ValueError):
+                            level = None
+                        if level is None or level < 1:
+                            warnings.append(
+                                f"{key[0]}.{key[1]} must have a positive X Level."
                             )
-                            or 999,
-                            index,
-                            configured_header,
+                        else:
+                            configured_levels.setdefault(key[0], []).append(level)
+                for sheet_name, levels in configured_levels.items():
+                    duplicates = sorted({
+                        level for level in levels if levels.count(level) > 1
+                    })
+                    if duplicates:
+                        warnings.append(
+                            f"{sheet_name} has duplicate X levels: "
+                            + ", ".join(str(level) for level in duplicates)
+                            + "."
                         )
-                        for index, configured_header in enumerate(headers)
-                        if template_config.get(
-                            (worksheet.title, configured_header.upper()),
-                            {},
-                        ).get("Role") == "X_AXIS"
-                    ),
-                    key=lambda item: (item[0], item[1]),
-                )
-                for row in rows[1:]:
-                    if column_index >= len(row) or row[column_index] in (None, ""):
+            for worksheet in workbook.worksheets:
+                if worksheet.title.startswith("_") or is_image_sheet(worksheet.title):
+                    continue
+                rows = list(worksheet.iter_rows(values_only=True))
+                if not rows:
+                    continue
+                headers = [
+                    str(value).strip() if value is not None else ""
+                    for value in rows[0]
+                ]
+                columns = []
+                for column_index, header in enumerate(headers):
+                    values = [
+                        row[column_index]
+                        for row in rows[1:]
+                        if column_index < len(row)
+                        and row[column_index] not in (None, "")
+                    ]
+                    if not values:
                         continue
-                    try:
-                        numeric_values.append(float(row[column_index]))
-                    except (TypeError, ValueError):
+                    config = template_config.get(
+                        (worksheet.title, header.upper()),
+                        {},
+                    )
+                    configured_role = config.get("Role") or "Y_AXIS"
+                    if configured_role in {"X_AXIS", "IGNORE"}:
                         continue
-                x_axis_values = []
-                if x_axis_columns:
+                    item = item_by_header.get(header.upper(), {})
+                    numeric_values = []
+                    x_values = []
+                    x_hierarchy_values = []
+                    x_axis_columns = sorted(
+                        (
+                            (
+                                str(
+                                    template_config.get(
+                                        (
+                                            worksheet.title,
+                                            configured_header.upper(),
+                                        ),
+                                        {},
+                                    ).get("Level")
+                                    or "999"
+                                ).isdigit()
+                                and int(
+                                    template_config.get(
+                                        (
+                                            worksheet.title,
+                                            configured_header.upper(),
+                                        ),
+                                        {},
+                                    ).get("Level")
+                                    or 999
+                                )
+                                or 999,
+                                index,
+                                configured_header,
+                            )
+                            for index, configured_header in enumerate(headers)
+                            if template_config.get(
+                                (worksheet.title, configured_header.upper()),
+                                {},
+                            ).get("Role") == "X_AXIS"
+                        ),
+                        key=lambda item: (item[0], item[1]),
+                    )
                     for row in rows[1:]:
-                        if (
-                            column_index >= len(row)
-                            or row[column_index] in (None, "")
-                        ):
+                        if column_index >= len(row) or row[column_index] in (None, ""):
                             continue
                         try:
-                            float(row[column_index])
+                            numeric_values.append(float(row[column_index]))
                         except (TypeError, ValueError):
                             continue
-                        hierarchy_values = [
-                            row[x_index]
-                            if x_index < len(row)
-                            else None
-                            for _, x_index, _ in x_axis_columns
-                        ]
-                        x_values.append(
-                            hierarchy_values[0]
-                            if hierarchy_values
-                            else None
-                        )
-                        x_hierarchy_values.append(hierarchy_values)
-                        x_axis_values = [
-                            {
-                                "column": x_header,
-                                "level": level,
-                            }
-                            for level, _, x_header in x_axis_columns
-                        ]
-                lsl = item.get("lsl")
-                target = item.get("target")
-                usl = item.get("usl")
-                try:
-                    lsl = float(lsl) if lsl not in (None, "") else None
-                except (TypeError, ValueError):
-                    lsl = None
-                if isinstance(target, str):
-                    target = target.strip()
-                if target in (None, ""):
-                    target = None
-                else:
+                    x_axis_values = []
+                    if x_axis_columns:
+                        for row in rows[1:]:
+                            if (
+                                column_index >= len(row)
+                                or row[column_index] in (None, "")
+                            ):
+                                continue
+                            try:
+                                float(row[column_index])
+                            except (TypeError, ValueError):
+                                continue
+                            hierarchy_values = [
+                                row[x_index]
+                                if x_index < len(row)
+                                else None
+                                for _, x_index, _ in x_axis_columns
+                            ]
+                            x_values.append(
+                                hierarchy_values[0]
+                                if hierarchy_values
+                                else None
+                            )
+                            x_hierarchy_values.append(hierarchy_values)
+                            x_axis_values = [
+                                {
+                                    "column": x_header,
+                                    "level": level,
+                                }
+                                for level, _, x_header in x_axis_columns
+                            ]
+                    lsl = item.get("lsl")
+                    target = item.get("target")
+                    usl = item.get("usl")
                     try:
-                        target = float(target)
+                        lsl = float(lsl) if lsl not in (None, "") else None
                     except (TypeError, ValueError):
-                        target = str(target)
-                try:
-                    usl = float(usl) if usl not in (None, "") else None
-                except (TypeError, ValueError):
-                    usl = None
-                out_of_spec = sum(
-                    (lsl is not None and value < lsl)
-                    or (usl is not None and value > usl)
-                    for value in numeric_values
-                )
-                columns.append({
-                    "header": header or f"Column {column_index + 1}",
-                    "dataCode": item.get("data_code"),
-                    "dataName": item.get("data_name"),
-                    "unit": item.get("standard_unit"),
-                    "lsl": lsl,
-                    "target": target,
-                    "usl": usl,
-                    "values": numeric_values,
-                    "xValues": x_values,
-                    "xHierarchyValues": x_hierarchy_values,
-                    "xAxes": x_axis_values,
-                    "role": config.get("Role") or "Y_AXIS",
-                    "groupBy": config.get("GroupBy"),
-                    "trendOrder": config.get("TrendOrder"),
-                    "outOfSpec": out_of_spec,
-                })
-            if columns:
-                sheets.append({
-                    "name": worksheet.title,
-                    "columns": columns,
-                })
+                        lsl = None
+                    if isinstance(target, str):
+                        target = target.strip()
+                    if target in (None, ""):
+                        target = None
+                    else:
+                        try:
+                            target = float(target)
+                        except (TypeError, ValueError):
+                            target = str(target)
+                    try:
+                        usl = float(usl) if usl not in (None, "") else None
+                    except (TypeError, ValueError):
+                        usl = None
+                    out_of_spec = sum(
+                        (lsl is not None and value < lsl)
+                        or (usl is not None and value > usl)
+                        for value in numeric_values
+                    )
+                    columns.append({
+                        "header": header or f"Column {column_index + 1}",
+                        "dataCode": item.get("data_code"),
+                        "dataName": item.get("data_name"),
+                        "unit": item.get("standard_unit"),
+                        "lsl": lsl,
+                        "target": target,
+                        "usl": usl,
+                        "values": numeric_values,
+                        "xValues": x_values,
+                        "xHierarchyValues": x_hierarchy_values,
+                        "xAxes": x_axis_values,
+                        "role": config.get("Role") or "Y_AXIS",
+                        "groupBy": config.get("GroupBy"),
+                        "trendOrder": config.get("TrendOrder"),
+                        "outOfSpec": out_of_spec,
+                    })
+                if columns:
+                    sheets.append({
+                        "name": worksheet.title,
+                        "columns": columns,
+                    })
     finally:
         workbook.close()
     return jsonify({
@@ -404,6 +447,7 @@ def analyze_submission(submission_id):
         },
         "sheets": sheets,
         "warnings": warnings,
+        "chippingSummary": chipping_summary,
     })
 
 @submission_blueprint.post(

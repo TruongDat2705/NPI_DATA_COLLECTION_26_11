@@ -735,8 +735,430 @@ function initializeProcessDocumentActions(container) {
 }
 
 
+function _canManageCatalogAndGroups() {
+  return typeof role === "string" && (role === "owner" || role === "admin");
+}
+
+function _ensureCatalogDialog(id, titleText) {
+  let dialog = document.getElementById(id);
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = id;
+    dialog.className = "catalog-modal";
+    document.body.appendChild(dialog);
+  }
+  dialog.innerHTML = `
+    <div class="catalog-modal-header">
+      <h3 style="margin:0">${E(titleText)}</h3>
+      <button type="button" class="catalog-modal-close">Close</button>
+    </div>
+    <div class="catalog-modal-body"></div>
+  `;
+  dialog.querySelector(".catalog-modal-close")?.addEventListener("click", () => dialog.close());
+  return dialog;
+}
+
+async function openAddProductDialog(options = {}) {
+  if (!_canManageCatalogAndGroups()) return;
+  const dialog = _ensureCatalogDialog("addProductDialog", "Add Product");
+  const body = dialog.querySelector(".catalog-modal-body");
+  body.innerHTML = '<div class="empty">Loading packages and products...</div>';
+  if (!dialog.open) dialog.showModal?.();
+  try {
+    const [pkgResult, prodResult] = await Promise.all([
+      fetchJson("/api/requirement/packages", {cache: "no-store"}),
+      fetchJson("/api/requirement/products", {cache: "no-store"}),
+    ]);
+    const packages = pkgResult.packages || [];
+    const products = prodResult.products || [];
+    const preferredPackage = options.packageCode || "";
+    body.innerHTML = `
+      <form id="addProductForm" class="catalog-modal-form">
+        <div class="form-grid">
+          <label>Package
+            <select id="newProductPackageSelect">
+              ${packages.map(pkg => `
+                <option value="${E(pkg.packageCode)}"${pkg.packageCode === preferredPackage ? " selected" : ""}>
+                  ${E(pkg.packageName || pkg.packageCode)} (${E(pkg.packageCode)})
+                </option>
+              `).join("")}
+              <option value="__NEW__">+ Create new Package</option>
+            </select>
+          </label>
+          <label id="newPackageCodeLabel" class="${packages.length ? "hide" : ""}">New Package Code
+            <input id="newPackageCodeInput" maxlength="64" placeholder="e.g. APM">
+          </label>
+          <label id="newPackageNameLabel" class="${packages.length ? "hide" : ""}">New Package Name
+            <input id="newPackageNameInput" maxlength="160" placeholder="Optional display name">
+          </label>
+          <label>Product Code
+            <input id="newProductCodeInput" maxlength="64" required placeholder="e.g. APM18">
+          </label>
+          <label>Product Name
+            <input id="newProductNameInput" maxlength="160" required placeholder="e.g. APM18 Module">
+          </label>
+          <label>Copy Processes From (optional)
+            <select id="newProductCloneSelect">
+              <option value="">Start blank (add processes later)</option>
+              ${products.map(prod => `
+                <option value="${E(prod.productCode)}">
+                  ${E(prod.productName || prod.productCode)} (${E(prod.productCode)})
+                </option>
+              `).join("")}
+            </select>
+          </label>
+        </div>
+        <div id="addProductFeedback" class="hide"></div>
+        <div class="actions">
+          <button type="button" onclick="document.getElementById('addProductDialog')?.close()">Cancel</button>
+          <button type="submit" class="primary">Add Product</button>
+        </div>
+      </form>
+    `;
+    const pkgSelect = document.getElementById("newProductPackageSelect");
+    const toggleNewPkg = () => {
+      const isNew = pkgSelect.value === "__NEW__" || !packages.length;
+      document.getElementById("newPackageCodeLabel")?.classList.toggle("hide", !isNew);
+      document.getElementById("newPackageNameLabel")?.classList.toggle("hide", !isNew);
+    };
+    pkgSelect.addEventListener("change", toggleNewPkg);
+    toggleNewPkg();
+    document.getElementById("addProductForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const feedback = document.getElementById("addProductFeedback");
+      const isNewPkg = pkgSelect.value === "__NEW__" || !packages.length;
+      const packageCode = isNewPkg
+        ? document.getElementById("newPackageCodeInput").value.trim()
+        : pkgSelect.value.trim();
+      const packageName = isNewPkg
+        ? document.getElementById("newPackageNameInput").value.trim()
+        : "";
+      const productCode = document.getElementById("newProductCodeInput").value.trim();
+      const productName = document.getElementById("newProductNameInput").value.trim();
+      const cloneFromProductCode = document.getElementById("newProductCloneSelect").value.trim();
+      if (!packageCode || !productCode || !productName) {
+        feedback.className = "system-message";
+        feedback.textContent = "Package Code, Product Code, and Product Name are required.";
+        return;
+      }
+      try {
+        const created = await fetchJson("/api/requirements/products", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            packageCode,
+            packageName,
+            productCode,
+            productName,
+            cloneFromProductCode: cloneFromProductCode || undefined,
+          }),
+        });
+        dialog.close();
+        if (typeof options.onSuccess === "function") {
+          await options.onSuccess(created.product);
+        }
+      } catch (error) {
+        feedback.className = "system-message";
+        feedback.textContent = error.message;
+      }
+    });
+  } catch (error) {
+    body.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+async function openAddProcessDialog(productCode, options = {}) {
+  if (!_canManageCatalogAndGroups() || !productCode) return;
+  const dialog = _ensureCatalogDialog("addProcessDialog", `Add Process / Step — ${productCode}`);
+  const body = dialog.querySelector(".catalog-modal-body");
+  body.innerHTML = '<div class="empty">Loading process groups...</div>';
+  if (!dialog.open) dialog.showModal?.();
+  try {
+    const groupData = await fetchJson("/api/process-groups", {cache: "no-store"});
+    const groups = groupData.groups || [];
+    const defaultOrder = Number(options.nextOrder || 1);
+    body.innerHTML = `
+      <form id="addProcessForm" class="catalog-modal-form">
+        <div class="form-grid">
+          <label>Process Code
+            <input id="newProcessCodeInput" maxlength="64" required placeholder="e.g. FINAL_AOI">
+          </label>
+          <label>Process Name
+            <input id="newProcessNameInput" maxlength="160" required placeholder="e.g. FINAL AOI">
+          </label>
+          <label>Process Order
+            <input id="newProcessOrderInput" type="number" min="1" max="9999" value="${defaultOrder}" required>
+          </label>
+          <label>Process Group
+            <select id="newProcessGroupSelect">
+              ${groups.map(group => `
+                <option value="${E(group.groupCode)}"${group.groupCode === "DEFAULT" ? " selected" : ""}>
+                  ${E(group.groupName)} (${E(group.groupCode)})
+                </option>
+              `).join("")}
+            </select>
+          </label>
+        </div>
+        <div class="catalog-items-header">
+          <h4 style="margin:8px 0">Initial Data Items (optional)</h4>
+          <button type="button" id="addProcessItemRowBtn">+ Add Data Item</button>
+        </div>
+        <div class="wrap">
+          <table>
+            <thead>
+              <tr><th>Data Code</th><th>Data Name</th><th>Type</th><th>Sample Size</th><th>LSL</th><th>Target</th><th>USL</th><th>Unit</th><th></th></tr>
+            </thead>
+            <tbody id="newProcessItemsBody"></tbody>
+          </table>
+        </div>
+        <div id="addProcessFeedback" class="hide"></div>
+        <div class="actions">
+          <button type="button" onclick="document.getElementById('addProcessDialog')?.close()">Cancel</button>
+          <button type="submit" class="primary">Add Process</button>
+        </div>
+      </form>
+    `;
+    const itemsBody = document.getElementById("newProcessItemsBody");
+    const appendItemRow = () => {
+      itemsBody.insertAdjacentHTML("beforeend", `
+        <tr class="new-process-item-row">
+          <td><input data-field="DataCode" maxlength="64" placeholder="CODE"></td>
+          <td><input data-field="DataName" maxlength="160" placeholder="Name"></td>
+          <td>
+            <select data-field="DataType">
+              <option value="NUMBER">NUMBER</option>
+              <option value="PASS_FAIL">PASS_FAIL</option>
+              <option value="TEXT">TEXT</option>
+            </select>
+          </td>
+          <td><input data-field="SampleSize" maxlength="120" value="30"></td>
+          <td><input data-field="LSL" maxlength="40"></td>
+          <td><input data-field="Target" maxlength="40"></td>
+          <td><input data-field="USL" maxlength="40"></td>
+          <td><input data-field="StandardUnit" maxlength="40" placeholder="um"></td>
+          <td><button type="button" onclick="this.closest('tr').remove()">Remove</button></td>
+        </tr>
+      `);
+    };
+    document.getElementById("addProcessItemRowBtn").addEventListener("click", appendItemRow);
+    document.getElementById("addProcessForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const feedback = document.getElementById("addProcessFeedback");
+      const processCode = document.getElementById("newProcessCodeInput").value.trim().toUpperCase();
+      const processName = document.getElementById("newProcessNameInput").value.trim();
+      const processOrder = Number(document.getElementById("newProcessOrderInput").value || 1);
+      const groupCode = document.getElementById("newProcessGroupSelect").value;
+      const items = [...itemsBody.querySelectorAll(".new-process-item-row")].map(row => {
+        const entry = {};
+        row.querySelectorAll("[data-field]").forEach(el => {
+          entry[el.dataset.field] = el.value.trim();
+        });
+        return entry;
+      }).filter(item => item.DataCode);
+      if (!processCode || !processName) {
+        feedback.className = "system-message";
+        feedback.textContent = "Process Code and Process Name are required.";
+        return;
+      }
+      try {
+        const result = await fetchJson(
+          `/api/requirements/products/${encodeURIComponent(productCode)}/processes`,
+          {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({processCode, processName, processOrder, groupCode, items}),
+          }
+        );
+        dialog.close();
+        if (typeof options.onSuccess === "function") {
+          await options.onSuccess(result.process);
+        }
+      } catch (error) {
+        feedback.className = "system-message";
+        feedback.textContent = error.message;
+      }
+    });
+  } catch (error) {
+    body.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+async function openProcessGroupsDialog(options = {}) {
+  if (!_canManageCatalogAndGroups()) return;
+  const dialog = _ensureCatalogDialog("processGroupsDialog", "Manage Process Groups & Rules");
+  const body = dialog.querySelector(".catalog-modal-body");
+  body.innerHTML = '<div class="empty">Loading process groups...</div>';
+  if (!dialog.open) dialog.showModal?.();
+  try {
+    const data = await fetchJson("/api/process-groups", {cache: "no-store"});
+    const groups = structuredClone(data.groups || []);
+    const knownProcesses = data.knownProcesses || [];
+    const extraFields = data.availableExtraFields || [];
+    const templateProfiles = data.availableTemplateProfiles || [];
+
+    const renderGroupsForm = () => {
+      body.innerHTML = `
+        <p class="muted">Group processes together to control request fields (such as Laserscribe), fixed Excel templates, and analysis rules.</p>
+        <div id="processGroupsEditorList">
+          ${groups.map((group, idx) => `
+            <section class="panel process-group-card" data-group-index="${idx}">
+              <div class="form-grid">
+                <label>Group Code
+                  <input data-group-field="groupCode" value="${E(group.groupCode)}" ${group.groupCode === "DEFAULT" ? "readonly" : ""}>
+                </label>
+                <label>Group Name
+                  <input data-group-field="groupName" value="${E(group.groupName)}">
+                </label>
+                <label class="full">Description
+                  <input data-group-field="description" value="${E(group.description || "")}">
+                </label>
+              </div>
+              ${group.groupCode === "DEFAULT" ? '<p class="muted">Applies automatically to any process not listed in another group.</p>' : `
+                <label>Process Codes (comma-separated, e.g. WAFER_SAW_WASH, WAFER_MOUNT)
+                  <input data-group-field="processCodes" value="${E((group.processCodes || []).join(", "))}"
+                    list="knownProcessCodesList">
+                </label>
+              `}
+              <div class="process-group-rules-grid">
+                <div>
+                  <b>Extra Request Fields</b>
+                  ${extraFields.map(field => `
+                    <label>
+                      <input type="checkbox" data-rule-extra="${E(field.code)}"
+                        ${(group.rules?.extraRequestFields || []).includes(field.code) ? "checked" : ""}>
+                      ${E(field.label)}
+                    </label>
+                  `).join("")}
+                </div>
+                <div>
+                  <b>Fixed Excel Templates</b>
+                  ${templateProfiles.map(profile => `
+                    <label>
+                      <input type="checkbox" data-rule-profile="${E(profile.code)}"
+                        ${(group.rules?.templateProfiles || []).includes(profile.code) ? "checked" : ""}>
+                      ${E(profile.label)}
+                    </label>
+                  `).join("")}
+                </div>
+                <div>
+                  <b>Analysis Parser</b>
+                  <select data-rule-parser>
+                    <option value="STANDARD_ANALYSIS_CONFIG"${group.rules?.parserType !== "CHIPPING_FIXED_FORM" ? " selected" : ""}>Standard (_AnalysisConfig)</option>
+                    <option value="CHIPPING_FIXED_FORM"${group.rules?.parserType === "CHIPPING_FIXED_FORM" ? "selected" : ""}>Chipping Fixed Form (Standard / Backside Length)</option>
+                  </select>
+                  <label>
+                    <input type="checkbox" data-rule-highlight
+                      ${group.rules?.highlightTopBackMax ? "checked" : ""}>
+                    Highlight Top / Back Side Max &amp; Spec Verdict
+                  </label>
+                </div>
+              </div>
+              ${group.groupCode === "DEFAULT" ? "" : `<div class="actions"><button type="button" class="danger" data-remove-group="${idx}">Remove Group</button></div>`}
+            </section>
+          `).join("")}
+        </div>
+        <datalist id="knownProcessCodesList">
+          ${knownProcesses.map(proc => `<option value="${E(proc.processCode)}">${E(proc.processName)}</option>`).join("")}
+        </datalist>
+        <div id="processGroupsFeedback" class="hide"></div>
+        <div class="actions">
+          <button type="button" id="addProcessGroupCardBtn">+ Add Group</button>
+          <button type="button" onclick="document.getElementById('processGroupsDialog')?.close()">Cancel</button>
+          <button type="button" class="primary" id="saveProcessGroupsBtn">Save Process Groups</button>
+        </div>
+      `;
+
+      const readDomGroups = () => [...body.querySelectorAll(".process-group-card")].map(card => {
+        const groupCode = card.querySelector('[data-group-field="groupCode"]')?.value.trim().toUpperCase() || "";
+        const groupName = card.querySelector('[data-group-field="groupName"]')?.value.trim() || groupCode;
+        const description = card.querySelector('[data-group-field="description"]')?.value.trim() || "";
+        const rawCodes = card.querySelector('[data-group-field="processCodes"]')?.value || "";
+        const processCodes = groupCode === "DEFAULT"
+          ? []
+          : rawCodes.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
+        const extra = [...card.querySelectorAll("[data-rule-extra]:checked")].map(el => el.dataset.ruleExtra);
+        const profiles = [...card.querySelectorAll("[data-rule-profile]:checked")].map(el => el.dataset.ruleProfile);
+        const parserType = card.querySelector("[data-rule-parser]")?.value || "STANDARD_ANALYSIS_CONFIG";
+        const highlightTopBackMax = Boolean(card.querySelector("[data-rule-highlight]")?.checked);
+        return {
+          groupCode,
+          groupName,
+          description,
+          processCodes,
+          isDefault: groupCode === "DEFAULT",
+          rules: {
+            extraRequestFields: extra,
+            templateProfiles: profiles,
+            parserType,
+            highlightTopBackMax,
+          },
+        };
+      });
+
+      body.querySelectorAll("[data-remove-group]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const current = readDomGroups();
+          current.splice(Number(btn.dataset.removeGroup), 1);
+          groups.splice(0, groups.length, ...current);
+          renderGroupsForm();
+        });
+      });
+      document.getElementById("addProcessGroupCardBtn").addEventListener("click", () => {
+        const current = readDomGroups();
+        const defIdx = current.findIndex(g => g.groupCode === "DEFAULT");
+        const newGroup = {
+          groupCode: `GROUP_${current.length + 1}`,
+          groupName: "New Process Group",
+          description: "",
+          processCodes: [],
+          isDefault: false,
+          rules: {
+            extraRequestFields: [],
+            templateProfiles: [],
+            parserType: "STANDARD_ANALYSIS_CONFIG",
+            highlightTopBackMax: false,
+          },
+        };
+        if (defIdx >= 0) current.splice(defIdx, 0, newGroup);
+        else current.push(newGroup);
+        groups.splice(0, groups.length, ...current);
+        renderGroupsForm();
+      });
+      document.getElementById("saveProcessGroupsBtn").addEventListener("click", async () => {
+        const feedback = document.getElementById("processGroupsFeedback");
+        const updated = readDomGroups();
+        try {
+          const saved = await fetchJson("/api/process-groups", {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({groups: updated}),
+          });
+          dialog.close();
+          if (typeof options.onSuccess === "function") {
+            await options.onSuccess(saved.groups);
+          }
+        } catch (error) {
+          feedback.className = "system-message";
+          feedback.textContent = error.message;
+        }
+      });
+    };
+
+    renderGroupsForm();
+  } catch (error) {
+    body.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+
 function processRequirement(processes, productCode) {
   return `
+    ${_canManageCatalogAndGroups() ? `
+      <div class="actions" style="justify-content:flex-end;margin-bottom:8px">
+        <button type="button" onclick="openAddProcessDialog(${J(productCode)}, {nextOrder: ${processes.length + 1}, onSuccess: () => reqSearch()})">+ Add Process / Step</button>
+        <button type="button" onclick="openProcessGroupsDialog({onSuccess: () => reqSearch()})">Process Groups</button>
+      </div>
+    ` : ""}
     <div class="accordion">
       ${processes.map(
         (process, index) => `
@@ -751,6 +1173,7 @@ function processRequirement(processes, productCode) {
               <span class="name">
                 ${index + 1}.
                 ${escapeHtml(process.ProcessName)}
+                ${process?.ProcessGroup?.groupCode && process.ProcessGroup.groupCode !== "DEFAULT" ? `<span class="tag">${escapeHtml(process.ProcessGroup.groupName)}</span>` : ""}
               </span>
             </div>
 

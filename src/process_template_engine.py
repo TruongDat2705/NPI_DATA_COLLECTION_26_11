@@ -75,7 +75,11 @@ def _require_safe_segment(value, label):
 
 
 def is_image_sheet(sheet_name):
-    return str(sheet_name or "").strip().casefold() == IMAGE_SHEET_NAME.casefold()
+    return str(sheet_name or "").strip().casefold() in {
+        IMAGE_SHEET_NAME.casefold(),
+        "photo",
+        "photos",
+    }
 
 
 def template_paths(product_code, process_code, create_dir=True):

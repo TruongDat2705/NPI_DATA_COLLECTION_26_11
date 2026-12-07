@@ -26,6 +26,12 @@ function ownerCreate(button) {
           </select>
         </label>
       </div>
+      ${typeof role === "string" && (role === "owner" || role === "admin") ? `
+        <div class="actions" style="margin-bottom:10px">
+          <button type="button" onclick="openAddProductDialog({packageCode: ownerPackageSelection, onSuccess: async prod => { ownerPackageSelection = prod.packageCode; ownerLastQuery = prod.productCode; await loadOwnerPackages(); }})">+ Add Product</button>
+          <button type="button" onclick="openProcessGroupsDialog({onSuccess: () => { if (ownerLastQuery) ownerProductSearch(); }})">Manage Process Groups</button>
+        </div>
+      ` : ""}
       <div id="ownerResult"></div>
     </div>
   `;
@@ -289,8 +295,17 @@ async function ownerProductSearch() {
       ${productHeader(requirement)}
 
       <div class="actions" style="justify-content:flex-end">
+        ${typeof role === "string" && (role === "owner" || role === "admin") ? `
+          <button
+            type="button"
+            onclick="openAddProcessDialog(${J(requirement.product.ProductCode)}, {nextOrder: ${(requirement.processes || []).length + 1}, onSuccess: () => ownerProductSearch()})"
+          >
+            + Add Process / Step
+          </button>
+        ` : ""}
         <button
           type="button"
+          class="primary"
           onclick="openCombinedRequestBuilder()"
         >
           Create Request
@@ -300,6 +315,9 @@ async function ownerProductSearch() {
       <div class="accordion">
         ${requirement.processes.map(
           (process, index) => {
+            const groupBadge = process?.ProcessGroup?.groupCode && process.ProcessGroup.groupCode !== "DEFAULT"
+              ? ` <span class="tag">${E(process.ProcessGroup.groupName)}</span>`
+              : "";
             return `
               <article>
                 <button
@@ -310,7 +328,7 @@ async function ownerProductSearch() {
                 >
                   <span class="name">
                     ${index + 1}.
-                    ${E(process.ProcessName)}
+                    ${E(process.ProcessName)}${groupBadge}
                   </span>
                   <span class="owner-process-chevron" aria-hidden="true">⌄</span>
                 </button>

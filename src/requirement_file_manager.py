@@ -1,11 +1,15 @@
 import os
 import json
+import math
+import re
 import shutil
 import threading
 from datetime import date, datetime, timezone
 from numbers import Number
 from pathlib import Path
 from uuid import uuid4
+
+import openpyxl
 
 from src.database import get_application_root
 from src.excel_safety import safe_load_workbook
@@ -1745,3 +1749,580 @@ def delete_requirement_file(product_code, deleted_by=None):
             "originalFileName": archive_metadata["originalFileName"],
             "archivedFileName": archived_file_path.name,
         }
+
+
+_CATALOG_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
+_FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r", "\n")
+
+
+def _safe_excel_text(value, label, *, allow_leading_dash_number=False):
+    text = normalize_text(value)
+    if not text:
+        return ""
+    if text[0] in _FORMULA_PREFIXES or (
+        text[0] == "-" and not (allow_leading_dash_number and _is_finite_float_text(text))
+    ):
+        raise ValueError(f"{label} cannot start with Excel formula characters (=, +, -, @).")
+    return text
+
+
+def _is_finite_float_text(text):
+    try:
+        return math.isfinite(float(text))
+    except (TypeError, ValueError):
+        return False
+
+
+def _validate_catalog_code(value, label):
+    text = normalize_text(value)
+    if not text or not _CATALOG_CODE_RE.fullmatch(text) or ".." in text:
+        raise ValueError(
+            f"{label} must be 1–64 characters using letters, numbers, spaces, hyphens, underscores, or single dots."
+        )
+    return text
+
+
+def _create_blank_product_workbook():
+    workbook = openpyxl.Workbook()
+    default_sheet = workbook.active
+    sheet_order = (
+        "ProcessLibrary",
+        "ProductProcessMap",
+        "DataCollectionLibrary",
+        "ProcessDataMap",
+        "SpecificationLibrary",
+    )
+    first = True
+    for sheet_name in sheet_order:
+        ws = default_sheet if first else workbook.create_sheet(title=sheet_name)
+        if first:
+            ws.title = sheet_name
+            first = False
+        ws.append(list(REQUIRED_SHEETS[sheet_name]))
+    return workbook
+
+
+def _iter_nonempty_rows(worksheet, min_row=2):
+    consecutive_blank = 0
+    for row_idx, row in enumerate(
+        worksheet.iter_rows(min_row=min_row, values_only=True),
+        start=min_row,
+    ):
+        if is_blank_row(row):
+            consecutive_blank += 1
+            if consecutive_blank >= CONSECUTIVE_BLANK_ROW_LIMIT:
+                break
+            continue
+        consecutive_blank = 0
+        yield row_idx, row
+
+
+def _last_nonempty_row(worksheet):
+    last_row = 1
+    for row_idx, _ in _iter_nonempty_rows(worksheet, min_row=2):
+        last_row = row_idx
+    return last_row
+
+
+def _append_sheet_row_by_headers(worksheet, expected_headers, values_by_header):
+    header_row = [str(cell.value or "").strip() for cell in worksheet[1]]
+    if not any(header_row):
+        header_row = list(expected_headers)
+        for col_idx, name in enumerate(header_row, start=1):
+            worksheet.cell(row=1, column=col_idx, value=name)
+    target_row = _last_nonempty_row(worksheet) + 1
+    for col_idx, header in enumerate(header_row, start=1):
+        worksheet.cell(row=target_row, column=col_idx, value=values_by_header.get(header))
+
+
+def add_product_to_catalog(
+    package_code,
+    product_code,
+    product_name,
+    *,
+    added_by=None,
+    package_name=None,
+    clone_from_product_code=None,
+):
+    """Add a new active Product (and optional Package) to Product_Library.xlsx and create its product workbook."""
+    ensure_directories()
+    PRODUCT_CATALOG_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    PRODUCT_CATALOG_ARCHIVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    PRODUCT_ACTIVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+
+    clean_package_code = _validate_catalog_code(package_code, "Package Code")
+    clean_product_code = _validate_catalog_code(product_code, "Product Code")
+    clean_product_name = _safe_excel_text(product_name, "Product Name")
+    if not clean_product_name or len(clean_product_name) > 160:
+        raise ValueError("Product Name is required and cannot exceed 160 characters.")
+    clean_package_name = (
+        _safe_excel_text(package_name, "Package Name") if normalize_text(package_name) else clean_package_code
+    )
+    if len(clean_package_name) > 160:
+        raise ValueError("Package Name cannot exceed 160 characters.")
+
+    clone_code = normalize_text(clone_from_product_code)
+    product_path, product_meta_path, _ = product_requirement_paths(clean_product_code)
+    product_path = resolve_path_within(PRODUCT_ACTIVE_DIRECTORY, product_path)
+
+    staging_catalog = STAGING_DIRECTORY / f"add_product_catalog_{uuid4().hex}.xlsx"
+    staging_product = STAGING_DIRECTORY / f"add_product_workbook_{uuid4().hex}.xlsx"
+
+    with _file_update_lock:
+        try:
+            existing_products = read_product_catalog()
+            target_stem = normalize_product_code(clean_product_code).casefold()
+            for item in existing_products:
+                existing_code = normalize_text(item.get("productCode"))
+                if (
+                    existing_code.casefold() == clean_product_code.casefold()
+                    or normalize_product_code(existing_code).casefold() == target_stem
+                ):
+                    raise ValueError(f"Product '{clean_product_code}' already exists.")
+            if product_path.exists():
+                raise ValueError(f"Product workbook for '{clean_product_code}' already exists.")
+
+            if PRODUCT_CATALOG_PATH.is_file():
+                catalog_wb = safe_load_workbook(
+                    PRODUCT_CATALOG_PATH,
+                    allow_macros=False,
+                    read_only=False,
+                    data_only=False,
+                )
+            else:
+                catalog_wb = openpyxl.Workbook()
+                ws_pkg = catalog_wb.active
+                ws_pkg.title = "PackageLibrary"
+                ws_pkg.append(list(REQUIRED_SHEETS["PackageLibrary"]))
+                ws_prod = catalog_wb.create_sheet("ProductLibrary")
+                ws_prod.append(list(REQUIRED_SHEETS["ProductLibrary"]))
+
+            try:
+                if "PackageLibrary" not in catalog_wb.sheetnames or "ProductLibrary" not in catalog_wb.sheetnames:
+                    raise ValueError("Product Library must contain PackageLibrary and ProductLibrary sheets.")
+                pkg_ws = catalog_wb["PackageLibrary"]
+                prod_ws = catalog_wb["ProductLibrary"]
+                pkg_headers = [str(c.value or "").strip() for c in pkg_ws[1]]
+                pkg_idx = {h.casefold(): i for i, h in enumerate(pkg_headers)}
+                pkg_col = pkg_idx.get("packagecode")
+                has_package = False
+                if pkg_col is not None:
+                    for _, row in _iter_nonempty_rows(pkg_ws, min_row=2):
+                        if pkg_col < len(row) and normalize_text(row[pkg_col]).casefold() == clean_package_code.casefold():
+                            has_package = True
+                            break
+                if not has_package:
+                    _append_sheet_row_by_headers(
+                        pkg_ws,
+                        REQUIRED_SHEETS["PackageLibrary"],
+                        {
+                            "PackageCode": clean_package_code,
+                            "PackageName": clean_package_name,
+                            "Status": "ACTIVE",
+                        },
+                    )
+                _append_sheet_row_by_headers(
+                    prod_ws,
+                    REQUIRED_SHEETS["ProductLibrary"],
+                    {
+                        "PackageCode": clean_package_code,
+                        "ProductCode": clean_product_code,
+                        "ProductName": clean_product_name,
+                        "Status": "ACTIVE",
+                    },
+                )
+                catalog_wb.save(staging_catalog)
+            finally:
+                catalog_wb.close()
+
+            if clone_code:
+                source_path, _, _ = product_requirement_paths(clone_code)
+                if not source_path.is_file():
+                    raise ValueError(f"Source product workbook '{clone_code}' was not found.")
+                source_wb = safe_load_workbook(
+                    source_path,
+                    allow_macros=False,
+                    read_only=False,
+                    data_only=False,
+                )
+                try:
+                    for map_sheet in ("ProductProcessMap", "ProcessDataMap", "SpecificationLibrary"):
+                        if map_sheet not in source_wb.sheetnames:
+                            continue
+                        ws = source_wb[map_sheet]
+                        headers = [str(cell.value or "").strip() for cell in ws[1]]
+                        code_col = next(
+                            (idx + 1 for idx, h in enumerate(headers) if h.casefold() == "productcode"),
+                            None,
+                        )
+                        if code_col is not None:
+                            for row_idx, _ in _iter_nonempty_rows(ws, min_row=2):
+                                if ws.cell(row=row_idx, column=code_col).value not in (None, ""):
+                                    ws.cell(row=row_idx, column=code_col, value=clean_product_code)
+                    source_wb.save(staging_product)
+                finally:
+                    source_wb.close()
+            else:
+                blank_wb = _create_blank_product_workbook()
+                try:
+                    blank_wb.save(staging_product)
+                finally:
+                    blank_wb.close()
+
+            workbook_info = validate_excel_file(
+                staging_product,
+                product_code=clean_product_code,
+            )
+
+            if PRODUCT_CATALOG_PATH.is_file():
+                archived_catalog = PRODUCT_CATALOG_ARCHIVE_DIRECTORY / (
+                    f"{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_Product_Library.xlsx"
+                )
+                shutil.copy2(PRODUCT_CATALOG_PATH, archived_catalog)
+            os.replace(staging_catalog, PRODUCT_CATALOG_PATH)
+            os.replace(staging_product, product_path)
+
+            now_iso = utc_now().isoformat()
+            write_json_file(
+                product_meta_path,
+                {
+                    "originalFileName": product_path.name,
+                    "systemFileName": product_path.name,
+                    "fileSize": product_path.stat().st_size,
+                    "activatedAtUtc": now_iso,
+                    "uploadedBy": normalize_text(added_by) or None,
+                    "validationStatus": workbook_info.get("validationStatus", "VALID"),
+                    "warningCount": workbook_info.get("warningCount", 0),
+                    "worksheets": workbook_info.get("worksheets", []),
+                    "source": "CATALOG_ADD_PRODUCT",
+                },
+            )
+            return {
+                "packageCode": clean_package_code,
+                "packageName": clean_package_name,
+                "productCode": clean_product_code,
+                "productName": clean_product_name,
+                "clonedFrom": clone_code or None,
+            }
+        finally:
+            staging_catalog.unlink(missing_ok=True)
+            staging_product.unlink(missing_ok=True)
+
+
+def add_process_to_product(
+    product_code,
+    process_code,
+    process_name,
+    *,
+    added_by=None,
+    process_order=None,
+    items=None,
+):
+    """Add a new active Process (step) and optional data items to an existing product workbook."""
+    ensure_directories()
+    PRODUCT_ACTIVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+
+    clean_product_code = normalize_text(product_code)
+    if not clean_product_code:
+        raise ValueError("Product Code is required.")
+    catalog = read_product_catalog()
+    matched_product = next(
+        (
+            item for item in catalog
+            if normalize_text(item.get("productCode")).casefold() == clean_product_code.casefold()
+            and normalize_text(item.get("status")).casefold() == "active"
+        ),
+        None,
+    )
+    if matched_product is None:
+        raise ValueError(f"Active product '{clean_product_code}' was not found in Product Library.")
+    canonical_product_code = matched_product["productCode"]
+
+    clean_process_code = _validate_catalog_code(process_code, "Process Code").upper()
+    clean_process_name = (
+        _safe_excel_text(process_name, "Process Name") if normalize_text(process_name) else clean_process_code
+    )
+    if len(clean_process_name) > 160:
+        raise ValueError("Process Name cannot exceed 160 characters.")
+
+    parsed_order = None
+    if process_order not in (None, ""):
+        try:
+            parsed_order = int(process_order)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Process Order must be a positive integer.") from error
+        if parsed_order < 1 or parsed_order > 9999:
+            raise ValueError("Process Order must be between 1 and 9999.")
+
+    raw_items = items if isinstance(items, list) else []
+    if len(raw_items) > 50:
+        raise ValueError("At most 50 initial data items can be added with a new process.")
+
+    active_path, metadata_path, archive_dir = product_requirement_paths(canonical_product_code)
+    active_path = resolve_path_within(PRODUCT_ACTIVE_DIRECTORY, active_path)
+    staging_path = STAGING_DIRECTORY / f"add_process_{uuid4().hex}.xlsx"
+
+    with _file_update_lock:
+        try:
+            if active_path.is_file():
+                workbook = safe_load_workbook(
+                    active_path,
+                    allow_macros=False,
+                    read_only=False,
+                    data_only=False,
+                )
+            else:
+                workbook = _create_blank_product_workbook()
+
+            try:
+                for sheet_name in (
+                    "ProcessLibrary",
+                    "ProductProcessMap",
+                    "DataCollectionLibrary",
+                    "ProcessDataMap",
+                    "SpecificationLibrary",
+                ):
+                    if sheet_name not in workbook.sheetnames:
+                        raise ValueError(f"Product workbook is missing required worksheet '{sheet_name}'.")
+
+                proc_ws = workbook["ProcessLibrary"]
+                map_ws = workbook["ProductProcessMap"]
+                data_ws = workbook["DataCollectionLibrary"]
+                pdm_ws = workbook["ProcessDataMap"]
+                spec_ws = workbook["SpecificationLibrary"]
+
+                map_headers = [str(c.value or "").strip() for c in map_ws[1]]
+                map_idx = {h.casefold(): i for i, h in enumerate(map_headers)}
+                max_order = 0
+                for _, row in _iter_nonempty_rows(map_ws, min_row=2):
+                    row_prod = normalize_text(
+                        row[map_idx["productcode"]] if "productcode" in map_idx and map_idx["productcode"] < len(row) else ""
+                    )
+                    row_proc = normalize_text(
+                        row[map_idx["processcode"]] if "processcode" in map_idx and map_idx["processcode"] < len(row) else ""
+                    )
+                    row_status = normalize_text(
+                        row[map_idx["status"]] if "status" in map_idx and map_idx["status"] < len(row) else "ACTIVE"
+                    )
+                    if (
+                        row_prod.casefold() == canonical_product_code.casefold()
+                        and row_proc.casefold() == clean_process_code.casefold()
+                        and row_status.casefold() == "active"
+                    ):
+                        raise ValueError(
+                            f"Process '{clean_process_code}' already exists for product '{canonical_product_code}'."
+                        )
+                    if "processorder" in map_idx and map_idx["processorder"] < len(row):
+                        try:
+                            max_order = max(max_order, int(row[map_idx["processorder"]]))
+                        except (TypeError, ValueError):
+                            pass
+
+                effective_order = parsed_order or (max_order + 1)
+
+                proc_headers = [str(c.value or "").strip() for c in proc_ws[1]]
+                proc_idx = {h.casefold(): i for i, h in enumerate(proc_headers)}
+                process_in_library = False
+                if "processcode" in proc_idx:
+                    for _, row in _iter_nonempty_rows(proc_ws, min_row=2):
+                        if (
+                            proc_idx["processcode"] < len(row)
+                            and normalize_text(row[proc_idx["processcode"]]).casefold() == clean_process_code.casefold()
+                        ):
+                            process_in_library = True
+                            break
+                if not process_in_library:
+                    _append_sheet_row_by_headers(
+                        proc_ws,
+                        REQUIRED_SHEETS["ProcessLibrary"],
+                        {
+                            "ProcessCode": clean_process_code,
+                            "ProcessName": clean_process_name,
+                            "ProcessOrder": effective_order,
+                            "Status": "ACTIVE",
+                        },
+                    )
+
+                _append_sheet_row_by_headers(
+                    map_ws,
+                    REQUIRED_SHEETS["ProductProcessMap"],
+                    {
+                        "ProductCode": canonical_product_code,
+                        "ProcessCode": clean_process_code,
+                        "ProcessOrder": effective_order,
+                        "Status": "ACTIVE",
+                    },
+                )
+
+                existing_data_codes = set()
+                data_headers = [str(c.value or "").strip() for c in data_ws[1]]
+                data_idx = {h.casefold(): i for i, h in enumerate(data_headers)}
+                if "datacode" in data_idx:
+                    for _, row in _iter_nonempty_rows(data_ws, min_row=2):
+                        if data_idx["datacode"] < len(row) and row[data_idx["datacode"]]:
+                            existing_data_codes.add(normalize_text(row[data_idx["datacode"]]).casefold())
+
+                today_str = utc_now().strftime("%Y-%m-%d")
+                for display_order, raw_item in enumerate(raw_items, start=1):
+                    if not isinstance(raw_item, dict):
+                        raise ValueError("Each data item must be an object.")
+                    data_code = _validate_catalog_code(
+                        raw_item.get("DataCode") or raw_item.get("dataCode"),
+                        "Data Code",
+                    ).upper()
+                    data_name = _safe_excel_text(
+                        raw_item.get("DataName") or raw_item.get("dataName") or data_code,
+                        "Data Name",
+                    )
+                    if not data_name or len(data_name) > 160:
+                        raise ValueError(f"Invalid Data Name for '{data_code}'.")
+                    data_type = normalize_code(
+                        raw_item.get("DataType") or raw_item.get("dataType") or "NUMBER"
+                    )
+                    if data_type not in ALLOWED_DATA_TYPES:
+                        raise ValueError(f"Unsupported DataType '{data_type}'.")
+                    category = normalize_code(
+                        raw_item.get("Category")
+                        or raw_item.get("category")
+                        or ("PROCESS_TEST" if data_type in {"PASS_FAIL", "TEXT"} else "MEASUREMENT")
+                    )
+                    sample_level = normalize_code(
+                        raw_item.get("SampleLevel") or raw_item.get("sampleLevel") or "UNIT"
+                    )
+                    if sample_level not in ALLOWED_SAMPLE_LEVELS:
+                        sample_level = "UNIT"
+                    sample_size = normalize_text(
+                        raw_item.get("SampleSize") or raw_item.get("sampleSize") or "30"
+                    )[:200]
+
+                    if data_code.casefold() not in existing_data_codes:
+                        _append_sheet_row_by_headers(
+                            data_ws,
+                            REQUIRED_SHEETS["DataCollectionLibrary"],
+                            {
+                                "DataCode": data_code,
+                                "DataName": data_name,
+                                "DataType": data_type,
+                                "Category": category,
+                                "HeaderAliases": None,
+                                "Status": "ACTIVE",
+                            },
+                        )
+                        existing_data_codes.add(data_code.casefold())
+
+                    _append_sheet_row_by_headers(
+                        pdm_ws,
+                        REQUIRED_SHEETS["ProcessDataMap"],
+                        {
+                            "ProductCode": canonical_product_code,
+                            "ProcessCode": clean_process_code,
+                            "DataCode": data_code,
+                            "RequirementLevel": "REQUIRED",
+                            "SampleLevel": sample_level,
+                            "SampleSize": sample_size,
+                            "DisplayOrder": display_order,
+                            "Status": "ACTIVE",
+                        },
+                    )
+
+                    lsl_val = raw_item.get("LSL") if "LSL" in raw_item else raw_item.get("lsl")
+                    target_val = raw_item.get("Target") if "Target" in raw_item else raw_item.get("target")
+                    usl_val = raw_item.get("USL") if "USL" in raw_item else raw_item.get("usl")
+                    expected_val = (
+                        raw_item.get("ExpectedValue")
+                        if "ExpectedValue" in raw_item
+                        else raw_item.get("expectedValue")
+                    )
+                    unit_val = _safe_excel_text(
+                        raw_item.get("StandardUnit") or raw_item.get("standardUnit") or "",
+                        "Standard Unit",
+                    )
+
+                    def _opt_num(v):
+                        if is_blank_value(v):
+                            return None
+                        try:
+                            num = float(v)
+                        except (TypeError, ValueError) as err:
+                            raise ValueError(f"Spec limit '{v}' for '{data_code}' must be numeric.") from err
+                        if not math.isfinite(num):
+                            raise ValueError(f"Spec limit '{v}' for '{data_code}' must be a finite number.")
+                        return num
+
+                    lsl_num = _opt_num(lsl_val)
+                    target_num = _opt_num(target_val)
+                    usl_num = _opt_num(usl_val)
+                    if lsl_num is not None and usl_num is not None and lsl_num > usl_num:
+                        raise ValueError(f"LSL cannot exceed USL for '{data_code}'.")
+                    has_numeric = any(v is not None for v in (lsl_num, target_num, usl_num))
+                    expected_str = (
+                        _safe_excel_text(expected_val, "Expected Value", allow_leading_dash_number=True)
+                        if normalize_text(expected_val)
+                        else None
+                    )
+                    if has_numeric or expected_str is not None:
+                        spec_type = "NUMERIC_RANGE" if has_numeric else "EXPECTED_VALUE"
+                        _append_sheet_row_by_headers(
+                            spec_ws,
+                            REQUIRED_SHEETS["SpecificationLibrary"],
+                            {
+                                "ProductCode": canonical_product_code,
+                                "ProcessCode": clean_process_code,
+                                "DataCode": data_code,
+                                "SpecificationType": spec_type,
+                                "LSL": lsl_num,
+                                "Target": target_num,
+                                "USL": usl_num,
+                                "ExpectedValue": None if has_numeric else expected_str,
+                                "StandardUnit": unit_val or None,
+                                "Revision": "REV_01",
+                                "EffectiveFrom": today_str,
+                                "EffectiveTo": None,
+                                "Status": "ACTIVE",
+                            },
+                        )
+
+                workbook.save(staging_path)
+            finally:
+                workbook.close()
+
+            workbook_info = validate_excel_file(
+                staging_path,
+                product_code=canonical_product_code,
+            )
+
+            archived_file = None
+            if active_path.is_file():
+                archive_dir.mkdir(parents=True, exist_ok=True)
+                archived_file = archive_dir / (
+                    f"{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_{active_path.name}"
+                )
+                shutil.copy2(active_path, archived_file)
+
+            os.replace(staging_path, active_path)
+            now_iso = utc_now().isoformat()
+            previous_meta = read_json_file(metadata_path) or {}
+            write_json_file(
+                metadata_path,
+                {
+                    **previous_meta,
+                    "originalFileName": active_path.name,
+                    "systemFileName": active_path.name,
+                    "fileSize": active_path.stat().st_size,
+                    "activatedAtUtc": now_iso,
+                    "uploadedBy": normalize_text(added_by) or previous_meta.get("uploadedBy"),
+                    "validationStatus": workbook_info.get("validationStatus", "VALID"),
+                    "warningCount": workbook_info.get("warningCount", 0),
+                    "worksheets": workbook_info.get("worksheets", []),
+                    "source": "ADD_PROCESS",
+                },
+            )
+            return {
+                "productCode": canonical_product_code,
+                "processCode": clean_process_code,
+                "processName": clean_process_name,
+                "processOrder": effective_order,
+                "itemCount": len(raw_items),
+            }
+        finally:
+            staging_path.unlink(missing_ok=True)
