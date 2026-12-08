@@ -363,19 +363,23 @@ def download_process_template(product_code, process_code):
             else fixed_profile["fileName"],
             "template.xlsx",
         )
-        raw_bytes = Path(fixed_profile["assetPath"]).read_bytes()
-        try:
-            stamped_bytes = stamp_template_bytes(
-                raw_bytes,
-                fixed_profile["code"],
-                product_code=product_code,
-                process_code=process_code,
-                request_id=request_id,
-            )
-        except Exception:
-            stamped_bytes = raw_bytes
+        if request_id:
+            raw_bytes = Path(fixed_profile["assetPath"]).read_bytes()
+            try:
+                stamped_bytes = stamp_template_bytes(
+                    raw_bytes,
+                    fixed_profile["code"],
+                    product_code=product_code,
+                    process_code=process_code,
+                    request_id=request_id,
+                )
+            except Exception:
+                stamped_bytes = raw_bytes
+            send_target = BytesIO(stamped_bytes)
+        else:
+            send_target = fixed_profile["assetPath"]
         response = send_file(
-            BytesIO(stamped_bytes),
+            send_target,
             as_attachment=True,
             download_name=download_name,
             mimetype=(
@@ -472,19 +476,8 @@ def download_process_template(product_code, process_code):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
         return response
-    raw_bytes = template_path.read_bytes()
-    try:
-        stamped_bytes = stamp_template_bytes(
-            raw_bytes,
-            effective_template_id,
-            product_code=product_code,
-            process_code=process_code,
-            request_id="",
-        )
-    except Exception:
-        stamped_bytes = raw_bytes
     response = send_file(
-        BytesIO(stamped_bytes),
+        template_path,
         as_attachment=True,
         download_name=sanitize_download_name(download_name, "template.xlsx"),
     )
