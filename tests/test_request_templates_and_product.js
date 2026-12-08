@@ -255,3 +255,108 @@ test("submissionFileListMarkup renders template match badges and escapes XSS", (
   assert.match(html, /template-match-unmatched/);
   assert.match(html, /Template: Unmatched/);
 });
+
+test("sequential uploads (#1 -> #2 -> #3) and delete keep submission actions list outside uploadResult", async () => {
+  const byId = new Map();
+  function makeNode(id) {
+    return {
+      id,
+      className: "",
+      _innerHTML: "",
+      children: [],
+      set innerHTML(val) {
+        this._innerHTML = String(val);
+        this.children = [];
+        const idMatches = [...this._innerHTML.matchAll(/id="([^"]+)"/g)];
+        for (const match of idMatches) {
+          if (match[1] !== this.id) {
+            const child = makeNode(match[1]);
+            this.children.push(child);
+            byId.set(match[1], child);
+          }
+        }
+      },
+      get innerHTML() { return this._innerHTML; },
+      contains(target) {
+        return this.children.includes(target);
+      },
+      before(node) {
+        this.children = this.children.filter(c => c !== node);
+        if (node?.id) byId.set(node.id, node);
+      },
+    };
+  }
+
+  const fileInput = {files: [{name: "f1.xlsx"}], value: "f1.xlsx"};
+  const resultEl = makeNode("uploadResult-group-REQ-1");
+  const counterEl = {textContent: "0"};
+  byId.set("excelFile-group-REQ-1", fileInput);
+  byId.set("uploadResult-group-REQ-1", resultEl);
+  byId.set("combinedUploadProgressCount", counterEl);
+
+  let nextSubSeq = 0;
+  let serverActive = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return byId.get(id) || null; },
+      createElement() { return makeNode(""); },
+    },
+    window: {},
+    FormData: class { append() {} },
+    previewReturnHtml: null,
+    currentSubmission: null,
+    currentCombinedGroupId: "GRP-1",
+    currentCombinedSubmissionIds: {},
+    currentCombinedRequestIds: ["REQ-1"],
+    updateCombinedSubmitButton() {},
+    selection: null,
+    loadCurrentUser() {},
+    alert(msg) { throw new Error("Unexpected alert: " + msg); },
+    E: escapeHtml,
+    J: serializeAttr,
+    async fetchJson(url, opts = {}) {
+      if (opts.method === "DELETE") {
+        const sid = url.split("/").pop();
+        serverActive = serverActive.filter(item => item.submission_id !== sid);
+        return {status: "COMPLETED", removedSubmissionId: sid, activeSubmissions: [...serverActive]};
+      }
+      nextSubSeq += 1;
+      const entry = {
+        submission_id: `SUB-${nextSubSeq}`,
+        original_name: `file_${nextSubSeq}.xlsx`,
+        version: nextSubSeq,
+        status: "UPLOADED",
+      };
+      serverActive.push(entry);
+      return {
+        submissionId: entry.submission_id,
+        fileName: entry.original_name,
+        version: entry.version,
+        activeSubmissions: [...serverActive],
+      };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync("static/js/submissions.js", "utf8"), context);
+
+  // Upload #1, #2, #3 sequentially starting with zero pre-rendered submission-actions container
+  for (let i = 1; i <= 3; i += 1) {
+    fileInput.files = [{name: `file_${i}.xlsx`}];
+    await context.uploadExcel("REQ-1", "excelFile-group-REQ-1", "uploadResult-group-REQ-1", true);
+  }
+  const actionsEl = byId.get("submission-actions-REQ-1");
+  assert.ok(actionsEl, "submission-actions container should exist");
+  assert.equal(resultEl.contains(actionsEl), false, "actions container must not remain trapped inside uploadResult");
+  assert.match(actionsEl.innerHTML, /file_1\.xlsx/);
+  assert.match(actionsEl.innerHTML, /file_2\.xlsx/);
+  assert.match(actionsEl.innerHTML, /file_3\.xlsx/);
+  assert.match(resultEl.innerHTML, /upload-status-tag/);
+
+  // Remove file #2 and verify files #1 & #3 stay visible
+  await context.removePendingSubmission("SUB-2", "REQ-1", "uploadResult-group-REQ-1", true);
+  assert.match(actionsEl.innerHTML, /file_1\.xlsx/);
+  assert.doesNotMatch(actionsEl.innerHTML, /file_2\.xlsx/);
+  assert.match(actionsEl.innerHTML, /file_3\.xlsx/);
+  assert.match(resultEl.innerHTML, /File removed\. 2 file\(s\) active\./);
+});

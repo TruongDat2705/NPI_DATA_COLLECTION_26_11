@@ -22,6 +22,7 @@ from src.template_inspector import inspect_excel_template
 STAMP_PREFIX = "NPI_TPL:v1:"
 _STAMP_TOKEN_RE = re.compile(r"NPI_TPL:v1:[^\s,;]*(?:;[^\s,;]+)*")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_SYNTHETIC_COL_RE = re.compile(r"^column[a-z]{1,3}$")
 
 _CP_NS = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
 _DC_NS = "http://purl.org/dc/elements/1.1/"
@@ -212,7 +213,7 @@ def _extract_inspection_features(inspection):
         for tbl in list(sheet.get("tables") or []) + list(sheet.get("formulaTables") or []):
             for col in tbl.get("columns") or []:
                 clabel = _norm_token(col.get("label"))
-                if clabel:
+                if clabel and not _SYNTHETIC_COL_RE.fullmatch(clabel):
                     column_labels.add(clabel)
     return sheet_names, column_labels, metadata_keys
 
@@ -243,6 +244,7 @@ def _filename_similarity(uploaded_name, candidate_name, candidate_file_name):
 def _build_candidates(product_code, process_code, selected_template_ids=None):
     candidates = []
     seen_ids = set()
+    uploaded_entries = []
 
     if product_code and process_code:
         try:
@@ -270,11 +272,21 @@ def _build_candidates(product_code, process_code, selected_template_ids=None):
                 "inspection": inspection,
             })
 
-    allowed_profiles = list((resolve_group_for_process(process_code).get("rules") or {}).get("templateProfiles") or [])
-    for raw_id in (selected_template_ids or []):
-        upper_id = str(raw_id or "").strip().upper()
-        if upper_id and get_fixed_template_profile(upper_id) is not None and upper_id not in allowed_profiles:
-            allowed_profiles.append(upper_id)
+    selected_upper = {
+        str(raw_id or "").strip().upper()
+        for raw_id in (selected_template_ids or [])
+        if str(raw_id or "").strip()
+    }
+    group_profiles = list((resolve_group_for_process(process_code).get("rules") or {}).get("templateProfiles") or [])
+    allowed_profiles = []
+    for raw_id in selected_upper:
+        if get_fixed_template_profile(raw_id) is not None and raw_id not in allowed_profiles:
+            allowed_profiles.append(raw_id)
+    if not uploaded_entries:
+        for prof_code in group_profiles:
+            upper_code = str(prof_code or "").strip().upper()
+            if upper_code and upper_code not in allowed_profiles:
+                allowed_profiles.append(upper_code)
 
     for prof_code in allowed_profiles:
         profile = get_fixed_template_profile(prof_code)
@@ -374,15 +386,40 @@ def identify_submission_template(
 
     sub_sheets, sub_cols, sub_meta = _extract_inspection_features(sub_inspection)
 
-    scored = []
+    cand_features = []
+    col_counts = {}
     for cand in candidates:
         cand_sheets, cand_cols, cand_meta = _extract_inspection_features(cand.get("inspection"))
+        cand_features.append((cand, cand_sheets, cand_cols, cand_meta))
+        for col in cand_cols:
+            col_counts[col] = col_counts.get(col, 0) + 1
+
+    discrim_cols = (
+        {col for col, cnt in col_counts.items() if 0 < cnt < len(cand_features)}
+        if len(cand_features) > 1
+        else set()
+    )
+    sub_discrim = sub_cols & discrim_cols if discrim_cols else set()
+
+    scored = []
+    for cand, cand_sheets, cand_cols, cand_meta in cand_features:
+        col_sim = _jaccard(sub_cols, cand_cols)
+        meta_sim = _jaccard(sub_meta, cand_meta)
+        sheet_sim = _jaccard(sub_sheets, cand_sheets)
+        file_sim = _filename_similarity(file_name, cand["name"], cand["fileName"])
         score = (
-            0.25 * _jaccard(sub_sheets, cand_sheets)
-            + 0.45 * _jaccard(sub_cols, cand_cols)
-            + 0.20 * _jaccard(sub_meta, cand_meta)
-            + 0.10 * _filename_similarity(file_name, cand["name"], cand["fileName"])
+            0.60 * col_sim
+            + 0.20 * meta_sim
+            + 0.12 * sheet_sim
+            + 0.08 * file_sim
         )
+        if discrim_cols and col_sim >= 0.30:
+            cand_discrim = cand_cols & discrim_cols
+            if sub_discrim == cand_discrim:
+                score = min(0.99, score + 0.10)
+            else:
+                sym_diff = sub_discrim ^ cand_discrim
+                score = max(0.0, score - 0.08 * (len(sym_diff) / len(discrim_cols)))
         if cand["kind"] == "fixed" and chipping_detected:
             score = max(score, 0.72)
         is_selected = cand["id"] in selected_norm or cand["id"].upper() in selected_upper

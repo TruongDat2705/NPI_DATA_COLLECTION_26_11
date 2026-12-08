@@ -1270,18 +1270,19 @@ async function openRequestGroup(groupId, targetId = null) {
           ${
             process.requires_excel
             && (role === "operator" || role === "admin" || process.submission_status === "SUBMITTED")
-            && (process.submission_id || (Array.isArray(process.submissions) && process.submissions.length))
               ? `
                 <div id="${submissionActionsId(process.request_id)}" class="actions">
-                  ${typeof submissionFileListMarkup === "function" && Array.isArray(process.submissions) && process.submissions.length
-                    ? submissionFileListMarkup(
-                        process.submissions,
-                        process.request_id,
-                        `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
-                        isCombinedRequest,
-                        role === "operator" && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
-                      )
-                    : submissionActionButtons(process.submission_id, process.submission_original_name)}
+                  ${(process.submission_id || (Array.isArray(process.submissions) && process.submissions.length))
+                    ? (typeof submissionFileListMarkup === "function" && Array.isArray(process.submissions) && process.submissions.length
+                        ? submissionFileListMarkup(
+                            process.submissions,
+                            process.request_id,
+                            `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
+                            isCombinedRequest,
+                            role === "operator" && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
+                          )
+                        : submissionActionButtons(process.submission_id, process.submission_original_name))
+                    : ""}
                 </div>
               `
               : ""

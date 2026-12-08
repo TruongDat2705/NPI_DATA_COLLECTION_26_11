@@ -342,12 +342,14 @@ async function openRequest(
       && ["PENDING_REQUEST", "REJECTED"].includes(requestData.status);
 
     const submissionActions = `
-      ${showStoredSubmissionActions
+      ${excelRequired && (role === "operator" || role === "admin" || latestSubmission?.status === "SUBMITTED")
         ? `
           <div id="${submissionActionsId(requestData.request_id)}" class="actions">
-            ${typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || activeSubmissionsList[0]?.matched_template)
-              ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
-              : submissionActionButtons(latestSubmission.submission_id, latestSubmission.original_name)}
+            ${showStoredSubmissionActions
+              ? (typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || activeSubmissionsList[0]?.matched_template)
+                  ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
+                  : submissionActionButtons(latestSubmission.submission_id, latestSubmission.original_name))
+              : ""}
           </div>
         `
         : ""}

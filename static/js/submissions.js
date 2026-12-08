@@ -55,10 +55,8 @@ async function uploadExcel(
       }
     }
 
-    const actions = document.getElementById(
-      submissionActionsId(requestId)
-    );
     const resultContainer = document.getElementById(resultId);
+    const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
     const uploadedName = result.fileName || files[files.length - 1]?.name || "";
     const previewLabel = isExcelFileName(uploadedName) ? "Preview Excel" : "Preview File";
     const activeList = Array.isArray(result.activeSubmissions) && result.activeSubmissions.length
@@ -88,14 +86,14 @@ async function uploadExcel(
     if (actions) {
       actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId, uploadedName);
       if (resultContainer) {
-        resultContainer.innerHTML = `<span class="tag">${files.length} file(s) uploaded. Total active: ${activeList.length}. Use ${E(previewLabel)} to inspect or submit when ready.</span>`;
+        resultContainer.innerHTML = `<span class="tag upload-status-tag">${files.length} file(s) uploaded. Total active: ${activeList.length}. Use ${E(previewLabel)} to inspect or submit when ready.</span>`;
       }
     } else if (resultContainer) {
       resultContainer.innerHTML = `
         <div id="${submissionActionsId(requestId)}" class="actions">
           ${listMarkup || submissionActionButtons(result.submissionId, uploadedName)}
         </div>
-        <span class="tag">${files.length} file(s) uploaded. Use ${E(previewLabel)} to inspect or submit when ready.</span>
+        <span class="tag upload-status-tag">${files.length} file(s) uploaded. Use ${E(previewLabel)} to inspect or submit when ready.</span>
       `;
     }
     if (fileInput) fileInput.value = "";
@@ -112,6 +110,39 @@ function isExcelFileName(fileName = "") {
 function submissionActionsId(requestId) {
   const safeRequestId = String(requestId).replaceAll(/[^a-zA-Z0-9_-]/g, "-");
   return `submission-actions-${safeRequestId}`;
+}
+
+function _ensureSubmissionActionsContainer(requestId, resultContainer) {
+  const targetId = submissionActionsId(requestId);
+  let actions = document.getElementById(targetId);
+  if (actions) {
+    if (
+      resultContainer
+      && typeof resultContainer.contains === "function"
+      && resultContainer.contains(actions)
+    ) {
+      if (typeof resultContainer.before === "function") {
+        resultContainer.before(actions);
+      } else if (actions.parentElement === resultContainer && resultContainer.parentElement?.insertBefore) {
+        resultContainer.parentElement.insertBefore(actions, resultContainer);
+      }
+    }
+    return actions;
+  }
+  if (resultContainer) {
+    if (typeof document.createElement === "function" && typeof resultContainer.before === "function") {
+      actions = document.createElement("div");
+      actions.id = targetId;
+      actions.className = "actions";
+      resultContainer.before(actions);
+      return actions;
+    }
+    if (typeof resultContainer.insertAdjacentHTML === "function") {
+      resultContainer.insertAdjacentHTML("beforebegin", `<div id="${targetId}" class="actions"></div>`);
+      return document.getElementById(targetId);
+    }
+  }
+  return null;
 }
 
 function submissionActionButtons(submissionId, fileName = "") {
@@ -196,7 +227,8 @@ async function removePendingSubmission(
       {method: "DELETE"},
     );
     const activeList = Array.isArray(result?.activeSubmissions) ? result.activeSubmissions : [];
-    const actions = document.getElementById(submissionActionsId(requestId));
+    const resultContainer = document.getElementById(resultId);
+    const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
     if (actions) {
       actions.innerHTML = activeList.length
         ? submissionFileListMarkup(activeList, requestId, resultId, isCombined, true)
@@ -222,9 +254,8 @@ async function removePendingSubmission(
         else delete submitButton.dataset.submissionId;
       }
     }
-    const resultContainer = document.getElementById(resultId);
     if (resultContainer) {
-      resultContainer.innerHTML = `<span class="tag">File removed. ${activeList.length} file(s) active.</span>`;
+      resultContainer.innerHTML = `<span class="tag upload-status-tag">File removed. ${activeList.length} file(s) active.</span>`;
     }
   } catch (error) {
     alert(error.message);

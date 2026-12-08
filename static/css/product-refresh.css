@@ -1866,3 +1866,7 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   color: #8a5300;
   border-color: #f6dc9c;
 }
+.upload-status-tag,
+.template-match-tag {
+  text-transform: none;
+}

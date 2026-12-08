@@ -394,6 +394,55 @@ class TemplateMatcherAndRequestTemplatesTests(unittest.TestCase):
             409,
         )
 
+    def test_real_chipping_workbooks_match_without_stamp(self):
+        normal_path = Path("Form mẫu đo chipping hàng bình thường.xlsx")
+        ext_path = Path("KG66Z1DX-08(6-8mm-s).xlsx")
+        filled_path = Path("KH5CZ1HX-01(40mm-s).xlsx")
+        if not (normal_path.is_file() and ext_path.is_file() and filled_path.is_file()):
+            self.skipTest("Sample chipping Excel files not present in workspace.")
+
+        owner = self._client_as(2)
+        r_up = owner.post(
+            "/api/admin/process-templates",
+            data={
+                "productCode": "PRD-SAW",
+                "processCode": "WAFER_SAW_WASH",
+                "multi": "1",
+                "files": [
+                    (BytesIO(normal_path.read_bytes()), normal_path.name),
+                    (BytesIO(ext_path.read_bytes()), ext_path.name),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 201)
+        templates = r_up.get_json()["templates"]
+        by_file = {t["fileName"]: t["templateId"] for t in templates}
+        tid_normal = by_file[normal_path.name]
+        tid_ext = by_file[ext_path.name]
+
+        match_filled = identify_submission_template(
+            filled_path.read_bytes(),
+            filled_path.name,
+            "PRD-SAW",
+            "WAFER_SAW_WASH",
+            selected_template_ids=[tid_normal, tid_ext],
+        )
+        self.assertTrue(match_filled["matched"], match_filled)
+        self.assertEqual(match_filled["templateId"], tid_normal)
+        self.assertEqual(match_filled["method"], "structure")
+
+        match_ext = identify_submission_template(
+            ext_path.read_bytes(),
+            "wafer_result_02.xlsx",
+            "PRD-SAW",
+            "WAFER_SAW_WASH",
+            selected_template_ids=[tid_normal, tid_ext],
+        )
+        self.assertTrue(match_ext["matched"], match_ext)
+        self.assertEqual(match_ext["templateId"], tid_ext)
+        self.assertEqual(match_ext["method"], "structure")
+
 
 if __name__ == "__main__":
     unittest.main()
