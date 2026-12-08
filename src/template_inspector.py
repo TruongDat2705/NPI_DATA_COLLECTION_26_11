@@ -517,9 +517,14 @@ def _recompute_summary(sheets):
     }
 
 
-def inspect_excel_template(file_path, ignore_sample_values=True):
+def inspect_excel_template(file_path, ignore_sample_values=True, allow_macros=None):
     """Inspect an Excel template to detect metadata, X/Y columns, and formula tables."""
-    wb = safe_load_workbook(file_path, data_only=False, read_only=False)
+    wb = safe_load_workbook(
+        file_path,
+        data_only=False,
+        read_only=False,
+        allow_macros=allow_macros,
+    )
     try:
         sheets = []
         for ws in wb.worksheets:

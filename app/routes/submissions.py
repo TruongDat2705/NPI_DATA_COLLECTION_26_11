@@ -43,7 +43,9 @@ from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
 from src.request_metadata_store import (
     load_request_metadata,
     update_request_active_submissions,
+    update_submission_template_matches,
 )
+from src.template_matcher import identify_submission_template
 
 
 def _db_path_or_none():
@@ -86,6 +88,10 @@ def _active_submissions_for_request(connection, request_id, role="OPERATOR"):
         all_rows = all_rows[:1]
     if role == "OWNER":
         all_rows = [row for row in all_rows if row["status"] == "SUBMITTED"]
+    matches = meta.get("submissionTemplates") or {}
+    for row in all_rows:
+        match_info = matches.get(row["submission_id"])
+        row["matched_template"] = dict(match_info) if isinstance(match_info, dict) else None
     return all_rows
 
 
@@ -677,6 +683,41 @@ def upload_submission(request_id):
                 merged_ids,
                 database_path=db_path,
             )
+            selected_tpl_ids = list(meta.get("templateIds") or [])
+            if meta.get("templateProfile") and meta["templateProfile"] not in selected_tpl_ids:
+                selected_tpl_ids.append(meta["templateProfile"])
+            matched_updates = {}
+            req_product = request_row["product_code"] if request_row is not None else ""
+            req_process = request_row["process_code"] if request_row is not None else ""
+            for (original_file_name, file_bytes), uploaded_item in zip(prepared_uploads, uploaded_results):
+                if not is_excel_submission_extension(Path(original_file_name).suffix):
+                    continue
+                try:
+                    match_info = identify_submission_template(
+                        file_bytes,
+                        original_file_name,
+                        req_product,
+                        req_process,
+                        selected_template_ids=selected_tpl_ids,
+                    )
+                except Exception:
+                    current_app.logger.exception(
+                        "Unable to identify template for submission %s.",
+                        uploaded_item.get("submissionId"),
+                    )
+                    match_info = None
+                if isinstance(match_info, dict):
+                    matched_updates[uploaded_item["submissionId"]] = match_info
+                    uploaded_item["matchedTemplate"] = match_info
+            if "matchedTemplate" in uploaded_results[-1]:
+                result["matchedTemplate"] = uploaded_results[-1]["matchedTemplate"]
+            if matched_updates or replace_submission_id:
+                update_submission_template_matches(
+                    request_id,
+                    updates=matched_updates,
+                    remove_ids=[replace_submission_id] if replace_submission_id else None,
+                    database_path=db_path,
+                )
             active_submissions = _active_submissions_for_request(
                 connection,
                 request_id,
@@ -774,6 +815,11 @@ def delete_uploaded_submission(submission_id):
             update_request_active_submissions(
                 request_id,
                 remaining_ids,
+                database_path=db_path,
+            )
+            update_submission_template_matches(
+                request_id,
+                remove_ids=[submission_id],
                 database_path=db_path,
             )
             active_submissions = _active_submissions_for_request(

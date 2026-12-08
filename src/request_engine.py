@@ -273,6 +273,10 @@ class RequestEngine:
                 )
             ]
             meta = load_request_metadata(rid, database_path=self.db.database_path)
+            sub_matches = meta.get("submissionTemplates") or {}
+            for sub in o["submissions"]:
+                match_info = sub_matches.get(sub.get("submission_id"))
+                sub["matched_template"] = dict(match_info) if isinstance(match_info, dict) else None
             o["laserscribe"] = meta["laserscribe"]
             o["extra_fields"] = meta["extraFields"]
             o["extra_field_labels"] = meta["fieldLabels"]

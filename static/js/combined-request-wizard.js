@@ -68,7 +68,7 @@ function moveCombinedWizard(direction) {
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>
       <h4>${payload.processes.length} selected processes</h4>
       ${payload.processes.map(process => `<div class="combined-review-process"><strong>${E(process.processName)}</strong>
-        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}${process.templateProfileLabel ? ` · Form: ${E(process.templateProfileLabel)}` : ""}</span>
+        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}${process.templateLabels?.length ? ` · Templates: ${E(process.templateLabels.join(", "))}` : (process.templateProfileLabel ? ` · Form: ${E(process.templateProfileLabel)}` : "")}</span>
         ${process.items.length ? `<ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul>` : ""}</div>`).join("")}`;
   }
   const heading = {1: "Process", 2: "Details", 3: "Review"}[combinedWizardStep];

@@ -314,6 +314,9 @@ async function openRequest(
           )
         : ""
     );
+    const activeSubmissionsList = Array.isArray(requestData.submissions) && requestData.submissions.length
+      ? requestData.submissions
+      : (latestSubmission ? [latestSubmission] : []);
     const processTemplateArea = (
       excelRequired
       && requestData.product_code
@@ -325,7 +328,8 @@ async function openRequest(
           requestData.product_code,
           requestData.process_code,
           requestData.template_profile || "",
-          requestData.selected_templates || null
+          requestData.selected_templates || null,
+          activeSubmissionsList
         )
       : "";
 
@@ -334,10 +338,6 @@ async function openRequest(
         && (role !== "owner" || latestSubmission?.status === "SUBMITTED"))
       && latestSubmission
     );
-
-    const activeSubmissionsList = Array.isArray(requestData.submissions) && requestData.submissions.length
-      ? requestData.submissions
-      : (latestSubmission ? [latestSubmission] : []);
     const canRemoveSingleSub = role === "operator"
       && ["PENDING_REQUEST", "REJECTED"].includes(requestData.status);
 
@@ -345,7 +345,7 @@ async function openRequest(
       ${showStoredSubmissionActions
         ? `
           <div id="${submissionActionsId(requestData.request_id)}" class="actions">
-            ${typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub)
+            ${typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || activeSubmissionsList[0]?.matched_template)
               ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
               : submissionActionButtons(latestSubmission.submission_id, latestSubmission.original_name)}
           </div>
@@ -460,8 +460,9 @@ async function openRequest(
 
           <b>
             ${escapeHtml(
-              requestData.product_name
-              || requestData.product_code
+              requestData.product_name && requestData.product_code && requestData.product_name !== requestData.product_code
+                ? `${requestData.product_name} (${requestData.product_code})`
+                : (requestData.product_name || requestData.product_code || "-")
             )}
           </b>
         </div>
@@ -647,23 +648,39 @@ function processTemplateDownloadArea(
   productCode,
   processCode,
   templateProfile = "",
-  selectedTemplates = null
+  selectedTemplates = null,
+  submissions = null
 ) {
   if (Array.isArray(selectedTemplates) && selectedTemplates.length) {
+    const subs = Array.isArray(submissions) ? submissions : [];
+    const matchedIds = new Set(
+      subs
+        .map(sub => sub?.matched_template)
+        .filter(match => match?.matched && match.templateId)
+        .map(match => String(match.templateId))
+    );
     return `
       <section class="process-template-download panel">
         <div>
           <h3>Process Templates (${selectedTemplates.length})</h3>
           <div class="process-template-multi-list">
-            ${selectedTemplates.map(tpl => `
+            ${selectedTemplates.map(tpl => {
+              const isReceived = matchedIds.has(String(tpl.id || ""));
+              const statusTag = subs.length
+                ? (isReceived
+                    ? ' <span class="tag template-received-tag">Received</span>'
+                    : ' <span class="tag template-pending-tag">Pending</span>')
+                : "";
+              return `
               <div class="process-template-multi-item">
-                <span><b>${E(tpl.label || tpl.fileName || tpl.id)}</b>${tpl.fileName && tpl.fileName !== tpl.label ? ` <small class="muted">(${E(tpl.fileName)})</small>` : ""}</span>
+                <span><b>${E(tpl.label || tpl.fileName || tpl.id)}</b>${tpl.fileName && tpl.fileName !== tpl.label ? ` <small class="muted">(${E(tpl.fileName)})</small>` : ""}${statusTag}</span>
                 <div class="process-template-download-actions">
                   <button type="button" onclick="openProcessTemplatePreview({productCode: ${J(productCode)}, processCode: ${J(processCode)}, requestId: ${J(requestId)}, templateProfile: ${J(tpl.kind === "fixed" ? tpl.id : "")}, templateId: ${J(tpl.kind === "uploaded" ? tpl.id : "")}, downloadUrl: ${J(tpl.downloadUrl)}})">Preview</button>
                   <button type="button" onclick="return downloadProcessTemplate(${J(tpl.downloadUrl)}, event)">Download</button>
                 </div>
               </div>
-            `).join("")}
+            `;
+            }).join("")}
           </div>
         </div>
       </section>

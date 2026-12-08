@@ -1818,3 +1818,51 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   margin-bottom: 6px;
   word-break: break-word;
 }
+.template-editor-panel {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #d7e0ea;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.template-editor-panel.hide {
+  display: none;
+}
+.template-editor-panel h4 {
+  margin: 0 0 10px;
+}
+.template-editor-list {
+  margin-bottom: 10px;
+}
+.template-editor-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px dashed #c2cfdd;
+  border-radius: 6px;
+  background: #fff;
+}
+.template-editor-upload input[type="text"] {
+  min-width: 180px;
+  flex: 1 1 180px;
+}
+.template-match-exact,
+.template-received-tag {
+  background: #e6f4ea;
+  color: #137333;
+  border-color: #b7dfc2;
+}
+.template-match-auto {
+  background: #e8f0fe;
+  color: #1967d2;
+  border-color: #c2d7fa;
+}
+.template-match-unmatched,
+.template-pending-tag {
+  background: #fef7e0;
+  color: #8a5300;
+  border-color: #f6dc9c;
+}

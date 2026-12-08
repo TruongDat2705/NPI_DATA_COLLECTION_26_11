@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
@@ -53,8 +54,10 @@ from src.process_template_engine import (
     save_process_template_entry,
     save_template,
     template_download_path,
+    template_paths,
     update_template_inspection,
 )
+from src.template_matcher import stamp_template_bytes
 
 
 def _validated_request_for_template(product_code, process_code, request_id):
@@ -360,8 +363,19 @@ def download_process_template(product_code, process_code):
             else fixed_profile["fileName"],
             "template.xlsx",
         )
+        raw_bytes = Path(fixed_profile["assetPath"]).read_bytes()
+        try:
+            stamped_bytes = stamp_template_bytes(
+                raw_bytes,
+                fixed_profile["code"],
+                product_code=product_code,
+                process_code=process_code,
+                request_id=request_id,
+            )
+        except Exception:
+            stamped_bytes = raw_bytes
         response = send_file(
-            fixed_profile["assetPath"],
+            BytesIO(stamped_bytes),
             as_attachment=True,
             download_name=download_name,
             mimetype=(
@@ -390,6 +404,14 @@ def download_process_template(product_code, process_code):
             "status": "NOT_FOUND",
             "message": "No template is available for this process.",
         }), 404
+    effective_template_id = explicit_template_id
+    if not effective_template_id:
+        legacy_xlsx, legacy_meta = template_paths(product_code, process_code, create_dir=False)
+        if legacy_xlsx.is_file() or legacy_meta.is_file():
+            effective_template_id = "LEGACY"
+        else:
+            entries = list_process_templates_for(product_code, process_code)
+            effective_template_id = entries[0]["templateId"] if entries else "LEGACY"
     if request_id:
         try:
             configured_path = existing_template_path(
@@ -423,12 +445,23 @@ def download_process_template(product_code, process_code):
                 "status": "TEMPLATE_ERROR",
                 "message": "The process template has no measurement worksheet.",
             }), 422
+        raw_bytes = download_file.getvalue()
+        try:
+            stamped_bytes = stamp_template_bytes(
+                raw_bytes,
+                effective_template_id,
+                product_code=product_code,
+                process_code=process_code,
+                request_id=request_id,
+            )
+        except Exception:
+            stamped_bytes = raw_bytes
         download_name = sanitize_download_name(
             f"{Path(download_name).stem}_{request_id}.xlsx",
             "template.xlsx",
         )
         response = send_file(
-            download_file,
+            BytesIO(stamped_bytes),
             as_attachment=True,
             download_name=download_name,
             mimetype=(
@@ -439,8 +472,19 @@ def download_process_template(product_code, process_code):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
         return response
+    raw_bytes = template_path.read_bytes()
+    try:
+        stamped_bytes = stamp_template_bytes(
+            raw_bytes,
+            effective_template_id,
+            product_code=product_code,
+            process_code=process_code,
+            request_id="",
+        )
+    except Exception:
+        stamped_bytes = raw_bytes
     response = send_file(
-        template_path,
+        BytesIO(stamped_bytes),
         as_attachment=True,
         download_name=sanitize_download_name(download_name, "template.xlsx"),
     )

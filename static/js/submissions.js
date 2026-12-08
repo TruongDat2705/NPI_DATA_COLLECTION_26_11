@@ -69,12 +69,14 @@ async function uploadExcel(
               original_name: item.fileName,
               version: item.version,
               status: "UPLOADED",
+              matched_template: item.matchedTemplate || null,
             }))
           : [{
               submission_id: result.submissionId,
               original_name: uploadedName,
               version: result.version,
               status: "UPLOADED",
+              matched_template: result.matchedTemplate || null,
             }]);
     const listMarkup = submissionFileListMarkup(
       activeList,
@@ -121,6 +123,21 @@ function submissionActionButtons(submissionId, fileName = "") {
   `;
 }
 
+function submissionTemplateBadge(matchedTemplate, fileName = "") {
+  if (!matchedTemplate || typeof matchedTemplate !== "object") return "";
+  if (matchedTemplate.matched) {
+    const label = matchedTemplate.templateName || matchedTemplate.templateId || "Matched";
+    if (matchedTemplate.method === "stamp") {
+      return `<span class="tag template-match-tag template-match-exact">Template: ${E(label)} (Flag)</span>`;
+    }
+    const rawConf = Number(matchedTemplate.confidence);
+    const pct = Number.isFinite(rawConf) ? Math.round(rawConf * 100) : 0;
+    return `<span class="tag template-match-tag template-match-auto">Template: ${E(label)} (${pct}%)</span>`;
+  }
+  if (fileName && !isExcelFileName(fileName)) return "";
+  return '<span class="tag template-match-tag template-match-unmatched">Template: Unmatched</span>';
+}
+
 function submissionFileListMarkup(
   submissions,
   requestId,
@@ -130,7 +147,7 @@ function submissionFileListMarkup(
 ) {
   const items = Array.isArray(submissions) ? submissions : [];
   if (!items.length) return "";
-  if (items.length === 1 && !canRemove) {
+  if (items.length === 1 && !canRemove && !items[0]?.matched_template) {
     return submissionActionButtons(
       items[0].submission_id || items[0].submissionId,
       items[0].original_name || items[0].fileName || "",
@@ -142,11 +159,13 @@ function submissionFileListMarkup(
         const sid = item.submission_id || item.submissionId || "";
         const fname = item.original_name || item.fileName || sid;
         const canDrop = canRemove && String(item.status || "UPLOADED") === "UPLOADED";
+        const matchBadge = submissionTemplateBadge(item.matched_template, fname);
         return `
           <div class="submission-file-item" data-submission-id="${E(sid)}">
             <div class="submission-file-meta">
               <b>${E(fname)}</b>
               ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
+              ${matchBadge}
               ${item.uploaded_by ? `<span class="muted">${E(item.uploaded_by)}</span>` : ""}
             </div>
             <div class="submission-file-actions">

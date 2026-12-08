@@ -169,6 +169,29 @@ def _clean_id_list(values, max_len=20, uppercase=False):
     return cleaned
 
 
+def _clean_submission_templates(raw):
+    if not isinstance(raw, dict):
+        return {}
+    cleaned = {}
+    for sid, entry in list(raw.items())[:50]:
+        key = str(sid or "").strip()[:100]
+        if not key or not isinstance(entry, dict):
+            continue
+        try:
+            confidence = round(float(entry.get("confidence") or 0.0), 2)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        cleaned[key] = {
+            "matched": bool(entry.get("matched")),
+            "templateId": str(entry.get("templateId") or "").strip()[:100],
+            "templateName": str(entry.get("templateName") or "").strip()[:160],
+            "kind": str(entry.get("kind") or "").strip()[:32],
+            "method": str(entry.get("method") or "unmatched").strip()[:32],
+            "confidence": confidence,
+        }
+    return cleaned
+
+
 def save_request_metadata(
     request_id,
     laserscribe="",
@@ -176,6 +199,7 @@ def save_request_metadata(
     template_profile="",
     template_ids=None,
     active_submission_ids=None,
+    submission_templates=None,
     field_labels=None,
     database_path=None,
 ):
@@ -190,6 +214,7 @@ def save_request_metadata(
         if active_submission_ids is not None
         else None
     )
+    clean_sub_templates = _clean_submission_templates(submission_templates)
     clean_labels = _clean_field_labels(field_labels)
 
     with _METADATA_LOCK:
@@ -198,7 +223,8 @@ def save_request_metadata(
             and not clean_extra
             and not clean_profile
             and not clean_template_ids
-            and not clean_active_subs
+            and clean_active_subs is None
+            and not clean_sub_templates
             and not clean_labels
         ):
             if target.exists():
@@ -210,6 +236,7 @@ def save_request_metadata(
             "templateProfile": clean_profile,
             "templateIds": clean_template_ids,
             "activeSubmissionIds": clean_active_subs,
+            "submissionTemplates": clean_sub_templates,
             "fieldLabels": clean_labels,
         }
         _write_json_atomic(target, payload)
@@ -228,6 +255,7 @@ def load_request_metadata(request_id, database_path=None):
             "templateProfile": "",
             "templateIds": [],
             "activeSubmissionIds": None,
+            "submissionTemplates": {},
             "fieldLabels": {},
         }
     raw_active = data.get("activeSubmissionIds")
@@ -241,13 +269,14 @@ def load_request_metadata(request_id, database_path=None):
             if isinstance(raw_active, list)
             else None
         ),
+        "submissionTemplates": _clean_submission_templates(data.get("submissionTemplates")),
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
     }
 
 
 def update_request_active_submissions(request_id, active_submission_ids, database_path=None):
     """Atomically update activeSubmissionIds on a request without dropping template metadata."""
-    target = _resolve_metadata_path("requests", request_id, database_path=database_path)
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
     clean_active = _clean_id_list(active_submission_ids, max_len=50)
     with _METADATA_LOCK:
         existing = load_request_metadata(request_id, database_path=database_path)
@@ -258,6 +287,61 @@ def update_request_active_submissions(request_id, active_submission_ids, databas
             template_profile=existing["templateProfile"],
             template_ids=existing["templateIds"],
             active_submission_ids=clean_active,
+            submission_templates=existing["submissionTemplates"],
+            field_labels=existing["fieldLabels"],
+            database_path=database_path,
+        )
+
+
+def update_request_templates(
+    request_id,
+    template_ids,
+    template_profile="",
+    database_path=None,
+):
+    """Atomically update selected templateIds / templateProfile on an existing request."""
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
+    clean_ids = _clean_id_list(template_ids, max_len=20)
+    clean_profile = str(template_profile or "").strip().upper()
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        return save_request_metadata(
+            request_id,
+            laserscribe=existing["laserscribe"],
+            extra_fields=existing["extraFields"],
+            template_profile=clean_profile,
+            template_ids=clean_ids,
+            active_submission_ids=existing["activeSubmissionIds"],
+            submission_templates=existing["submissionTemplates"],
+            field_labels=existing["fieldLabels"],
+            database_path=database_path,
+        )
+
+
+def update_submission_template_matches(
+    request_id,
+    updates=None,
+    remove_ids=None,
+    database_path=None,
+):
+    """Atomically add/update or remove per-submission template identification metadata."""
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        merged = dict(existing.get("submissionTemplates") or {})
+        for sid in (remove_ids or []):
+            merged.pop(str(sid or "").strip(), None)
+        if isinstance(updates, dict):
+            cleaned_updates = _clean_submission_templates(updates)
+            merged.update(cleaned_updates)
+        return save_request_metadata(
+            request_id,
+            laserscribe=existing["laserscribe"],
+            extra_fields=existing["extraFields"],
+            template_profile=existing["templateProfile"],
+            template_ids=existing["templateIds"],
+            active_submission_ids=existing["activeSubmissionIds"],
+            submission_templates=merged,
             field_labels=existing["fieldLabels"],
             database_path=database_path,
         )

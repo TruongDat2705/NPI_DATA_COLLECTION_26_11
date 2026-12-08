@@ -785,6 +785,7 @@ function collectCombinedRequestPayload() {
       ...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`),
     ];
     const templateIds = checkedTemplates.map(el => String(el.value || "").trim()).filter(Boolean);
+    const templateLabels = checkedTemplates.map(el => String(el.dataset.label || el.value || "").trim()).filter(Boolean);
     const firstFixed = checkedTemplates.find(el => el.dataset.kind === "fixed");
     const templateProfile = String(firstFixed?.value || "").trim().toUpperCase();
     return {
@@ -793,6 +794,7 @@ function collectCombinedRequestPayload() {
       ProcessGroup: process.ProcessGroup,
       templateProfile: templateProfile || undefined,
       templateIds,
+      templateLabels,
       templateProfileLabel: templateProfile ? getCombinedTemplateLabel(templateProfile) : "",
       requiresExcel: Boolean(document.querySelector(
         `.combined-excel-required[data-process-index="${processIndex}"]`
@@ -848,11 +850,12 @@ async function submitCombinedRequest() {
   const requestPayload = {
     ...payload,
     extraFields: payload.extraFields || {},
-    processes: payload.processes.map(({processCode, processName, requiresExcel, templateProfile, items}) => ({
+    processes: payload.processes.map(({processCode, processName, requiresExcel, templateProfile, templateIds, items}) => ({
       processCode,
       processName,
       requiresExcel,
       templateProfile,
+      templateIds: Array.isArray(templateIds) ? templateIds : [],
       items,
     })),
   };
@@ -1160,6 +1163,9 @@ async function openRequestGroup(groupId, targetId = null) {
       });
     }
     const detailOverdueDays = requestOverdueDays(group.due_date, group.status);
+    const productDisplay = group.product_name && group.product_code && group.product_name !== group.product_code
+      ? `${group.product_name} (${group.product_code})`
+      : (group.product_name || group.product_code || "-");
     work.innerHTML = `
       ${splitView ? "" : `<button type="button" onclick="listRequestGroups(${J(navigationState.listStatus)})">Back</button>`}
       <h3>${E(group.group_id)} — ${E(group.group_name)}</h3>
@@ -1176,6 +1182,7 @@ async function openRequestGroup(groupId, targetId = null) {
         </div>
       ` : ""}
       <div class="request-meta">
+        <div>Product: <b>${E(productDisplay)}</b></div>
         <div>Operators: <b>${E(group.assigned_operators || group.assigned_operator_name || "-")}</b></div>
         <div>Build: <b>${E(group.build || "-")}</b></div>
         <div>Priority: <b>${E(group.priority || "-")}</b></div>
@@ -1289,8 +1296,18 @@ async function openRequestGroup(groupId, targetId = null) {
                   group.product_code,
                   process.process_code,
                   process.template_profile || "",
-                  process.selected_templates || null
+                  process.selected_templates || null,
+                  process.submissions || null
                 )
+              : ""
+          }
+          ${
+            role === "owner"
+            && process.requires_excel
+            && group.product_code
+            && process.process_code
+            && !["APPROVED", "CANCELLED"].includes(process.status)
+              ? renderProcessTemplateEditor(group, process)
               : ""
           }
           ${
@@ -1489,6 +1506,195 @@ async function saveProcessSpecs(groupId, requestId, panelId, noteId) {
       }
     );
     alert("Specifications updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function renderProcessTemplateEditor(group, process) {
+  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const panelId = `templateEditor-${safeId}`;
+  const listId = `templateEditorList-${safeId}`;
+  const noteId = `templateEditorNote-${safeId}`;
+  const uploadNameId = `templateUploadName-${safeId}`;
+  const uploadFileId = `templateUploadFile-${safeId}`;
+  const selectedIds = Array.isArray(process.selected_templates)
+    ? process.selected_templates.map(item => String(item.id || "").trim()).filter(Boolean)
+    : (process.template_profile ? [String(process.template_profile).trim().toUpperCase()] : []);
+  return `
+    <div class="actions" style="margin-top:8px">
+      <button type="button" onclick="toggleProcessTemplateEditor(${J(group.group_id)}, ${J(process.request_id)}, ${J(group.product_code)}, ${J(process.process_code)}, ${J(selectedIds)})">Manage Templates</button>
+    </div>
+    <div id="${E(panelId)}" class="template-editor-panel hide"
+      data-product-code="${E(group.product_code)}"
+      data-process-code="${E(process.process_code)}"
+      data-process-name="${E(process.process_name)}"
+      data-request-id="${E(process.request_id)}"
+      data-selected-ids="${E(JSON.stringify(selectedIds))}">
+      <h4>Manage Templates — ${E(process.process_name)}</h4>
+      <div id="${E(listId)}" class="template-editor-list"><div class="muted">Loading templates...</div></div>
+      <div class="template-editor-upload">
+        <input id="${E(uploadNameId)}" type="text" maxlength="120" placeholder="Optional template name">
+        <input id="${E(uploadFileId)}" type="file" multiple accept=".xlsx,.xlsm">
+        <button type="button" onclick="uploadAndAttachProcessTemplate(${J(group.group_id)}, ${J(process.request_id)}, ${J(group.product_code)}, ${J(process.process_code)})">Upload &amp; Attach</button>
+      </div>
+      <label class="request-note-label" for="${E(noteId)}">
+        Template Change Reason (optional)
+        <input id="${E(noteId)}" type="text" maxlength="500" placeholder="Optional reason for updating templates">
+      </label>
+      <div class="actions">
+        <button type="button" onclick="toggleProcessSpecEditor(${J(panelId)}, false)">Cancel</button>
+        <button type="button" class="primary" onclick="saveProcessTemplates(${J(group.group_id)}, ${J(process.request_id)})">Save Templates</button>
+      </div>
+    </div>
+  `;
+}
+
+async function toggleProcessTemplateEditor(groupId, requestId, productCode, processCode, selectedIds = []) {
+  const safeId = String(requestId || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const panel = document.getElementById(`templateEditor-${safeId}`);
+  const listEl = document.getElementById(`templateEditorList-${safeId}`);
+  if (!panel || !listEl) return;
+  const opening = panel.classList.contains("hide");
+  panel.classList.toggle("hide");
+  if (!opening) return;
+
+  listEl.innerHTML = '<div class="muted">Loading templates...</div>';
+  try {
+    const data = await fetchJson("/api/admin/process-templates", {cache: "no-store"});
+    const prodKey = String(productCode || "").trim().toLowerCase();
+    const procKey = String(processCode || "").trim().toLowerCase();
+    const selectedSet = new Set((Array.isArray(selectedIds) ? selectedIds : []).map(v => String(v || "").trim()));
+    const uploaded = (Array.isArray(data?.templates) ? data.templates : []).filter(
+      item => String(item.productCode || "").trim().toLowerCase() === prodKey
+        && String(item.processCode || "").trim().toLowerCase() === procKey
+    );
+    const fixedSelected = (Array.isArray(data?.fixedProfiles) ? data.fixedProfiles : []).filter(
+      fp => selectedSet.has(String(fp.code || "").trim()) || selectedSet.has(String(fp.code || "").trim().toUpperCase())
+    );
+
+    const rows = [
+      ...fixedSelected.map(fp => ({
+        id: String(fp.code),
+        label: fp.label || fp.code,
+        fileName: fp.fileName || "",
+        kind: "fixed",
+      })),
+      ...uploaded.map(tpl => ({
+        id: String(tpl.templateId || "LEGACY"),
+        label: tpl.templateName || tpl.fileName || tpl.templateId || "LEGACY",
+        fileName: tpl.fileName || "",
+        kind: "uploaded",
+      })),
+    ];
+
+    if (!rows.length) {
+      listEl.innerHTML = '<div class="muted">No templates uploaded for this process yet. Upload .xlsx / .xlsm below.</div>';
+      return;
+    }
+    listEl.innerHTML = `<div class="combined-template-checkbox-list">${rows.map(item => {
+      const checked = selectedSet.has(item.id) || (item.kind === "fixed" && selectedSet.has(item.id.toUpperCase()));
+      const previewOpts = {
+        productCode,
+        processCode,
+        processName: panel.dataset.processName || processCode,
+        requestId,
+        templateProfile: item.kind === "fixed" ? item.id : "",
+        templateId: item.kind === "uploaded" ? item.id : "",
+      };
+      return `
+        <label class="combined-template-option">
+          <input type="checkbox" class="template-editor-check" value="${E(item.id)}"${checked ? " checked" : ""}>
+          <span>${E(item.label)}${item.fileName && item.fileName !== item.label ? ` <small class="muted">(${E(item.fileName)})</small>` : ""}</span>
+          <button type="button" class="combined-template-mini-preview"
+            onclick="event.stopPropagation();openProcessTemplatePreview(${J(previewOpts)})">Preview</button>
+        </label>
+      `;
+    }).join("")}</div>`;
+  } catch (error) {
+    listEl.innerHTML = `<div class="system-message">${E(error.message || "Unable to load templates.")}</div>`;
+  }
+}
+
+async function uploadAndAttachProcessTemplate(groupId, requestId, productCode, processCode) {
+  if (role !== "owner") return;
+  const safeId = String(requestId || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const fileInput = document.getElementById(`templateUploadFile-${safeId}`);
+  const nameInput = document.getElementById(`templateUploadName-${safeId}`);
+  const noteInput = document.getElementById(`templateEditorNote-${safeId}`);
+  const listEl = document.getElementById(`templateEditorList-${safeId}`);
+  const files = [...(fileInput?.files || [])];
+  if (!files.length) {
+    alert("Choose one or more .xlsx or .xlsm template files to upload.");
+    return;
+  }
+  const formData = new FormData();
+  formData.append("productCode", productCode);
+  formData.append("processCode", processCode);
+  formData.append("multi", "1");
+  if (nameInput?.value.trim()) {
+    formData.append("templateName", nameInput.value.trim());
+  }
+  files.forEach(file => formData.append("files", file));
+  try {
+    const uploadResult = await fetchJson("/api/admin/process-templates", {
+      method: "POST",
+      body: formData,
+    });
+    const newIds = (Array.isArray(uploadResult?.templates) ? uploadResult.templates : [])
+      .map(tpl => String(tpl.templateId || "").trim())
+      .filter(Boolean);
+    const domChecks = listEl ? [...listEl.querySelectorAll(".template-editor-check")] : [];
+    let existingChecked = [];
+    if (domChecks.length) {
+      existingChecked = domChecks.filter(el => el.checked).map(el => String(el.value || "").trim()).filter(Boolean);
+    } else {
+      try {
+        const panel = document.getElementById(`templateEditor-${safeId}`);
+        const initial = JSON.parse(panel?.dataset?.selectedIds || "[]");
+        if (Array.isArray(initial)) existingChecked = initial.map(v => String(v || "").trim()).filter(Boolean);
+      } catch {}
+    }
+    const mergedIds = [...new Set([...existingChecked, ...newIds])];
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/templates`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          templateIds: mergedIds,
+          note: noteInput?.value?.trim() || "",
+        }),
+      }
+    );
+    alert(`${files.length} template(s) uploaded and attached.`);
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function saveProcessTemplates(groupId, requestId) {
+  if (role !== "owner") return;
+  const safeId = String(requestId || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const listEl = document.getElementById(`templateEditorList-${safeId}`);
+  const noteInput = document.getElementById(`templateEditorNote-${safeId}`);
+  if (!listEl) return;
+  const templateIds = [...listEl.querySelectorAll(".template-editor-check:checked")]
+    .map(el => String(el.value || "").trim())
+    .filter(Boolean);
+  const note = noteInput?.value?.trim() || "";
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/templates`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({templateIds, note}),
+      }
+    );
+    alert("Templates updated.");
     await refreshRequestAfterManage(groupId);
   } catch (error) {
     alert(error.message);

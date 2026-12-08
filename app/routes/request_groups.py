@@ -19,6 +19,7 @@ from src.request_metadata_store import (
     load_request_metadata,
     save_group_metadata,
     save_request_metadata,
+    update_request_templates,
 )
 from src.activity import (
     notify_request_participants,
@@ -89,7 +90,12 @@ def _build_selected_templates(
     return descriptors
 
 
-def _load_process_submissions(connection, request_id, active_ids=None):
+def _load_process_submissions(
+    connection,
+    request_id,
+    active_ids=None,
+    submission_templates=None,
+):
     """Fetch active submissions for a process (respecting activeSubmissionIds and Owner gate)."""
     rows = [
         dict(row)
@@ -117,6 +123,10 @@ def _load_process_submissions(connection, request_id, active_ids=None):
         rows = rows[:1]
     if getattr(current_user, "approved_role", None) == "OWNER":
         rows = [row for row in rows if row["status"] == "SUBMITTED"]
+    matches = submission_templates if isinstance(submission_templates, dict) else {}
+    for row in rows:
+        match_info = matches.get(row["submission_id"])
+        row["matched_template"] = dict(match_info) if isinstance(match_info, dict) else None
     return rows
 
 
@@ -475,6 +485,7 @@ def get_request_group(group_id):
                 connection,
                 group_id,
                 active_ids=req_meta.get("activeSubmissionIds"),
+                submission_templates=req_meta.get("submissionTemplates"),
             )
             submission_row = active_subs[0] if active_subs else None
             selected_templates = _build_selected_templates(
@@ -683,6 +694,7 @@ def get_request_group(group_id):
                 connection,
                 process.get("request_id"),
                 active_ids=proc_meta.get("activeSubmissionIds"),
+                submission_templates=proc_meta.get("submissionTemplates"),
             )
             submission_row = active_subs[0] if active_subs else None
             process["selected_templates"] = _build_selected_templates(
@@ -908,6 +920,11 @@ def create_request_group():
             return jsonify({
                 "status": "INVALID_REQUEST",
                 "message": f"Selected templates for process '{code}' must be a list.",
+            }), 400
+        if isinstance(raw_template_ids, list) and len(raw_template_ids) > 20:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"Select at most 20 templates for process '{code}'.",
             }), 400
         selected_template_ids = []
         for raw_tid in (raw_template_ids or []):
@@ -3007,4 +3024,199 @@ def update_request_process_excel_required(group_id, request_id):
         "groupId": group_id,
         "requestId": request_id,
         "requiresExcel": requires_excel,
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/templates"
+)
+@require_role("OWNER")
+def update_request_process_templates(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Request payload must be a JSON object.",
+        }), 400
+    raw_template_ids = payload.get("templateIds")
+    if not isinstance(raw_template_ids, list):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "templateIds must be a list.",
+        }), 400
+    if len(raw_template_ids) > 20:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Select at most 20 templates per process.",
+        }), 400
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 500:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A reason cannot exceed 500 characters.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process request was not found in this Request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Templates cannot be changed after a Request is approved or cancelled.",
+            }), 409
+
+        product_code = (
+            group["product_code"]
+            if group is not None
+            else target_row["product_code"]
+        )
+        process_code = target_row["process_code"]
+        proc_group = resolve_group_for_process(process_code)
+        allowed_profiles = (proc_group.get("rules") or {}).get("templateProfiles") or []
+
+        selected_template_ids = []
+        template_profile = ""
+        for raw_tid in raw_template_ids:
+            tid = str(raw_tid or "").strip()
+            if not tid:
+                continue
+            tid_upper = tid.upper()
+            if get_fixed_template_profile(tid_upper) is not None:
+                if tid_upper not in allowed_profiles:
+                    return jsonify({
+                        "status": "INVALID_REQUEST",
+                        "message": f"Template form '{tid_upper}' is not enabled for process '{process_code}'.",
+                    }), 400
+                if not template_profile:
+                    template_profile = tid_upper
+                if tid_upper not in selected_template_ids:
+                    selected_template_ids.append(tid_upper)
+            else:
+                try:
+                    tpl_meta = load_template_metadata(product_code, process_code, template_id=tid)
+                except ValueError:
+                    tpl_meta = None
+                if tpl_meta is None:
+                    return jsonify({
+                        "status": "INVALID_REQUEST",
+                        "message": f"Selected template '{tid}' does not exist for process '{process_code}'.",
+                    }), 400
+                if tid not in selected_template_ids:
+                    selected_template_ids.append(tid)
+
+        selected_descriptors = _build_selected_templates(
+            product_code,
+            process_code,
+            request_id,
+            template_ids=selected_template_ids,
+            fallback_profile=template_profile,
+        )
+        labels_summary = ", ".join(item["label"] for item in selected_descriptors) or "None"
+        history_note = f"Process templates updated ({len(selected_descriptors)}): {labels_summary}."
+        if note:
+            history_note += f" Reason: {note}"
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                history_note,
+            ),
+        )
+        notify_target = (
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            }
+            if group is not None
+            else dict(target_row)
+        )
+        notify_request_participants(
+            connection,
+            notify_target,
+            "REQUEST_PROCESS_TEMPLATES_UPDATED",
+            "Process templates updated",
+            f"Templates for {target_row['process_name']} in {group_id}: {labels_summary}.",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_TEMPLATES_UPDATED",
+            "REQUEST",
+            request_id,
+            {
+                "groupId": group_id,
+                "templateIds": selected_template_ids,
+                "templateProfile": template_profile,
+                "note": note,
+            },
+            now,
+        )
+        connection.commit()
+
+    update_request_templates(
+        request_id,
+        selected_template_ids,
+        template_profile=template_profile,
+        database_path=database.database_path,
+    )
+    if group is not None:
+        group_meta = load_group_metadata(group_id, database_path=database.database_path)
+        updated_profiles = dict(group_meta.get("processProfiles") or {})
+        if template_profile:
+            updated_profiles[process_code] = template_profile
+        else:
+            updated_profiles.pop(process_code, None)
+        save_group_metadata(
+            group_id,
+            laserscribe=group_meta.get("laserscribe") or "",
+            extra_fields=group_meta.get("extraFields"),
+            process_profiles=updated_profiles,
+            field_labels=group_meta.get("fieldLabels"),
+            database_path=database.database_path,
+        )
+
+    return jsonify({
+        "status": "COMPLETED",
+        "groupId": group_id,
+        "requestId": request_id,
+        "selectedTemplates": selected_descriptors,
     }), 200
