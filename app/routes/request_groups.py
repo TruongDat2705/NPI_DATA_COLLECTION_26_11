@@ -1,6 +1,7 @@
 from datetime import datetime
 import math
 import sqlite3
+from urllib.parse import quote
 from flask import current_app, jsonify, request
 from flask_login import current_user
 import json
@@ -12,6 +13,7 @@ from src.process_group_engine import (
     resolve_group_for_process,
     resolve_rules_for_processes,
 )
+from src.process_template_engine import load_template_metadata
 from src.request_metadata_store import (
     load_group_metadata,
     load_request_metadata,
@@ -34,6 +36,89 @@ from app.routes.requests import (
     request_blueprint,
     request_engine,
 )
+
+def _build_selected_templates(
+    product_code,
+    process_code,
+    request_id,
+    template_ids=None,
+    fallback_profile="",
+):
+    """Build ordered descriptor dicts for all selected templates on a process."""
+    ids = list(template_ids or [])
+    if not ids and fallback_profile:
+        ids = [fallback_profile]
+    if not ids or not product_code or not process_code:
+        return []
+    enc_prod = quote(str(product_code), safe="")
+    enc_proc = quote(str(process_code), safe="")
+    enc_req = quote(str(request_id or ""), safe="")
+    req_suffix = f"requestId={enc_req}&" if enc_req else ""
+    descriptors = []
+    seen = set()
+    for raw_id in ids:
+        tpl_id = str(raw_id or "").strip()
+        if not tpl_id or tpl_id in seen:
+            continue
+        seen.add(tpl_id)
+        fixed = get_fixed_template_profile(tpl_id.upper())
+        if fixed is not None:
+            enc_prof = quote(fixed["code"], safe="")
+            descriptors.append({
+                "id": fixed["code"],
+                "label": fixed["label"],
+                "kind": "fixed",
+                "downloadUrl": f"/api/process-templates/{enc_prod}/{enc_proc}/download?{req_suffix}templateProfile={enc_prof}",
+                "previewUrl": f"/api/process-templates/{enc_prod}/{enc_proc}/preview?{req_suffix}templateProfile={enc_prof}",
+            })
+            continue
+        try:
+            meta = load_template_metadata(product_code, process_code, template_id=tpl_id)
+        except ValueError:
+            meta = None
+        if meta is not None:
+            enc_tid = quote(tpl_id, safe="")
+            descriptors.append({
+                "id": tpl_id,
+                "label": meta.get("templateName") or meta.get("fileName") or tpl_id,
+                "fileName": meta.get("fileName") or "",
+                "kind": "uploaded",
+                "downloadUrl": f"/api/process-templates/{enc_prod}/{enc_proc}/download?{req_suffix}templateId={enc_tid}",
+                "previewUrl": f"/api/process-templates/{enc_prod}/{enc_proc}/preview?{req_suffix}templateId={enc_tid}",
+            })
+    return descriptors
+
+
+def _load_process_submissions(connection, request_id, active_ids=None):
+    """Fetch active submissions for a process (respecting activeSubmissionIds and Owner gate)."""
+    rows = [
+        dict(row)
+        for row in connection.execute(
+            """
+            SELECT submission_id, status, version, original_name,
+                   uploaded_by, uploaded_at
+            FROM submissions
+            WHERE request_id=? AND status != 'REMOVED'
+            ORDER BY version DESC
+            """,
+            (request_id,),
+        ).fetchall()
+    ]
+    if active_ids is not None:
+        id_set = set(active_ids)
+        filtered = [row for row in rows if row["submission_id"] in id_set]
+        if filtered:
+            rows = filtered
+        elif not active_ids:
+            rows = []
+        else:
+            rows = rows[:1]
+    else:
+        rows = rows[:1]
+    if getattr(current_user, "approved_role", None) == "OWNER":
+        rows = [row for row in rows if row["status"] == "SUBMITTED"]
+    return rows
+
 
 _LIST_GROUPS_SQL = """
     SELECT g.*,
@@ -244,6 +329,7 @@ def list_request_groups():
             )
             item["laserscribe"] = group_meta["laserscribe"]
             item["extra_fields"] = group_meta["extraFields"]
+            item["extra_field_labels"] = group_meta["fieldLabels"]
             item["assigned_operators"] = item.pop("assigned_operators") or item.get(
                 "assigned_operator_name", ""
             )
@@ -311,6 +397,8 @@ def list_request_groups():
                 "build": request_data["build"],
                 "priority": request_data["priority"],
                 "laserscribe": req_meta["laserscribe"],
+                "extra_fields": req_meta["extraFields"],
+                "extra_field_labels": req_meta["fieldLabels"],
                 "status": request_data["status"],
                 "created_by": request_data.get("created_by"),
                 "assigned_operator_name": request_data["assigned_operator_name"],
@@ -383,17 +471,19 @@ def get_request_group(group_id):
                 database_path=database.database_path,
             )
             profile_meta = get_fixed_template_profile(req_meta["templateProfile"])
-            submission_row = connection.execute(
-                """
-                SELECT submission_id, status, version, original_name,
-                       uploaded_by, uploaded_at
-                FROM submissions
-                WHERE request_id=?
-                ORDER BY version DESC
-                LIMIT 1
-                """,
-                (group_id,),
-            ).fetchone()
+            active_subs = _load_process_submissions(
+                connection,
+                group_id,
+                active_ids=req_meta.get("activeSubmissionIds"),
+            )
+            submission_row = active_subs[0] if active_subs else None
+            selected_templates = _build_selected_templates(
+                request_data["product_code"],
+                request_data["process_code"],
+                request_data["request_id"],
+                template_ids=req_meta.get("templateIds"),
+                fallback_profile=req_meta["templateProfile"],
+            )
             result = {
                 "group_id": request_data["request_id"],
                 "group_name": request_data["process_name"],
@@ -406,6 +496,8 @@ def get_request_group(group_id):
                 "build": request_data["build"],
                 "priority": request_data["priority"],
                 "laserscribe": req_meta["laserscribe"],
+                "extra_fields": req_meta["extraFields"],
+                "extra_field_labels": req_meta["fieldLabels"],
                 "status": request_data["status"],
                 "created_by": request_data["created_by"],
                 "assigned_operator_name": request_data["assigned_operator_name"],
@@ -436,7 +528,9 @@ def get_request_group(group_id):
                     "template_profile_label": (
                         profile_meta["label"] if profile_meta else ""
                     ),
+                    "selected_templates": selected_templates,
                     "status": request_data["status"],
+                    "submissions": active_subs,
                     "submission_id": (
                         submission_row["submission_id"]
                         if submission_row else None
@@ -503,6 +597,7 @@ def get_request_group(group_id):
         )
         result["laserscribe"] = group_meta["laserscribe"]
         result["extra_fields"] = group_meta["extraFields"]
+        result["extra_field_labels"] = group_meta["fieldLabels"]
         operator_rows = connection.execute(
             """
             SELECT operator_user_id, operator_name
@@ -584,17 +679,20 @@ def get_request_group(group_id):
                 result["review_note"] = request_row["review_note"]
                 result["reviewed_by"] = request_row["reviewed_by"]
                 result["reviewed_at"] = request_row["reviewed_at"]
-            submission_row = connection.execute(
-                """
-                SELECT submission_id, status, version, original_name,
-                       uploaded_by, uploaded_at
-                FROM submissions
-                WHERE request_id=?
-                ORDER BY version DESC
-                LIMIT 1
-                """,
-                (process.get("request_id"),),
-            ).fetchone()
+            active_subs = _load_process_submissions(
+                connection,
+                process.get("request_id"),
+                active_ids=proc_meta.get("activeSubmissionIds"),
+            )
+            submission_row = active_subs[0] if active_subs else None
+            process["selected_templates"] = _build_selected_templates(
+                result.get("product_code"),
+                process.get("process_code"),
+                process.get("request_id"),
+                template_ids=proc_meta.get("templateIds"),
+                fallback_profile=process["template_profile"],
+            )
+            process["submissions"] = active_subs
             process["submission_id"] = (
                 submission_row["submission_id"]
                 if submission_row else None
@@ -802,10 +900,45 @@ def create_request_group():
                 "status": "INVALID_REQUEST",
                 "message": "Each selected process needs a valid Process Code.",
             }), 400
+        proc_group = resolve_group_for_process(code)
+        allowed_profiles = (proc_group.get("rules") or {}).get("templateProfiles") or []
         template_profile = str(process.get("templateProfile") or "").strip().upper()
+        raw_template_ids = process.get("templateIds")
+        if raw_template_ids is not None and not isinstance(raw_template_ids, list):
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"Selected templates for process '{code}' must be a list.",
+            }), 400
+        selected_template_ids = []
+        for raw_tid in (raw_template_ids or []):
+            tid = str(raw_tid or "").strip()
+            if not tid:
+                continue
+            tid_upper = tid.upper()
+            if get_fixed_template_profile(tid_upper) is not None:
+                if tid_upper not in allowed_profiles:
+                    return jsonify({
+                        "status": "INVALID_REQUEST",
+                        "message": f"Template form '{tid_upper}' is not enabled for process '{code}'.",
+                    }), 400
+                if not template_profile:
+                    template_profile = tid_upper
+                if tid_upper not in selected_template_ids:
+                    selected_template_ids.append(tid_upper)
+            else:
+                try:
+                    product_code = str(payload.get("productCode") or "").strip()
+                    tpl_meta = load_template_metadata(product_code, code, template_id=tid)
+                except ValueError:
+                    tpl_meta = None
+                if tpl_meta is None:
+                    return jsonify({
+                        "status": "INVALID_REQUEST",
+                        "message": f"Selected template '{tid}' does not exist for process '{code}'.",
+                    }), 400
+                if tid not in selected_template_ids:
+                    selected_template_ids.append(tid)
         if template_profile:
-            proc_group = resolve_group_for_process(code)
-            allowed_profiles = (proc_group.get("rules") or {}).get("templateProfiles") or []
             if (
                 template_profile not in allowed_profiles
                 or get_fixed_template_profile(template_profile) is None
@@ -816,6 +949,8 @@ def create_request_group():
                         f"Template form '{template_profile}' is not enabled for process '{code}'."
                     ),
                 }), 400
+            if template_profile not in selected_template_ids:
+                selected_template_ids.insert(0, template_profile)
         clean_processes.append({
             "order": order,
             "code": code,
@@ -823,6 +958,7 @@ def create_request_group():
             "items": clean_items,
             "requires_excel": requires_excel,
             "template_profile": template_profile,
+            "template_ids": selected_template_ids,
         })
     if len({process["code"].casefold() for process in clean_processes}) != len(clean_processes):
         return jsonify({
@@ -836,7 +972,38 @@ def create_request_group():
         if "laserscribe" in (combined_rules.get("extraRequestFields") or [])
         else ""
     )
-    extra_fields = {"laserscribe": laserscribe} if laserscribe else None
+    raw_extra_fields = payload.get("extraFields")
+    if raw_extra_fields is not None and not isinstance(raw_extra_fields, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Extra request fields must be an object.",
+        }), 400
+    extra_fields = {}
+    field_labels = {}
+    if laserscribe:
+        extra_fields["laserscribe"] = laserscribe
+        field_labels["laserscribe"] = "Laserscribe"
+    custom_defs = combined_rules.get("customFields") or []
+    incoming_extra = raw_extra_fields if isinstance(raw_extra_fields, dict) else {}
+    for field_def in custom_defs:
+        field_code = field_def["code"]
+        field_label = field_def["label"]
+        val = str(incoming_extra.get(field_code) or "").strip()
+        if len(val) > 200:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"'{field_label}' cannot exceed 200 characters.",
+            }), 400
+        if field_def.get("required") and not val:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"Required field: {field_label}.",
+            }), 400
+        if val:
+            extra_fields[field_code] = val
+            field_labels[field_code] = field_label
+    extra_fields = extra_fields or None
+    field_labels = field_labels or None
     group_id = (
         "REQ-"
         + utc_now_text()[:10].replace("-", "")
@@ -1026,6 +1193,7 @@ def create_request_group():
             for process in clean_processes
             if process.get("template_profile")
         },
+        field_labels=field_labels,
         database_path=database.database_path,
     )
     for process, child_request in zip(clean_processes, child_requests):
@@ -1034,6 +1202,8 @@ def create_request_group():
             laserscribe=laserscribe,
             extra_fields=extra_fields,
             template_profile=process.get("template_profile") or "",
+            template_ids=process.get("template_ids") or [],
+            field_labels=field_labels,
             database_path=database.database_path,
         )
     return jsonify({
@@ -2687,4 +2857,154 @@ def update_request_process_specs(group_id, request_id):
         "groupId": group_id,
         "requestId": request_id,
         "updatedCount": len(diff_notes),
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/excel-required"
+)
+@require_role("OWNER")
+def update_request_process_excel_required(group_id, request_id):
+    payload = request.get_json(silent=True) or {}
+    requires_excel = payload.get("requiresExcel")
+    if type(requires_excel) is not bool:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "requiresExcel must be true or false.",
+        }), 400
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 500:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A reason cannot exceed 500 characters.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+        if group is None:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Excel file requirement can only be changed on grouped requests.",
+            }), 409
+
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process request was not found in this Request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Excel file requirement cannot be changed after a Request is approved or cancelled.",
+            }), 409
+
+        gp_row = connection.execute(
+            """
+            SELECT id, requires_excel
+            FROM request_group_processes
+            WHERE group_id=? AND request_id=?
+            """,
+            (group_id, request_id),
+        ).fetchone()
+        if gp_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process record was not found in this Request.",
+            }), 404
+        if bool(gp_row["requires_excel"]) == requires_excel:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Excel file requirement is already set to that value.",
+            }), 409
+
+        if target_row["status"] == "PENDING_REVIEW" and requires_excel is True:
+            submitted_workbook = connection.execute(
+                """
+                SELECT 1
+                FROM submissions
+                WHERE request_id=? AND status='SUBMITTED'
+                LIMIT 1
+                """,
+                (request_id,),
+            ).fetchone()
+            if submitted_workbook is None:
+                return jsonify({
+                    "status": "CONFLICT",
+                    "message": "Reject the request first before requiring an Excel file on a submitted process with no workbook.",
+                }), 409
+
+        connection.execute(
+            "UPDATE request_group_processes SET requires_excel=? WHERE id=?",
+            (int(requires_excel), gp_row["id"]),
+        )
+        old_label = "Required" if gp_row["requires_excel"] else "Not required"
+        new_label = "Required" if requires_excel else "Not required"
+        history_note = f"Excel file requirement updated: {old_label} → {new_label}."
+        if note:
+            history_note += f" Reason: {note}"
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                history_note,
+            ),
+        )
+        notify_request_participants(
+            connection,
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            },
+            "REQUEST_PROCESS_EXCEL_REQUIRED_UPDATED",
+            "Excel file requirement updated",
+            f"Excel file requirement for {target_row['process_name']} in {group_id} is now {new_label}.",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_EXCEL_REQUIRED_UPDATED",
+            "REQUEST",
+            request_id,
+            {"groupId": group_id, "requiresExcel": requires_excel, "note": note},
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "groupId": group_id,
+        "requestId": request_id,
+        "requiresExcel": requires_excel,
     }), 200

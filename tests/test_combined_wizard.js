@@ -17,6 +17,26 @@ test("wizard step 2 (Request details) requires assigned operators and a valid bu
   assert.match(context.combinedWizardError(2, {assignedOperatorUserIds: [], build: "", priority: ""}), /operator/i);
   assert.match(context.combinedWizardError(2, {assignedOperatorUserIds: [8], build: "", priority: "High"}), /build/i);
   assert.equal(context.combinedWizardError(2, {assignedOperatorUserIds: [8], build: "Qual", priority: "High"}), "");
+  assert.match(
+    context.combinedWizardError(2, {
+      assignedOperatorUserIds: [8],
+      build: "Qual",
+      priority: "High",
+      customFieldDefs: [{code: "wafer_id", label: "Wafer ID", required: true}],
+      extraFields: {},
+    }),
+    /Wafer ID/,
+  );
+  assert.equal(
+    context.combinedWizardError(2, {
+      assignedOperatorUserIds: [8],
+      build: "Qual",
+      priority: "High",
+      customFieldDefs: [{code: "wafer_id", label: "Wafer ID", required: true}],
+      extraFields: {wafer_id: "W-12"},
+    }),
+    "",
+  );
 });
 test("final confirmation does not bypass either validation stage", () => {
   assert.match(context.combinedWizardError(3, {assignedOperatorUserIds: [], processes: []}), /process/i);

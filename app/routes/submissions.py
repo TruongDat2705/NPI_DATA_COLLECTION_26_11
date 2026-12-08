@@ -26,17 +26,67 @@ from src.activity import (
     record_audit,
     utc_now_text,
 )
-from src.excel_safety import safe_load_workbook, validate_ooxml_archive
+from src.excel_safety import safe_load_workbook
 from src.submission_engine import (
+    ALLOWED_SUBMISSION_EXTENSIONS,
+    INLINE_PREVIEW_MIME_TYPES,
     SubmissionEngine,
+    is_excel_submission_extension,
     legacy_submission_tail,
+    validate_submission_file,
 )
 from src.chipping_form_parser import (
     detect_chipping_worksheet,
     parse_chipping_workbook,
 )
 from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
-from src.request_metadata_store import load_request_metadata
+from src.request_metadata_store import (
+    load_request_metadata,
+    update_request_active_submissions,
+)
+
+
+def _db_path_or_none():
+    return getattr(database, "database_path", None)
+
+
+def _active_submissions_for_request(connection, request_id, role="OPERATOR"):
+    """Resolve active submission rows for a request (supports multi-file activeSubmissionIds)."""
+    db_path = _db_path_or_none()
+    meta = load_request_metadata(request_id, database_path=db_path) if db_path else {}
+    active_ids = meta.get("activeSubmissionIds")
+    try:
+        all_rows = [
+            dict(row)
+            for row in connection.execute(
+                """
+                SELECT submission_id, request_id, version, original_name,
+                       stored_path, uploaded_by, uploaded_at, submitted_at, status
+                FROM submissions
+                WHERE request_id = ? AND status != 'REMOVED'
+                ORDER BY version DESC
+                """,
+                (request_id,),
+            ).fetchall()
+        ]
+    except Exception:
+        return []
+    if not all_rows:
+        return []
+    if active_ids is not None:
+        id_set = set(active_ids)
+        filtered = [row for row in all_rows if row["submission_id"] in id_set]
+        if filtered:
+            all_rows = filtered
+        elif not active_ids:
+            all_rows = []
+        else:
+            all_rows = all_rows[:1]
+    else:
+        all_rows = all_rows[:1]
+    if role == "OWNER":
+        all_rows = [row for row in all_rows if row["status"] == "SUBMITTED"]
+    return all_rows
 
 
 PROJECT_ROOT = get_application_root()
@@ -163,8 +213,13 @@ def analyze_submission(submission_id):
     if stored_file is None or not stored_file.is_file():
         return jsonify({
             "status": "FILE_NOT_FOUND",
-            "message": "The Excel submission file was not found on the server.",
+            "message": "The submission file was not found on the server.",
         }), 404
+    if not is_excel_submission_extension(stored_file.suffix):
+        return jsonify({
+            "status": "ANALYSIS_UNSUPPORTED",
+            "message": "Data analysis is only supported for Excel (.xlsx, .xlsm) files.",
+        }), 400
     try:
         workbook = safe_load_workbook(
             stored_file,
@@ -495,102 +550,139 @@ def upload_submission(request_id):
             "message": "A file can only be uploaded before the request is submitted for review.",
         }), 409
 
-    uploaded_file = request.files.get(
-        "file"
-    )
-
-    if uploaded_file is None:
+    uploaded_files = [
+        f for f in (request.files.getlist("files") or request.files.getlist("file"))
+        if f is not None and (f.filename or "").strip()
+    ]
+    if not uploaded_files:
+        raw_single = request.files.get("file") or (
+            request.files.getlist("files")[0] if request.files.getlist("files") else None
+        )
+        if raw_single is not None and not (raw_single.filename or "").strip():
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "The uploaded file does not have a valid filename.",
+            }), 400
         return jsonify({
             "status": "INVALID_REQUEST",
-            "message": (
-                "An Excel file is required."
-            ),
+            "message": "A file is required.",
         }), 400
 
-    original_file_name = (
-        uploaded_file.filename or ""
-    ).strip()
+    maximum_file_size = 50 * 1024 * 1024
+    prepared_uploads = []
+    for uploaded_file in uploaded_files:
+        original_file_name = (uploaded_file.filename or "").strip()
+        if not original_file_name:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "The uploaded file does not have a valid filename.",
+            }), 400
+        file_extension = Path(original_file_name).suffix.lower()
+        if file_extension not in ALLOWED_SUBMISSION_EXTENSIONS:
+            return jsonify({
+                "status": "INVALID_FILE_TYPE",
+                "message": (
+                    "Unsupported file type. Allowed formats: .xlsx, .xlsm, .xls, "
+                    ".csv, .txt, .pdf, .png, .jpg, .jpeg, .gif, .webp, .bmp, "
+                    ".doc, .docx, .ppt, .pptx."
+                ),
+            }), 400
+        file_bytes = uploaded_file.read()
+        if not file_bytes:
+            return jsonify({
+                "status": "EMPTY_FILE",
+                "message": "The uploaded file is empty.",
+            }), 400
+        if len(file_bytes) > maximum_file_size:
+            return jsonify({
+                "status": "FILE_TOO_LARGE",
+                "message": "The uploaded file exceeds the 50 MB limit.",
+            }), 413
+        try:
+            validate_submission_file(original_file_name, file_bytes)
+        except ValueError as error:
+            return jsonify({
+                "status": "INVALID_FILE_TYPE",
+                "message": str(error),
+            }), 400
+        prepared_uploads.append((original_file_name, file_bytes))
 
-    if not original_file_name:
-        return jsonify({
-            "status": "INVALID_REQUEST",
-            "message": (
-                "The uploaded file does not "
-                "have a valid filename."
-            ),
-        }), 400
-
-    file_extension = (
-        Path(original_file_name)
-        .suffix
-        .lower()
-    )
-
-    if file_extension not in (
-        ".xlsx",
-        ".xlsm",
-    ):
-        return jsonify({
-            "status": "INVALID_FILE_TYPE",
-            "message": (
-                "Only .xlsx and .xlsm "
-                "files are supported."
-            ),
-        }), 400
-
-    file_bytes = uploaded_file.read()
-
-    if not file_bytes:
-        return jsonify({
-            "status": "EMPTY_FILE",
-            "message": (
-                "The uploaded file is empty."
-            ),
-        }), 400
-
-    maximum_file_size = (
-        50 * 1024 * 1024
-    )
-
-    if len(file_bytes) > maximum_file_size:
-        return jsonify({
-            "status": "FILE_TOO_LARGE",
-            "message": (
-                "The uploaded file exceeds "
-                "the 50 MB limit."
-            ),
-        }), 413
-
+    replace_submission_id = request.form.get("replaceSubmissionId", "").strip()
+    uploaded_results = []
     try:
-        validate_ooxml_archive(
-            file_bytes,
-            allow_macros=(file_extension == ".xlsm"),
-        )
-    except ValueError as error:
-        return jsonify({
-            "status": "INVALID_FILE_TYPE",
-            "message": str(error),
-        }), 400
-
-    try:
-        result = submission_engine.upload(
-            request_id,
-            original_file_name,
-            file_bytes,
-            current_user.display_name,
-        )
+        for original_file_name, file_bytes in prepared_uploads:
+            uploaded_results.append(
+                submission_engine.upload(
+                    request_id,
+                    original_file_name,
+                    file_bytes,
+                    current_user.display_name,
+                )
+            )
     except ValueError as error:
         return jsonify({
             "status": "UPLOAD_NOT_ALLOWED",
             "message": str(error),
         }), 409
 
+    result = dict(uploaded_results[-1])
+    result.setdefault("fileName", prepared_uploads[-1][0])
+    db_path = _db_path_or_none()
     now = utc_now_text()
+    active_submissions = []
     with database.connect() as connection:
         request_row = connection.execute(
             "SELECT * FROM requests WHERE request_id = ?",
             (request_id,),
         ).fetchone()
+        if db_path is not None:
+            meta = load_request_metadata(request_id, database_path=db_path)
+            existing_ids = list(meta.get("activeSubmissionIds") or [])
+            if meta.get("activeSubmissionIds") is None:
+                try:
+                    prev_rows = connection.execute(
+                        """
+                        SELECT submission_id, status
+                        FROM submissions
+                        WHERE request_id = ? AND status = 'UPLOADED'
+                        ORDER BY version DESC
+                        """,
+                        (request_id,),
+                    ).fetchall()
+                    new_id_set = {item["submissionId"] for item in uploaded_results}
+                    for prev in prev_rows:
+                        if prev["submission_id"] not in new_id_set and prev["submission_id"] != replace_submission_id:
+                            existing_ids.append(prev["submission_id"])
+                            break
+                except Exception:
+                    pass
+            if replace_submission_id:
+                existing_ids = [sid for sid in existing_ids if sid != replace_submission_id]
+            new_ids = [item["submissionId"] for item in uploaded_results]
+            merged_ids = [sid for sid in existing_ids if sid not in new_ids] + new_ids
+            try:
+                uploaded_in_db = {
+                    row["submission_id"]
+                    for row in connection.execute(
+                        "SELECT submission_id FROM submissions WHERE request_id = ? AND status = 'UPLOADED'",
+                        (request_id,),
+                    ).fetchall()
+                }
+                if uploaded_in_db:
+                    merged_ids = [sid for sid in merged_ids if sid in uploaded_in_db]
+            except Exception:
+                pass
+            update_request_active_submissions(
+                request_id,
+                merged_ids,
+                database_path=db_path,
+            )
+            active_submissions = _active_submissions_for_request(
+                connection,
+                request_id,
+                role=current_user.approved_role,
+            )
+
         record_audit(
             connection,
             current_user.user_id,
@@ -599,7 +691,8 @@ def upload_submission(request_id):
             request_id,
             {
                 "submissionId": result["submissionId"],
-                "fileName": original_file_name,
+                "submissionIds": [item["submissionId"] for item in uploaded_results],
+                "fileName": result.get("fileName") or prepared_uploads[-1][0],
             },
             now,
         )
@@ -616,15 +709,18 @@ def upload_submission(request_id):
                 (group_id, current_user.user_id),
             ).fetchone()
             if co_operator is not None:
+                names_summary = ", ".join(
+                    item.get("fileName") or item["submissionId"]
+                    for item in uploaded_results[:3]
+                )
                 notify_request_participants(
                     connection,
                     {**request_dict, "request_id": group_id},
                     "SUBMISSION_UPLOADED",
-                    "New Excel file uploaded",
+                    "New submission file uploaded",
                     (
-                        f"{current_user.display_name} uploaded {original_file_name} "
-                        f"(v{result.get('version', 1)}) for "
-                        f"{request_dict.get('process_name') or request_id}."
+                        f"{current_user.display_name} uploaded {names_summary} "
+                        f"for {request_dict.get('process_name') or request_id}."
                     ),
                     exclude_user_id=current_user.user_id,
                     include_owner=False,
@@ -633,7 +729,73 @@ def upload_submission(request_id):
                 )
         connection.commit()
 
+    result["uploaded"] = uploaded_results
+    result["activeSubmissions"] = active_submissions
     return jsonify(result), 201
+
+
+@submission_blueprint.delete("/api/submissions/<string:submission_id>")
+@require_role("OPERATOR", "ADMIN")
+def delete_uploaded_submission(submission_id):
+    """Remove a pending uploaded submission before the request is submitted."""
+    submission = submission_engine.get(submission_id)
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+    try:
+        removed = submission_engine.remove_uploaded_submission(
+            submission_id,
+            current_user.display_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "DELETE_NOT_ALLOWED",
+            "message": str(error),
+        }), 409
+    if removed is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    request_id = removed["request_id"]
+    db_path = _db_path_or_none()
+    now = utc_now_text()
+    active_submissions = []
+    with database.connect() as connection:
+        if db_path is not None:
+            meta = load_request_metadata(request_id, database_path=db_path)
+            existing_ids = list(meta.get("activeSubmissionIds") or [])
+            remaining_ids = [sid for sid in existing_ids if sid != submission_id]
+            update_request_active_submissions(
+                request_id,
+                remaining_ids,
+                database_path=db_path,
+            )
+            active_submissions = _active_submissions_for_request(
+                connection,
+                request_id,
+                role=current_user.approved_role,
+            )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "SUBMISSION_REMOVED",
+            "REQUEST",
+            request_id,
+            {"submissionId": submission_id, "fileName": removed.get("original_name")},
+            now,
+        )
+        connection.commit()
+    return jsonify({
+        "status": "COMPLETED",
+        "removedSubmissionId": submission_id,
+        "activeSubmissions": active_submissions,
+    }), 200
 @submission_blueprint.post(
     "/api/submissions/"
     "<string:submission_id>/submit"
@@ -672,10 +834,28 @@ def submit_submission(
         }), 409
 
     try:
-        result = submission_engine.submit(
-            submission_id,
+        with database.connect() as connection:
+            active_rows = _active_submissions_for_request(
+                connection,
+                submission["request_id"],
+                role=current_user.approved_role,
+            )
+            submit_ids = [
+                row["submission_id"]
+                for row in active_rows
+                if row["status"] == "UPLOADED"
+            ]
+            if submission_id not in submit_ids:
+                submit_ids = [submission_id]
+                allowed_map = None
+            else:
+                allowed_map = {submission["request_id"]: set(submit_ids)}
+        result_list = submission_engine.submit_many(
+            submit_ids,
             current_user.display_name,
+            allowed_submission_ids_by_request=allowed_map,
         )
+        result = result_list[0] if result_list else None
     except ValueError as error:
         return jsonify({
             "status": "SUBMIT_NOT_ALLOWED",
@@ -780,19 +960,24 @@ def submit_request_group(group_id):
             process for process in open_processes if process["requires_excel"]
         ]
         submission_rows = []
+        allowed_map = {}
+        latest_by_request = {}
+        active_by_request = {}
         for process in excel_open_processes:
-            submission = connection.execute(
-                """
-                SELECT submission_id, request_id, status
-                FROM submissions
-                WHERE request_id=?
-                ORDER BY version DESC
-                LIMIT 1
-                """,
-                (process["request_id"],),
-            ).fetchone()
-            if submission is not None and submission["status"] == "UPLOADED":
-                submission_rows.append(submission)
+            req_id = process["request_id"]
+            active_rows = _active_submissions_for_request(
+                connection,
+                req_id,
+                role=current_user.approved_role,
+            )
+            uploaded_active = [
+                row for row in active_rows if row["status"] == "UPLOADED"
+            ]
+            if uploaded_active:
+                submission_rows.extend(uploaded_active)
+                allowed_map[req_id] = {row["submission_id"] for row in uploaded_active}
+                latest_by_request[req_id] = uploaded_active[0]["submission_id"]
+                active_by_request[req_id] = sorted(row["submission_id"] for row in uploaded_active)
         if excel_open_processes and not submission_rows:
             return jsonify({
                 "status": "FILES_REQUIRED",
@@ -806,12 +991,22 @@ def submit_request_group(group_id):
                     "status": "INVALID_REQUEST",
                     "message": "Expected submission map must be an object.",
                 }), 400
-            expected_ids = {str(k): str(v) for k, v in raw_expected.items() if v}
-            actual_ids = {
-                str(submission["request_id"]): str(submission["submission_id"])
-                for submission in submission_rows
-            }
-            if expected_ids != actual_ids:
+            mismatch = False
+            expected_req_keys = {str(k) for k, v in raw_expected.items() if v}
+            if expected_req_keys != set(latest_by_request.keys()):
+                mismatch = True
+            else:
+                for req_id, expected_val in raw_expected.items():
+                    if not expected_val:
+                        continue
+                    if isinstance(expected_val, list):
+                        if sorted(str(x) for x in expected_val if x) != active_by_request.get(str(req_id), []):
+                            mismatch = True
+                            break
+                    elif str(expected_val) != latest_by_request.get(str(req_id)):
+                        mismatch = True
+                        break
+            if mismatch:
                 return jsonify({
                     "status": "STALE_SUBMISSIONS",
                     "message": (
@@ -827,6 +1022,7 @@ def submit_request_group(group_id):
                     [submission["submission_id"] for submission in submission_rows],
                     current_user.display_name,
                     connection=connection,
+                    allowed_submission_ids_by_request=allowed_map,
                 )
             except ValueError as error:
                 connection.rollback()
@@ -1012,7 +1208,7 @@ def preview_submission(
         return jsonify({
             "status": "FILE_NOT_FOUND",
             "message": (
-                "The Excel submission file "
+                "The submission file "
                 "was not found on the server."
             ),
         }), 404
@@ -1024,7 +1220,7 @@ def preview_submission(
         return jsonify({
             "status": "PREVIEW_FAILED",
             "message": (
-                "Unable to preview the Excel workbook."
+                "Unable to preview the submission file."
             ),
         }), 422
 
@@ -1033,11 +1229,60 @@ def preview_submission(
             "status": "PREVIEW_FAILED",
             "message": (
                 "Unable to generate "
-                "the Excel preview."
+                "the file preview."
             ),
         }), 422
 
     return jsonify(result), 200
+
+
+@submission_blueprint.get(
+    "/api/submissions/<string:submission_id>/preview/file"
+)
+@require_role("OWNER", "OPERATOR", "ADMIN")
+def preview_submission_file(submission_id):
+    """Serve allowlisted image and PDF submissions inline with restrictive CSP."""
+    submission = submission_engine.get(submission_id)
+    if submission is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    _, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+
+    file_path = resolve_submission_file(submission)
+    if file_path is None or not file_path.is_file():
+        return jsonify({
+            "status": "FILE_NOT_FOUND",
+            "message": "The submission file was not found on the server.",
+        }), 404
+
+    ext = file_path.suffix.lower()
+    mime_type = INLINE_PREVIEW_MIME_TYPES.get(ext)
+    if not mime_type:
+        return jsonify({
+            "status": "UNSUPPORTED_PREVIEW",
+            "message": "Inline file preview is only supported for images and PDF files.",
+        }), 415
+
+    response = send_file(
+        file_path,
+        mimetype=mime_type,
+        as_attachment=False,
+        download_name=get_original_file_name(submission, file_path),
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if ext == ".pdf":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+        )
+    else:
+        response.headers["Content-Security-Policy"] = "sandbox"
+    return response
 
 
 @submission_blueprint.get(
@@ -1191,7 +1436,7 @@ def get_original_file_name(
                 file_path.name,
             )
 
-    return sanitize_download_name(file_path.name, "submission.xlsx")
+    return sanitize_download_name(file_path.name, "submission")
 
 
 @submission_blueprint.get(

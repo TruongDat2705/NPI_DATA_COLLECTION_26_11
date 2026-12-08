@@ -1132,12 +1132,16 @@ function renderProcessTemplates(templates) {
   applyProcessTemplateFilter(false);
 }
 
-function processTemplateApiUrl(product, process) {
-  return `/api/admin/process-templates/${encodeURIComponent(product || "")}/${encodeURIComponent(process || "")}`;
+function processTemplateApiUrl(product, process, templateId = "") {
+  const base = `/api/admin/process-templates/${encodeURIComponent(product || "")}/${encodeURIComponent(process || "")}`;
+  const tid = String(templateId || "").trim();
+  return tid && tid !== "LEGACY" ? `${base}/${encodeURIComponent(tid)}` : base;
 }
 
-function processTemplateDownloadUrl(product, process) {
-  return `/api/process-templates/${encodeURIComponent(product || "")}/${encodeURIComponent(process || "")}/download`;
+function processTemplateDownloadUrl(product, process, templateId = "") {
+  const base = `/api/process-templates/${encodeURIComponent(product || "")}/${encodeURIComponent(process || "")}/download`;
+  const tid = String(templateId || "").trim();
+  return tid && tid !== "LEGACY" ? `${base}?templateId=${encodeURIComponent(tid)}` : base;
 }
 
 function applyProcessTemplateFilter(resetScroll = false) {
@@ -1156,39 +1160,59 @@ function applyProcessTemplateFilter(resetScroll = false) {
   } else if (!filtered.length) {
     out.innerHTML = '<div class="empty">No process templates match your search.</div>';
   } else {
-    out.innerHTML = filtered.map(item => `<article class="card process-template-card">
+    out.innerHTML = filtered.map(item => {
+      const tid = String(item.templateId || "LEGACY");
+      const sum = item.inspection?.summary;
+      const summaryLine = sum
+        ? `<div class="muted">Meta: ${Number(sum.metadataCount || 0)} · Data tables: ${Number(sum.dataTableCount || 0)} · Formula tables: ${Number(sum.formulaTableCount || 0)} · X:${Number(sum.xColumnCount || 0)} Y:${Number(sum.yColumnCount || 0)}</div>`
+        : "";
+      return `<article class="card process-template-card">
       <div class="process-template-card-top">
         <div>
-          <b>${E(item.productCode)} / ${E(item.processCode)}</b>
+          <b>${E(item.productCode)} / ${E(item.processCode)} — ${E(item.templateName || item.fileName)}</b>
           <div class="muted">${E(item.fileName)} · ${E(item.uploadedBy || "")}</div>
+          ${summaryLine}
           <div>${(item.sheets || []).map(sheet => `<span class="badge">${E(sheet.name)}</span>`).join(" ")}</div>
         </div>
         <div class="process-template-card-actions">
-          <button type="button" onclick="previewStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)})">Preview</button>
-          <button type="button" onclick="downloadStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)})">Download</button>
-          <button class="danger" type="button" onclick="deleteStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)}, this)">Delete</button>
+          <button type="button" onclick="inspectStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)}, ${J(tid)})">Inspect / Edit</button>
+          <button type="button" onclick="previewStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)}, ${J(tid)})">Preview</button>
+          <button type="button" onclick="downloadStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)}, ${J(tid)})">Download</button>
+          <button class="danger" type="button" onclick="deleteStoredProcessTemplate(${J(item.productCode)}, ${J(item.processCode)}, this, ${J(tid)})">Delete</button>
         </div>
       </div>
-    </article>`).join("");
+    </article>`;
+    }).join("");
   }
   if (resetScroll) out.scrollTop = 0;
   updateScrollListHeight(out);
 }
 
-function previewStoredProcessTemplate(product, process) {
+function inspectStoredProcessTemplate(product, process, templateId = "LEGACY") {
+  if (typeof openTemplateInspectionDialog !== "function") return;
+  openTemplateInspectionDialog({
+    productCode: product,
+    processCode: process,
+    templateId,
+    onSaved: () => loadProcessTemplates(),
+  });
+}
+
+function previewStoredProcessTemplate(product, process, templateId = "") {
   if (typeof openProcessTemplatePreview !== "function") return;
   openProcessTemplatePreview({
     productCode: product,
     processCode: process,
-    downloadUrl: processTemplateDownloadUrl(product, process),
+    templateId,
+    downloadUrl: processTemplateDownloadUrl(product, process, templateId),
   });
 }
 
-function downloadStoredProcessTemplate(product, process) {
-  location.href = processTemplateDownloadUrl(product, process);
+function downloadStoredProcessTemplate(product, process, templateId = "") {
+  location.href = processTemplateDownloadUrl(product, process, templateId);
 }
 
-async function deleteStoredProcessTemplate(product, process, button = null) {
+async function deleteStoredProcessTemplate(product, process, button = null, templateId = "") {
   if (!product || !process) {
     alert("Product and process codes are required.");
     return;
@@ -1203,10 +1227,12 @@ async function deleteStoredProcessTemplate(product, process, button = null) {
     button.textContent = "Deleting...";
   }
   try {
-    const result = await api(processTemplateApiUrl(product, process), {method: "DELETE"});
-    cachedProcessTemplates = cachedProcessTemplates.filter(
-      item => !(String(item.productCode || "") === String(product) && String(item.processCode || "") === String(process))
-    );
+    const result = await api(processTemplateApiUrl(product, process, templateId), {method: "DELETE"});
+    cachedProcessTemplates = cachedProcessTemplates.filter(item => !(
+      String(item.productCode || "") === String(product)
+      && String(item.processCode || "") === String(process)
+      && (!templateId || String(item.templateId || "LEGACY") === String(templateId))
+    ));
     applyProcessTemplateFilter(false);
     if (message) {
       message.innerHTML = `<div class="message">${E(result.message || "Template deleted.")}</div>`;
@@ -1250,22 +1276,26 @@ async function loadProcessTemplates() {
 
 async function uploadProcessTemplate() {
   const fileInput = $("processTemplateFile");
-  const file = fileInput?.files?.[0];
+  const files = [...(fileInput?.files || [])];
   const product = $("templateProductCode")?.value.trim();
   const process = $("templateProcessCode")?.value.trim();
+  const templateName = $("templateDisplayName")?.value.trim() || "";
   const message = $("processTemplateMessage");
-  if (!file || !product || !process) {
-    message.innerHTML = '<div class="message">Product, process and file are required.</div>';
+  if (!files.length || !product || !process) {
+    message.innerHTML = '<div class="message">Product, process and at least one file are required.</div>';
     return;
   }
   const form = new FormData();
-  form.append("file", file);
   form.append("productCode", product);
   form.append("processCode", process);
+  form.append("multi", "1");
+  if (templateName) form.append("templateName", templateName);
+  files.forEach(file => form.append("files", file));
   try {
     await api("/api/admin/process-templates", {method: "POST", body: form});
     if (fileInput) fileInput.value = "";
-    message.innerHTML = '<div class="message">Template uploaded.</div>';
+    if ($("templateDisplayName")) $("templateDisplayName").value = "";
+    message.innerHTML = `<div class="message">${files.length} template(s) uploaded and auto-inspected.</div>`;
     await loadProcessTemplates();
   } catch (error) {
     message.innerHTML = `<div class="message">${E(error.message)}</div>`;

@@ -325,6 +325,133 @@ class PriorityAndSpecsTests(unittest.TestCase):
         )
         self.assertEqual(closed_edit.status_code, 409)
 
+    def test_owner_can_toggle_excel_required_after_assignment_with_guards(self):
+        self._login(11)
+        create_resp = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "build": "Qual",
+                "priority": "Medium",
+                "assignedOperatorUserIds": [21],
+                "processes": [
+                    {
+                        "processCode": "WAFER_SAW_WASH",
+                        "processName": "Wafer Saw Wash",
+                        "requiresExcel": True,
+                        "items": [{"DataCode": "TOP_SIDE_CHIPPING", "DataName": "Top", "USL": "25"}],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.get_json())
+        group_id = create_resp.get_json()["groupId"]
+        request_id = create_resp.get_json()["requestIds"][0]
+
+        # Other owner and Operator forbidden (403)
+        self._login(12)
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": False},
+            ).status_code,
+            403,
+        )
+        self._login(21)
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": False},
+            ).status_code,
+            403,
+        )
+
+        # Invalid non-bool requiresExcel rejected (400)
+        self._login(11)
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": "false"},
+            ).status_code,
+            400,
+        )
+
+        # Transition to ASSIGNED and verify Owner can still toggle True -> False and False -> True
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE requests SET status='ASSIGNED' WHERE request_id=?", (request_id,))
+            conn.execute("UPDATE request_groups SET status='ASSIGNED' WHERE group_id=?", (group_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        off_resp = self.client.post(
+            f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+            json={"requiresExcel": False},
+        )
+        self.assertEqual(off_resp.status_code, 200, off_resp.get_json())
+        self.assertFalse(off_resp.get_json()["requiresExcel"])
+        detail_off = self.client.get(f"/api/request-groups/{group_id}").get_json()
+        self.assertEqual(detail_off["processes"][0]["requires_excel"], 0)
+        self.assertTrue(
+            any("Excel file requirement updated: Required → Not required" in (ev.get("note") or "")
+                for ev in detail_off["timeline"])
+        )
+
+        # Duplicate no-op rejected (409)
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": False},
+            ).status_code,
+            409,
+        )
+
+        # Toggle back False -> True succeeds while ASSIGNED
+        on_resp = self.client.post(
+            f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+            json={"requiresExcel": True},
+        )
+        self.assertEqual(on_resp.status_code, 200, on_resp.get_json())
+        self.assertTrue(on_resp.get_json()["requiresExcel"])
+
+        # Cannot force requiresExcel=True on PENDING_REVIEW process that has no submitted workbook
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                "UPDATE request_group_processes SET requires_excel=0 WHERE group_id=? AND request_id=?",
+                (group_id, request_id),
+            )
+            conn.execute("UPDATE requests SET status='PENDING_REVIEW' WHERE request_id=?", (request_id,))
+            conn.execute("UPDATE request_groups SET status='PENDING_REVIEW' WHERE group_id=?", (group_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": True},
+            ).status_code,
+            409,
+        )
+
+        # Closed APPROVED request rejects edits (409)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE requests SET status='APPROVED' WHERE request_id=?", (request_id,))
+            conn.execute("UPDATE request_groups SET status='APPROVED' WHERE group_id=?", (group_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(
+            self.client.post(
+                f"/api/request-groups/{group_id}/processes/{request_id}/excel-required",
+                json={"requiresExcel": False},
+            ).status_code,
+            409,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

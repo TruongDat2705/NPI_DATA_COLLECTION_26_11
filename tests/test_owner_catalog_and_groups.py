@@ -170,7 +170,7 @@ class OwnerCatalogAndProcessGroupsTests(unittest.TestCase):
                 "processCode": "WAFER_SAW_WASH",
                 "processName": "WAFER SAW WASH",
                 "processOrder": 1,
-                "groupCode": "WAFER_SAW_WASH_GROUP",
+                "groupCode": "WAFER_SAW",
                 "items": [
                     {
                         "DataCode": "TOP_SIDE_CHIPPING",
@@ -201,7 +201,7 @@ class OwnerCatalogAndProcessGroupsTests(unittest.TestCase):
         procs = req_lookup.get_json()["processes"]
         self.assertEqual(len(procs), 1)
         self.assertEqual(procs[0]["ProcessCode"], "WAFER_SAW_WASH")
-        self.assertEqual(procs[0]["ProcessGroup"]["groupCode"], "WAFER_SAW_WASH_GROUP")
+        self.assertEqual(procs[0]["ProcessGroup"]["groupCode"], "WAFER_SAW")
         self.assertIn("laserscribe", procs[0]["ProcessGroup"]["rules"]["extraRequestFields"])
 
     def test_process_group_rules_and_laserscribe_enforcement(self):
@@ -210,8 +210,10 @@ class OwnerCatalogAndProcessGroupsTests(unittest.TestCase):
         groups_resp = self.client.get("/api/process-groups")
         self.assertEqual(groups_resp.status_code, 200)
         groups = groups_resp.get_json()["groups"]
-        saw_group = next(g for g in groups if g["groupCode"] == "WAFER_SAW_WASH_GROUP")
+        saw_group = next(g for g in groups if g["groupCode"] == "WAFER_SAW")
         self.assertIn("WAFER_SAW_WASH", saw_group["processCodes"])
+        self.assertIn("AOI_POST_SAW", saw_group["processCodes"])
+        self.assertFalse(saw_group["rules"]["highlightTopBackMax"])
 
         # Non-saw process ignores laserscribe and rejects chipping templateProfile
         non_saw_resp = self.client.post(
@@ -298,6 +300,110 @@ class OwnerCatalogAndProcessGroupsTests(unittest.TestCase):
         # Update process groups cleanly; Operator forbidden
         self._login(21)
         self.assertEqual(self.client.put("/api/process-groups", json={"groups": groups}).status_code, 403)
+
+    def test_custom_group_fields_per_group_a_vs_b(self):
+        self._login(11)
+        updated_groups = [
+            {
+                "groupCode": "GROUP_A_WAFER",
+                "groupName": "Group A Wafer",
+                "processCodes": ["WAFER_SAW_WASH"],
+                "rules": {
+                    "extraRequestFields": ["laserscribe"],
+                    "templateProfiles": ["CHIPPING_STANDARD"],
+                    "parserType": "CHIPPING_FIXED_FORM",
+                    "highlightTopBackMax": True,
+                    "customFields": [
+                        {"label": "Wafer ID", "placeholder": "Enter wafer ID", "required": True},
+                    ],
+                },
+            },
+            {
+                "groupCode": "GROUP_B_RECIPE",
+                "groupName": "Group B Recipe",
+                "processCodes": ["LF_ATTACH"],
+                "rules": {
+                    "extraRequestFields": [],
+                    "templateProfiles": [],
+                    "parserType": "STANDARD_ANALYSIS_CONFIG",
+                    "highlightTopBackMax": False,
+                    "customFields": [
+                        {"code": "recipe_name", "label": "Recipe Name", "required": False},
+                    ],
+                },
+            },
+            {
+                "groupCode": "DEFAULT",
+                "groupName": "Default Process Group",
+                "processCodes": [],
+                "isDefault": True,
+                "rules": {
+                    "extraRequestFields": [],
+                    "templateProfiles": [],
+                    "parserType": "STANDARD_ANALYSIS_CONFIG",
+                    "highlightTopBackMax": False,
+                    "customFields": [],
+                },
+            },
+        ]
+        put_resp = self.client.put("/api/process-groups", json={"groups": updated_groups})
+        self.assertEqual(put_resp.status_code, 200, put_resp.get_json())
+
+        # Group A rejects missing required wafer_id
+        missing_a = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [21],
+                "laserscribe": "LS-1",
+                "extraFields": {"recipe_name": "SHOULD_IGNORE"},
+                "processes": [{"processCode": "WAFER_SAW_WASH", "requiresExcel": False, "items": []}],
+            },
+        )
+        self.assertEqual(missing_a.status_code, 400)
+        self.assertIn("Wafer ID", missing_a.get_json()["message"])
+
+        # Group A saves wafer_id and ignores Group B's recipe_name
+        ok_a = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [21],
+                "laserscribe": "LS-1",
+                "extraFields": {"wafer_id": "W-99", "recipe_name": "SHOULD_IGNORE"},
+                "processes": [{"processCode": "WAFER_SAW_WASH", "requiresExcel": False, "items": []}],
+            },
+        )
+        self.assertEqual(ok_a.status_code, 201, ok_a.get_json())
+        detail_a = self.client.get(f"/api/request-groups/{ok_a.get_json()['groupId']}").get_json()
+        self.assertEqual(detail_a["extra_fields"].get("wafer_id"), "W-99")
+        self.assertEqual(detail_a["extra_field_labels"].get("wafer_id"), "Wafer ID")
+        self.assertNotIn("recipe_name", detail_a["extra_fields"])
+
+        # Group B saves recipe_name and ignores Group A's wafer_id
+        ok_b = self.client.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "build": "Qual",
+                "priority": "Medium",
+                "assignedOperatorUserIds": [21],
+                "extraFields": {"wafer_id": "SHOULD_IGNORE", "recipe_name": "RCP-7"},
+                "processes": [{"processCode": "LF_ATTACH", "requiresExcel": False, "items": []}],
+            },
+        )
+        self.assertEqual(ok_b.status_code, 201, ok_b.get_json())
+        detail_b = self.client.get(f"/api/request-groups/{ok_b.get_json()['groupId']}").get_json()
+        self.assertEqual(detail_b["extra_fields"].get("recipe_name"), "RCP-7")
+        self.assertEqual(detail_b["extra_field_labels"].get("recipe_name"), "Recipe Name")
+        self.assertNotIn("wafer_id", detail_b["extra_fields"])
 
 
 if __name__ == "__main__":

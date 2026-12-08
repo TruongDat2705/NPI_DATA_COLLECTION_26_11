@@ -42,13 +42,18 @@ from src.process_group_engine import resolve_group_for_process
 from src.process_template_engine import (
     add_request_items_to_template,
     delete_template,
+    delete_template_by_id,
     existing_template_path,
+    get_or_compute_template_inspection,
+    list_process_templates_for,
     list_templates,
     load_template_metadata,
     preview_workbook,
     preview_workbook_image,
+    save_process_template_entry,
     save_template,
     template_download_path,
+    update_template_inspection,
 )
 
 
@@ -124,24 +129,73 @@ def process_templates():
 def upload_process_template():
     product_code = request.form.get("productCode", "").strip()
     process_code = request.form.get("processCode", "").strip()
-    uploaded_file = request.files.get("file")
-    if not product_code or not process_code or uploaded_file is None:
+    multi_mode = request.form.get("multi", "").strip() == "1"
+    template_name = request.form.get("templateName", "").strip()
+    uploaded_files = [
+        f for f in (request.files.getlist("files") or request.files.getlist("file"))
+        if f is not None and (f.filename or "").strip()
+    ]
+    if not product_code or not process_code or not uploaded_files:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Product, process and an Excel file are required.",
         }), 400
-    if not (uploaded_file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+    for uploaded_file in uploaded_files:
+        if not (uploaded_file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+            return jsonify({
+                "status": "INVALID_FILE_TYPE",
+                "message": "Only .xlsx and .xlsm files are supported.",
+            }), 400
+    if len(uploaded_files) == 1 and not multi_mode and not template_name:
+        try:
+            metadata = save_template(
+                uploaded_files[0],
+                product_code,
+                process_code,
+                current_admin_name(),
+            )
+        except ValueError as error:
+            return jsonify({
+                "status": "TEMPLATE_ERROR",
+                "message": str(error),
+            }), 422
+        except Exception:
+            current_app.logger.exception(
+                "Unable to save process template for %s / %s.",
+                product_code,
+                process_code,
+            )
+            return jsonify({
+                "status": "TEMPLATE_ERROR",
+                "message": "Unable to save the process template.",
+            }), 422
         return jsonify({
-            "status": "INVALID_FILE_TYPE",
-            "message": "Only .xlsx and .xlsm files are supported.",
-        }), 400
+            "status": "COMPLETED",
+            "template": metadata,
+            "templates": [metadata],
+        }), 201
+
+    saved = []
     try:
-        metadata = save_template(
-            uploaded_file,
-            product_code,
-            process_code,
-            current_admin_name(),
-        )
+        for index, uploaded_file in enumerate(uploaded_files):
+            entry_name = (
+                template_name
+                if template_name and len(uploaded_files) == 1
+                else (
+                    f"{template_name} ({index + 1})"
+                    if template_name
+                    else ""
+                )
+            )
+            saved.append(
+                save_process_template_entry(
+                    uploaded_file,
+                    product_code,
+                    process_code,
+                    current_admin_name(),
+                    template_name=entry_name,
+                )
+            )
     except ValueError as error:
         return jsonify({
             "status": "TEMPLATE_ERROR",
@@ -149,7 +203,7 @@ def upload_process_template():
         }), 422
     except Exception:
         current_app.logger.exception(
-            "Unable to save process template for %s / %s.",
+            "Unable to save process templates for %s / %s.",
             product_code,
             process_code,
         )
@@ -159,7 +213,8 @@ def upload_process_template():
         }), 422
     return jsonify({
         "status": "COMPLETED",
-        "template": metadata,
+        "template": saved[0],
+        "templates": saved,
     }), 201
 
 
@@ -184,11 +239,95 @@ def delete_process_template_route(product_code, process_code):
     })
 
 
+@admin_blueprint.delete(
+    "/api/admin/process-templates/<string:product_code>/<string:process_code>/<string:template_id>"
+)
+@require_role("ADMIN", "OWNER")
+def delete_process_template_entry_route(product_code, process_code, template_id):
+    try:
+        deleted = delete_template_by_id(product_code, process_code, template_id)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
+    if not deleted:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The selected process template was not found.",
+        }), 404
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"Deleted process template {template_id} for {product_code} / {process_code}.",
+    })
+
+
+@admin_blueprint.get(
+    "/api/admin/process-templates/<string:product_code>/<string:process_code>/<string:template_id>/inspection"
+)
+@require_role("ADMIN", "OWNER")
+def get_process_template_inspection_route(product_code, process_code, template_id):
+    try:
+        metadata = get_or_compute_template_inspection(product_code, process_code, template_id)
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
+    if metadata is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The selected process template was not found.",
+        }), 404
+    return jsonify({
+        "status": "COMPLETED",
+        "template": metadata,
+    })
+
+
+@admin_blueprint.put(
+    "/api/admin/process-templates/<string:product_code>/<string:process_code>/<string:template_id>/inspection"
+)
+@require_role("ADMIN", "OWNER")
+def update_process_template_inspection_route(product_code, process_code, template_id):
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Inspection update payload must be an object.",
+        }), 400
+    inspection_payload = payload.get("inspection")
+    template_name = payload.get("templateName")
+    try:
+        metadata = update_template_inspection(
+            product_code,
+            process_code,
+            template_id,
+            inspection_payload,
+            template_name=template_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": str(error),
+        }), 400
+    if metadata is None:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The selected process template was not found.",
+        }), 404
+    return jsonify({
+        "status": "COMPLETED",
+        "template": metadata,
+    })
+
+
 @admin_blueprint.get("/api/process-templates/<string:product_code>/<string:process_code>/download")
 @require_role("OWNER", "OPERATOR", "ADMIN")
 def download_process_template(product_code, process_code):
     request_id = request.args.get("requestId", "").strip()
     explicit_profile = request.args.get("templateProfile", "").strip()
+    explicit_template_id = request.args.get("templateId", "").strip()
     if current_user.approved_role == "OPERATOR" and not request_id:
         return jsonify({
             "status": "FORBIDDEN",
@@ -204,11 +343,15 @@ def download_process_template(product_code, process_code):
         if error_response is not None:
             return error_response
 
-    fixed_profile = _resolve_fixed_profile(
-        process_code,
-        request_data=request_data,
-        explicit_profile=explicit_profile,
-        fallback_group_default=False,
+    fixed_profile = (
+        None
+        if explicit_template_id
+        else _resolve_fixed_profile(
+            process_code,
+            request_data=request_data,
+            explicit_profile=explicit_profile,
+            fallback_group_default=False,
+        )
     )
     if fixed_profile is not None:
         download_name = sanitize_download_name(
@@ -235,6 +378,7 @@ def download_process_template(product_code, process_code):
         template_path, download_name = template_download_path(
             product_code,
             process_code,
+            template_id=explicit_template_id or None,
         )
     except ValueError as error:
         return jsonify({
@@ -277,6 +421,7 @@ def download_process_template(product_code, process_code):
             configured_path = existing_template_path(
                 product_code,
                 process_code,
+                template_id=explicit_template_id or None,
             )
             if configured_path is None:
                 return jsonify({
@@ -336,6 +481,7 @@ def preview_process_template(product_code, process_code):
     request_id = request.args.get("requestId", "").strip()
     sheet = request.args.get("sheet", "").strip() or None
     explicit_profile = request.args.get("templateProfile", "").strip()
+    explicit_template_id = request.args.get("templateId", "").strip()
     if current_user.approved_role == "OPERATOR" and not request_id:
         return jsonify({
             "status": "FORBIDDEN",
@@ -357,20 +503,28 @@ def preview_process_template(product_code, process_code):
         f"/api/process-templates/{encoded_product}/{encoded_process}/preview/images"
     )
 
-    fixed_profile = _resolve_fixed_profile(
-        process_code,
-        request_data=request_data,
-        explicit_profile=explicit_profile,
-        fallback_group_default=False,
+    fixed_profile = (
+        None
+        if explicit_template_id
+        else _resolve_fixed_profile(
+            process_code,
+            request_data=request_data,
+            explicit_profile=explicit_profile,
+            fallback_group_default=False,
+        )
     )
     try:
-        source_path = existing_template_path(product_code, process_code)
+        source_path = existing_template_path(
+            product_code,
+            process_code,
+            template_id=explicit_template_id or None,
+        )
     except ValueError as error:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": str(error),
         }), 400
-    if fixed_profile is None and source_path is None:
+    if fixed_profile is None and source_path is None and not explicit_template_id:
         fixed_profile = _resolve_fixed_profile(
             process_code,
             request_data=request_data,
@@ -414,7 +568,16 @@ def preview_process_template(product_code, process_code):
             "status": "NOT_FOUND",
             "message": "No template is available for this process.",
         }), 404
-    _, download_name = template_download_path(product_code, process_code)
+    _, download_name = template_download_path(
+        product_code,
+        process_code,
+        template_id=explicit_template_id or None,
+    )
+    tpl_query = (
+        f"templateId={quote(explicit_template_id, safe='')}"
+        if explicit_template_id
+        else ""
+    )
 
     if request_id:
         try:
@@ -446,14 +609,16 @@ def preview_process_template(product_code, process_code):
                 "status": "TEMPLATE_ERROR",
                 "message": "Unable to preview the process template.",
             }), 422
+        dl_q = f"requestId={quote(request_id, safe='')}" + (f"&{tpl_query}" if tpl_query else "")
         return jsonify({
             "status": "COMPLETED",
             "productCode": product_code,
             "processCode": process_code,
             "requestId": request_id,
+            "templateId": explicit_template_id,
             "downloadUrl": (
                 f"/api/process-templates/{encoded_product}/{encoded_process}"
-                f"/download?requestId={quote(request_id, safe='')}"
+                f"/download?{dl_q}"
             ),
             "imageBaseUrl": image_base_url,
             **preview,
@@ -476,12 +641,14 @@ def preview_process_template(product_code, process_code):
             "status": "TEMPLATE_ERROR",
             "message": "Unable to preview the process template.",
         }), 422
+    dl_suffix = f"?{tpl_query}" if tpl_query else ""
     return jsonify({
         "status": "COMPLETED",
         "productCode": product_code,
         "processCode": process_code,
         "requestId": "",
-        "downloadUrl": f"/api/process-templates/{encoded_product}/{encoded_process}/download",
+        "templateId": explicit_template_id,
+        "downloadUrl": f"/api/process-templates/{encoded_product}/{encoded_process}/download{dl_suffix}",
         "imageBaseUrl": image_base_url,
         **preview,
     })
@@ -493,6 +660,7 @@ def preview_process_template_image(product_code, process_code, image_index):
     request_id = request.args.get("requestId", "").strip()
     sheet = request.args.get("sheet", "").strip()
     explicit_profile = request.args.get("templateProfile", "").strip()
+    explicit_template_id = request.args.get("templateId", "").strip()
     if current_user.approved_role == "OPERATOR" and not request_id:
         return jsonify({
             "status": "FORBIDDEN",
@@ -507,23 +675,31 @@ def preview_process_template_image(product_code, process_code, image_index):
         )
         if error_response is not None:
             return error_response
-    fixed_profile = _resolve_fixed_profile(
-        process_code,
-        request_data=request_data,
-        explicit_profile=explicit_profile,
-        fallback_group_default=False,
+    fixed_profile = (
+        None
+        if explicit_template_id
+        else _resolve_fixed_profile(
+            process_code,
+            request_data=request_data,
+            explicit_profile=explicit_profile,
+            fallback_group_default=False,
+        )
     )
     if fixed_profile is not None:
         source_path = fixed_profile["assetPath"]
     else:
         try:
-            source_path = existing_template_path(product_code, process_code)
+            source_path = existing_template_path(
+                product_code,
+                process_code,
+                template_id=explicit_template_id or None,
+            )
         except ValueError as error:
             return jsonify({
                 "status": "INVALID_REQUEST",
                 "message": str(error),
             }), 400
-        if source_path is None:
+        if source_path is None and not explicit_template_id:
             group_profile = _resolve_fixed_profile(
                 process_code,
                 request_data=request_data,
@@ -675,6 +851,7 @@ def preview_process_template_draft():
 def process_template_availability(product_code, process_code):
     request_id = request.args.get("requestId", "").strip()
     explicit_profile = request.args.get("templateProfile", "").strip()
+    explicit_template_id = request.args.get("templateId", "").strip()
     request_data = None
     if request_id:
         request_data, error_response = _validated_request_for_template(
@@ -684,37 +861,71 @@ def process_template_availability(product_code, process_code):
         )
         if error_response is not None:
             return error_response
-    fixed_profile = _resolve_fixed_profile(
-        process_code,
-        request_data=request_data,
-        explicit_profile=explicit_profile,
-        fallback_group_default=False,
+    fixed_profile = (
+        None
+        if explicit_template_id
+        else _resolve_fixed_profile(
+            process_code,
+            request_data=request_data,
+            explicit_profile=explicit_profile,
+            fallback_group_default=False,
+        )
     )
     try:
-        template_path, _ = template_download_path(product_code, process_code)
+        template_path, _ = template_download_path(
+            product_code,
+            process_code,
+            template_id=explicit_template_id or None,
+        )
+        uploaded_list = list_process_templates_for(product_code, process_code)
     except ValueError as error:
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": str(error),
         }), 400
-    if fixed_profile is None and not template_path.is_file():
+    if fixed_profile is None and not template_path.is_file() and not uploaded_list:
         fixed_profile = _resolve_fixed_profile(
             process_code,
             request_data=request_data,
             explicit_profile=explicit_profile,
             fallback_group_default=True,
         )
-    available = template_path.is_file() or fixed_profile is not None
+    available = template_path.is_file() or bool(uploaded_list) or fixed_profile is not None
+    encoded_product = quote(product_code, safe="")
+    encoded_process = quote(process_code, safe="")
     response = {
         "status": "COMPLETED",
         "available": available,
+        "templates": [
+            {
+                "templateId": item.get("templateId", "LEGACY"),
+                "templateName": item.get("templateName") or item.get("fileName"),
+                "fileName": item.get("fileName"),
+                "uploadedBy": item.get("uploadedBy"),
+                "uploadedAtUtc": item.get("uploadedAtUtc"),
+                "sheets": item.get("sheets") or [],
+                "inspectionSummary": (item.get("inspection") or {}).get("summary"),
+                "downloadUrl": (
+                    f"/api/process-templates/{encoded_product}/{encoded_process}"
+                    f"/download?templateId={quote(str(item.get('templateId') or 'LEGACY'), safe='')}"
+                ),
+                "previewUrl": (
+                    f"/api/process-templates/{encoded_product}/{encoded_process}"
+                    f"/preview?templateId={quote(str(item.get('templateId') or 'LEGACY'), safe='')}"
+                ),
+            }
+            for item in uploaded_list
+        ],
     }
     if fixed_profile is not None:
         response["fileName"] = fixed_profile["fileName"]
         response["templateProfile"] = fixed_profile["code"]
         response["templateProfileLabel"] = fixed_profile["label"]
-    elif template_path.is_file():
-        metadata = load_template_metadata(product_code, process_code) or {}
+    elif uploaded_list or template_path.is_file():
+        metadata = (
+            load_template_metadata(product_code, process_code, template_id=explicit_template_id or None)
+            or (uploaded_list[0] if uploaded_list else {})
+        )
         if metadata.get("fileName"):
             response["fileName"] = metadata.get("fileName")
         if metadata.get("uploadedBy"):

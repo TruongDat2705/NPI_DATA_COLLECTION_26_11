@@ -323,7 +323,9 @@ async function openRequest(
       ? processTemplateDownloadArea(
           requestData.request_id,
           requestData.product_code,
-          requestData.process_code
+          requestData.process_code,
+          requestData.template_profile || "",
+          requestData.selected_templates || null
         )
       : "";
 
@@ -333,20 +335,28 @@ async function openRequest(
       && latestSubmission
     );
 
+    const activeSubmissionsList = Array.isArray(requestData.submissions) && requestData.submissions.length
+      ? requestData.submissions
+      : (latestSubmission ? [latestSubmission] : []);
+    const canRemoveSingleSub = role === "operator"
+      && ["PENDING_REQUEST", "REJECTED"].includes(requestData.status);
+
     const submissionActions = `
       ${showStoredSubmissionActions
         ? `
           <div id="${submissionActionsId(requestData.request_id)}" class="actions">
-            ${submissionActionButtons(latestSubmission.submission_id)}
+            ${typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub)
+              ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
+              : submissionActionButtons(latestSubmission.submission_id, latestSubmission.original_name)}
           </div>
         `
         : ""}
       ${latestSubmission
         && (role !== "owner" || latestSubmission.status === "SUBMITTED") ? `
         <div class="submission-trace">
-          File: ${E(latestSubmission.original_name || "-")} · Version ${E(latestSubmission.version ?? "-")} ·
-          Uploaded by ${E(latestSubmission.uploaded_by || "-")} ·
-          ${E(formatSubmissionTimestamp(latestSubmission.uploaded_at))}
+          ${activeSubmissionsList.length > 1
+            ? `${activeSubmissionsList.length} file(s) attached`
+            : `File: ${E(latestSubmission.original_name || "-")} · Version ${E(latestSubmission.version ?? "-")} · Uploaded by ${E(latestSubmission.uploaded_by || "-")} · ${E(formatSubmissionTimestamp(latestSubmission.uploaded_at))}`}
         </div>
       ` : ""}
     `;
@@ -593,7 +603,8 @@ function uploadArea(
       <input
         id="${fileId}"
         type="file"
-        accept=".xlsx,.xlsm"
+        multiple
+        accept=".xlsx,.xlsm,.xls,.csv,.txt,.pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.doc,.docx,.ppt,.pptx"
       >
 
       <button
@@ -607,9 +618,10 @@ function uploadArea(
           )
         "
       >
-        ${hasExistingSubmission ? "Replace File" : "Upload Excel"}
+        ${hasExistingSubmission ? "Add / Replace File" : "Upload File(s)"}
       </button>
     </div>
+    <small class="muted">You can select one or more files. Supported: Excel (.xlsx/.xlsm for Data Analysis), PDF, images, CSV, TXT, and Office files.</small>
 
     <div id="${resultId}"></div>
     ${
@@ -630,7 +642,33 @@ function uploadArea(
   `;
 }
 
-function processTemplateDownloadArea(requestId, productCode, processCode, templateProfile = "") {
+function processTemplateDownloadArea(
+  requestId,
+  productCode,
+  processCode,
+  templateProfile = "",
+  selectedTemplates = null
+) {
+  if (Array.isArray(selectedTemplates) && selectedTemplates.length) {
+    return `
+      <section class="process-template-download panel">
+        <div>
+          <h3>Process Templates (${selectedTemplates.length})</h3>
+          <div class="process-template-multi-list">
+            ${selectedTemplates.map(tpl => `
+              <div class="process-template-multi-item">
+                <span><b>${E(tpl.label || tpl.fileName || tpl.id)}</b>${tpl.fileName && tpl.fileName !== tpl.label ? ` <small class="muted">(${E(tpl.fileName)})</small>` : ""}</span>
+                <div class="process-template-download-actions">
+                  <button type="button" onclick="openProcessTemplatePreview({productCode: ${J(productCode)}, processCode: ${J(processCode)}, requestId: ${J(requestId)}, templateProfile: ${J(tpl.kind === "fixed" ? tpl.id : "")}, templateId: ${J(tpl.kind === "uploaded" ? tpl.id : "")}, downloadUrl: ${J(tpl.downloadUrl)}})">Preview</button>
+                  <button type="button" onclick="return downloadProcessTemplate(${J(tpl.downloadUrl)}, event)">Download</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </section>
+    `;
+  }
   const profileParam = templateProfile
     ? `&templateProfile=${encodeURIComponent(templateProfile)}`
     : "";

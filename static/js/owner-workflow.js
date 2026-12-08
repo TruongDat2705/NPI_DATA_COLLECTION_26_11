@@ -13,7 +13,14 @@ function ownerCreate(button) {
     "work"
   ).innerHTML = `
     <div class="panel requirement-panel owner-create-panel">
-      <h3 class="owner-create-message">Create Request</h3>
+      <div class="owner-create-header">
+        <h3 class="owner-create-message">Create Request</h3>
+        ${typeof role === "string" && (role === "owner" || role === "admin") ? `
+          <div class="owner-create-header-actions">
+            <button type="button" onclick="openAddProductDialog({packageCode: ownerPackageSelection, onSuccess: async prod => { ownerPackageSelection = prod.packageCode; ownerLastQuery = prod.productCode; await loadOwnerPackages(); }})">+ Add Package / Product</button>
+          </div>
+        ` : ""}
+      </div>
       <div class="form-grid owner-create-selectors">
         <label>Package
           <select id="ownerPackageSelect" onchange="loadOwnerPackageProducts(this.value)">
@@ -26,12 +33,6 @@ function ownerCreate(button) {
           </select>
         </label>
       </div>
-      ${typeof role === "string" && (role === "owner" || role === "admin") ? `
-        <div class="actions" style="margin-bottom:10px">
-          <button type="button" onclick="openAddProductDialog({packageCode: ownerPackageSelection, onSuccess: async prod => { ownerPackageSelection = prod.packageCode; ownerLastQuery = prod.productCode; await loadOwnerPackages(); }})">+ Add Product</button>
-          <button type="button" onclick="openProcessGroupsDialog({onSuccess: () => { if (ownerLastQuery) ownerProductSearch(); }})">Manage Process Groups</button>
-        </div>
-      ` : ""}
       <div id="ownerResult"></div>
     </div>
   `;

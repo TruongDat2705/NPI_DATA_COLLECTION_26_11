@@ -14,6 +14,11 @@ function combinedWizardError(step, payload) {
     if (!payload.assignedOperatorUserIds?.length) return "Select at least one active Operator.";
     if (!payload.build?.trim()) return "Select a build and enter the Other build name when needed.";
     if (!payload.priority) return "Select priority.";
+    for (const cf of payload.customFieldDefs || []) {
+      if (cf.required && !String(payload.extraFields?.[cf.code] || "").trim()) {
+        return `Enter ${cf.label}.`;
+      }
+    }
   }
   return "";
 }
@@ -58,6 +63,7 @@ function moveCombinedWizard(direction) {
       <dt>Operators</dt><dd>${operators.map(operator => E(operator.display_name || operator.username)).join(", ")}</dd>
       <dt>Lot / quantity</dt><dd>${E(payload.lotId || "-")} · ${E(payload.quantity || "-")}</dd>
       ${showLaserscribe ? `<dt>Laserscribe</dt><dd>${E(payload.laserscribe || "-")}</dd>` : ""}
+      ${(payload.customFieldDefs || []).map(cf => `<dt>${E(cf.label)}</dt><dd>${E(payload.extraFields?.[cf.code] || "-")}</dd>`).join("")}
       <dt>Due date</dt><dd>${E(payload.dueDate || "Not set")}</dd>
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>
       <h4>${payload.processes.length} selected processes</h4>

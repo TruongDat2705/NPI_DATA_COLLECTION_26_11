@@ -287,24 +287,29 @@ function processTemplateUploadBlock(productCode, processCode, processName = "") 
       data-process-name="${escapeHtml(processName || processCode)}">
       <div class="process-template-upload-header">
         <div>
-          <h4>Process Template</h4>
-          <span class="process-template-current-status muted" role="status">Checking template...</span>
+          <h4>Process Templates</h4>
+          <span class="process-template-current-status muted" role="status">Checking templates...</span>
         </div>
-        <div class="process-template-manage-actions">
+        <div class="process-template-manage-actions" hidden>
           <button class="process-template-preview-button" type="button" disabled>Preview Template</button>
           <button class="process-template-download-button" type="button" disabled>Download Template</button>
           <button class="process-template-delete-button danger" type="button" disabled>Delete Template</button>
         </div>
       </div>
+      <div class="process-template-entries" aria-live="polite"></div>
       <div class="process-template-upload-controls">
         <label>
-          Excel Template (.xlsx, .xlsm)
+          Template Name (optional)
+          <input class="process-template-name" type="text" maxlength="120" placeholder="e.g. Chipping Standard">
+        </label>
+        <label>
+          Excel Template (.xlsx, .xlsm) — multiple allowed
           <input class="process-template-file" type="file"
-            accept=".xlsx,.xlsm"
+            accept=".xlsx,.xlsm" multiple
             aria-label="Choose Process Template for ${escapeHtml(processCode)}">
         </label>
         <button class="process-template-upload-button" type="button">
-          Upload Process Template
+          Upload Process Template(s)
         </button>
         <span class="process-template-upload-status" role="status"></span>
       </div>
@@ -636,9 +641,12 @@ function initializeProcessDocumentActions(container) {
     const encodedProcess = encodeURIComponent(processCode);
     const downloadUrl = `/api/process-templates/${encodedProduct}/${encodedProcess}/download`;
     const fileInput = upload.querySelector(".process-template-file");
+    const nameInput = upload.querySelector(".process-template-name");
     const button = upload.querySelector(".process-template-upload-button");
     const status = upload.querySelector(".process-template-upload-status");
     const currentStatus = upload.querySelector(".process-template-current-status");
+    const entriesContainer = upload.querySelector(".process-template-entries");
+    const manageActions = upload.querySelector(".process-template-manage-actions");
     const previewButton = upload.querySelector(".process-template-preview-button");
     const downloadButton = upload.querySelector(".process-template-download-button");
     const deleteButton = upload.querySelector(".process-template-delete-button");
@@ -650,16 +658,97 @@ function initializeProcessDocumentActions(container) {
           {cache: "no-store"},
         );
         const available = Boolean(result?.available);
+        const templates = Array.isArray(result?.templates) ? result.templates : [];
+        if (manageActions) manageActions.hidden = !(available && !templates.length);
         if (previewButton) previewButton.disabled = !available;
         if (downloadButton) downloadButton.disabled = !available;
         if (deleteButton) deleteButton.disabled = !available;
         if (currentStatus) {
-          currentStatus.textContent = available
-            ? [
-                result.fileName || "Template uploaded",
-                result.uploadedBy ? `Uploaded by ${result.uploadedBy}` : "",
-              ].filter(Boolean).join(" · ")
-            : "No template uploaded yet.";
+          currentStatus.textContent = templates.length
+            ? `${templates.length} template(s) uploaded.`
+            : available
+              ? [
+                  result.fileName || "Template uploaded",
+                  result.uploadedBy ? `Uploaded by ${result.uploadedBy}` : "",
+                ].filter(Boolean).join(" · ")
+              : "No template uploaded yet.";
+        }
+        if (entriesContainer) {
+          entriesContainer.innerHTML = templates.length
+            ? templates.map(tpl => {
+                const tid = String(tpl.templateId || "LEGACY");
+                const sum = tpl.inspectionSummary || {};
+                const summaryBadge = tpl.inspectionSummary
+                  ? `<span class="tag">Meta ${Number(sum.metadataCount || 0)} · Data ${Number(sum.dataTableCount || 0)} · Formula ${Number(sum.formulaTableCount || 0)} · X:${Number(sum.xColumnCount || 0)} Y:${Number(sum.yColumnCount || 0)}</span>`
+                  : "";
+                return `
+                  <div class="process-template-entry" data-template-id="${escapeHtml(tid)}">
+                    <div>
+                      <b>${escapeHtml(tpl.templateName || tpl.fileName)}</b>
+                      <span class="muted">(${escapeHtml(tpl.fileName)}) · ${escapeHtml(tpl.uploadedBy || "")}</span>
+                      ${summaryBadge}
+                    </div>
+                    <div class="process-template-entry-actions">
+                      <button type="button" class="entry-inspect-btn" data-template-id="${escapeHtml(tid)}">Inspect / Edit</button>
+                      <button type="button" class="entry-preview-btn" data-template-id="${escapeHtml(tid)}">Preview</button>
+                      <button type="button" class="entry-download-btn" data-download-url="${escapeHtml(tpl.downloadUrl || downloadUrl)}">Download</button>
+                      <button type="button" class="danger entry-delete-btn" data-template-id="${escapeHtml(tid)}">Delete</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")
+            : "";
+          entriesContainer.querySelectorAll(".entry-inspect-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+              if (typeof openTemplateInspectionDialog === "function") {
+                openTemplateInspectionDialog({
+                  productCode,
+                  processCode,
+                  processName,
+                  templateId: btn.dataset.templateId,
+                  onSaved: () => syncTemplateStatus(),
+                });
+              }
+            });
+          });
+          entriesContainer.querySelectorAll(".entry-preview-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+              if (typeof openProcessTemplatePreview === "function") {
+                openProcessTemplatePreview({
+                  productCode,
+                  processCode,
+                  processName,
+                  templateId: btn.dataset.templateId,
+                });
+              }
+            });
+          });
+          entriesContainer.querySelectorAll(".entry-download-btn").forEach(btn => {
+            btn.addEventListener("click", event => {
+              if (typeof downloadProcessTemplate === "function") {
+                downloadProcessTemplate(btn.dataset.downloadUrl || downloadUrl, event);
+              }
+            });
+          });
+          entriesContainer.querySelectorAll(".entry-delete-btn").forEach(btn => {
+            btn.addEventListener("click", async () => {
+              const tid = btn.dataset.templateId || "LEGACY";
+              const confirmed = typeof confirm === "function"
+                ? confirm(`Delete template ${tid} for ${productCode} / ${processCode}?`)
+                : window.confirm(`Delete template ${tid} for ${productCode} / ${processCode}?`);
+              if (!confirmed) return;
+              const delUrl = tid === "LEGACY"
+                ? `/api/admin/process-templates/${encodedProduct}/${encodedProcess}`
+                : `/api/admin/process-templates/${encodedProduct}/${encodedProcess}/${encodeURIComponent(tid)}`;
+              try {
+                await fetchJson(delUrl, {method: "DELETE"});
+                if (status) status.textContent = "Process Template deleted.";
+                await syncTemplateStatus();
+              } catch (err) {
+                if (status) status.textContent = err.message;
+              }
+            });
+          });
         }
       } catch (error) {
         if (currentStatus) currentStatus.textContent = error.message;
@@ -705,25 +794,30 @@ function initializeProcessDocumentActions(container) {
     });
 
     button?.addEventListener("click", async () => {
-      const file = fileInput?.files?.[0];
-      if (!file) {
+      const files = [...(fileInput?.files || [])];
+      if (!files.length) {
         if (status) status.textContent = "Choose an Excel template to upload.";
         return;
       }
 
       const form = new FormData();
-      form.append("file", file);
       form.append("productCode", productCode);
       form.append("processCode", processCode);
+      form.append("multi", "1");
+      if (nameInput?.value.trim()) {
+        form.append("templateName", nameInput.value.trim());
+      }
+      files.forEach(file => form.append("files", file));
       button.disabled = true;
-      if (status) status.textContent = "Uploading Process Template...";
+      if (status) status.textContent = "Uploading and inspecting template(s)...";
       try {
         await fetchJson("/api/admin/process-templates", {
           method: "POST",
           body: form,
         });
-        if (status) status.textContent = "Process Template uploaded successfully.";
+        if (status) status.textContent = `${files.length} Process Template(s) uploaded and inspected.`;
         if (fileInput) fileInput.value = "";
+        if (nameInput) nameInput.value = "";
         await syncTemplateStatus();
       } catch (error) {
         if (status) status.textContent = error.message;
@@ -760,7 +854,7 @@ function _ensureCatalogDialog(id, titleText) {
 
 async function openAddProductDialog(options = {}) {
   if (!_canManageCatalogAndGroups()) return;
-  const dialog = _ensureCatalogDialog("addProductDialog", "Add Product");
+  const dialog = _ensureCatalogDialog("addProductDialog", "Add Package / Product");
   const body = dialog.querySelector(".catalog-modal-body");
   body.innerHTML = '<div class="empty">Loading packages and products...</div>';
   if (!dialog.open) dialog.showModal?.();
@@ -774,6 +868,7 @@ async function openAddProductDialog(options = {}) {
     const preferredPackage = options.packageCode || "";
     body.innerHTML = `
       <form id="addProductForm" class="catalog-modal-form">
+        <p class="muted" style="margin:0 0 10px">Select an existing Package or choose <b>+ Create new Package</b> to add both a new Package and Product.</p>
         <div class="form-grid">
           <label>Package
             <select id="newProductPackageSelect">
@@ -811,7 +906,7 @@ async function openAddProductDialog(options = {}) {
         <div id="addProductFeedback" class="hide"></div>
         <div class="actions">
           <button type="button" onclick="document.getElementById('addProductDialog')?.close()">Cancel</button>
-          <button type="submit" class="primary">Add Product</button>
+          <button type="submit" class="primary">Save Package / Product</button>
         </div>
       </form>
     `;
@@ -871,11 +966,8 @@ async function openAddProcessDialog(productCode, options = {}) {
   if (!_canManageCatalogAndGroups() || !productCode) return;
   const dialog = _ensureCatalogDialog("addProcessDialog", `Add Process / Step — ${productCode}`);
   const body = dialog.querySelector(".catalog-modal-body");
-  body.innerHTML = '<div class="empty">Loading process groups...</div>';
   if (!dialog.open) dialog.showModal?.();
   try {
-    const groupData = await fetchJson("/api/process-groups", {cache: "no-store"});
-    const groups = groupData.groups || [];
     const defaultOrder = Number(options.nextOrder || 1);
     body.innerHTML = `
       <form id="addProcessForm" class="catalog-modal-form">
@@ -888,15 +980,6 @@ async function openAddProcessDialog(productCode, options = {}) {
           </label>
           <label>Process Order
             <input id="newProcessOrderInput" type="number" min="1" max="9999" value="${defaultOrder}" required>
-          </label>
-          <label>Process Group
-            <select id="newProcessGroupSelect">
-              ${groups.map(group => `
-                <option value="${E(group.groupCode)}"${group.groupCode === "DEFAULT" ? " selected" : ""}>
-                  ${E(group.groupName)} (${E(group.groupCode)})
-                </option>
-              `).join("")}
-            </select>
           </label>
         </div>
         <div class="catalog-items-header">
@@ -947,7 +1030,7 @@ async function openAddProcessDialog(productCode, options = {}) {
       const processCode = document.getElementById("newProcessCodeInput").value.trim().toUpperCase();
       const processName = document.getElementById("newProcessNameInput").value.trim();
       const processOrder = Number(document.getElementById("newProcessOrderInput").value || 1);
-      const groupCode = document.getElementById("newProcessGroupSelect").value;
+      const groupCode = "DEFAULT";
       const items = [...itemsBody.querySelectorAll(".new-process-item-row")].map(row => {
         const entry = {};
         row.querySelectorAll("[data-field]").forEach(el => {
@@ -983,403 +1066,11 @@ async function openAddProcessDialog(productCode, options = {}) {
   }
 }
 
-function parseImportedProcessGroupsPayload(rawText) {
-  if (typeof rawText !== "string" || !rawText.trim()) {
-    throw new Error("Process group JSON file is empty.");
-  }
-  if (rawText.length > 1024 * 1024) {
-    throw new Error("Process group JSON file exceeds 1 MB.");
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (error) {
-    throw new Error(`Invalid JSON file: ${error.message}`);
-  }
-  const rawGroups = Array.isArray(parsed)
-    ? parsed
-    : (parsed && typeof parsed === "object" ? parsed.groups : null);
-  if (!Array.isArray(rawGroups) || !rawGroups.length) {
-    throw new Error("Imported JSON must contain a non-empty groups list.");
-  }
-  return rawGroups.map((raw, index) => {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new Error(`Imported group at index ${index} must be an object.`);
-    }
-    const groupCode = String(raw.groupCode || "").trim().toUpperCase();
-    if (!groupCode) {
-      throw new Error(`Imported group at index ${index} requires groupCode.`);
-    }
-    const groupName = String(raw.groupName || "").trim();
-    if (!groupName) {
-      throw new Error(`Group '${groupCode}' requires groupName.`);
-    }
-    const isDefault = groupCode === "DEFAULT" || Boolean(raw.isDefault);
-    const processCodes = isDefault
-      ? []
-      : [...new Set(
-        (Array.isArray(raw.processCodes) ? raw.processCodes : [])
-          .map(code => String(code || "").trim().toUpperCase())
-          .filter(Boolean)
-      )];
-    const rawRules = raw.rules && typeof raw.rules === "object" ? raw.rules : {};
-    return {
-      groupCode,
-      groupName,
-      description: String(raw.description || "").trim(),
-      processCodes,
-      isDefault,
-      rules: {
-        extraRequestFields: Array.isArray(rawRules.extraRequestFields)
-          ? [...new Set(rawRules.extraRequestFields.map(v => String(v || "").trim()).filter(Boolean))]
-          : [],
-        templateProfiles: Array.isArray(rawRules.templateProfiles)
-          ? [...new Set(rawRules.templateProfiles.map(v => String(v || "").trim().toUpperCase()).filter(Boolean))]
-          : [],
-        parserType: String(rawRules.parserType || "STANDARD_ANALYSIS_CONFIG").trim().toUpperCase() || "STANDARD_ANALYSIS_CONFIG",
-        highlightTopBackMax: Boolean(rawRules.highlightTopBackMax),
-      },
-    };
-  });
-}
-
-async function openProcessGroupsDialog(options = {}) {
-  if (!_canManageCatalogAndGroups()) return;
-  const dialog = _ensureCatalogDialog("processGroupsDialog", "Manage Process Groups & Rules");
-  const body = dialog.querySelector(".catalog-modal-body");
-  body.innerHTML = '<div class="empty">Loading process groups...</div>';
-  if (!dialog.open) dialog.showModal?.();
-  try {
-    const data = await fetchJson("/api/process-groups", {cache: "no-store"});
-    const groups = structuredClone(data.groups || []);
-    const knownProcesses = data.knownProcesses || [];
-    const knownCodesSet = new Set(
-      knownProcesses.map(proc => String(proc?.processCode || "").trim().toUpperCase()).filter(Boolean)
-    );
-    const extraFields = data.availableExtraFields || [];
-    const templateProfiles = data.availableTemplateProfiles || [];
-    const filterQueries = new Map();
-    let pendingNotice = "";
-
-    const renderGroupsForm = () => {
-      const assignedByCode = new Map();
-      groups.forEach((group, groupIdx) => {
-        if (group.groupCode === "DEFAULT") return;
-        (group.processCodes || []).forEach(rawCode => {
-          const code = String(rawCode || "").trim().toUpperCase();
-          if (code && !assignedByCode.has(code)) {
-            assignedByCode.set(code, {groupIdx, groupName: group.groupName || group.groupCode});
-          }
-        });
-      });
-
-      body.innerHTML = `
-        <p class="muted">Group processes together to control request fields (such as Laserscribe), fixed Excel templates, and analysis rules. You can also export or import a JSON file without touching code.</p>
-        <div id="processGroupsEditorList">
-          ${groups.map((group, idx) => {
-            const groupCodes = [...new Set(
-              (group.processCodes || []).map(c => String(c || "").trim().toUpperCase()).filter(Boolean)
-            )];
-            const groupCodesSet = new Set(groupCodes);
-            const customCodes = groupCodes.filter(code => !knownCodesSet.has(code));
-            const filterValue = filterQueries.get(idx) || "";
-            return `
-            <section class="panel process-group-card" data-group-index="${idx}">
-              <div class="form-grid">
-                <label>Group Code
-                  <input data-group-field="groupCode" value="${E(group.groupCode)}" ${group.groupCode === "DEFAULT" ? "readonly" : ""}>
-                </label>
-                <label>Group Name
-                  <input data-group-field="groupName" value="${E(group.groupName)}">
-                </label>
-                <label class="full">Description
-                  <input data-group-field="description" value="${E(group.description || "")}">
-                </label>
-              </div>
-              ${group.groupCode === "DEFAULT" ? '<p class="muted">Applies automatically to any process not listed in another group.</p>' : `
-                <div class="process-group-picker" data-picker-group="${idx}">
-                  <b>Assigned Processes</b>
-                  <input type="search" class="process-group-filter" data-group-index="${idx}"
-                    value="${E(filterValue)}"
-                    placeholder="Filter processes by code or name..."
-                    aria-label="Filter processes for ${E(group.groupName || group.groupCode)}">
-                  ${knownProcesses.length ? `
-                    <div class="process-group-checkbox-grid">
-                      ${knownProcesses.map(proc => {
-                        const procCode = String(proc.processCode || "").trim().toUpperCase();
-                        const procName = String(proc.processName || procCode);
-                        const checked = groupCodesSet.has(procCode);
-                        const assignedOther = assignedByCode.get(procCode);
-                        const otherName = assignedOther && assignedOther.groupIdx !== idx
-                          ? assignedOther.groupName
-                          : "";
-                        return `
-                          <label class="process-group-option" data-search="${E((procName + " " + procCode).toLowerCase())}">
-                            <input type="checkbox" data-group-process="${E(procCode)}"
-                              data-group-index="${idx}"${checked ? " checked" : ""}>
-                            <span>
-                              ${E(procName)} <small class="muted">(${E(procCode)})</small>
-                              <small class="process-group-assigned-hint${otherName ? "" : " hide"}"
-                                data-hint-process="${E(procCode)}" data-group-index="${idx}">${otherName ? `(in ${E(otherName)})` : ""}</small>
-                            </span>
-                          </label>
-                        `;
-                      }).join("")}
-                    </div>
-                  ` : '<p class="muted">No catalog processes loaded yet. Enter process codes below.</p>'}
-                  <label>Additional Process Codes (optional, comma-separated)
-                    <input data-group-field="customProcessCodes" value="${E(customCodes.join(", "))}"
-                      placeholder="e.g. CUSTOM_STEP_1, CUSTOM_STEP_2" list="knownProcessCodesList">
-                  </label>
-                </div>
-              `}
-              <div class="process-group-rules-grid">
-                <div>
-                  <b>Extra Request Fields</b>
-                  ${extraFields.map(field => `
-                    <label>
-                      <input type="checkbox" data-rule-extra="${E(field.code)}"
-                        ${(group.rules?.extraRequestFields || []).includes(field.code) ? "checked" : ""}>
-                      ${E(field.label)}
-                    </label>
-                  `).join("")}
-                </div>
-                <div>
-                  <b>Fixed Excel Templates</b>
-                  ${templateProfiles.map(profile => `
-                    <label>
-                      <input type="checkbox" data-rule-profile="${E(profile.code)}"
-                        ${(group.rules?.templateProfiles || []).includes(profile.code) ? "checked" : ""}>
-                      ${E(profile.label)}
-                    </label>
-                  `).join("")}
-                </div>
-                <div>
-                  <b>Analysis Parser</b>
-                  <select data-rule-parser>
-                    <option value="STANDARD_ANALYSIS_CONFIG"${group.rules?.parserType !== "CHIPPING_FIXED_FORM" ? " selected" : ""}>Standard (_AnalysisConfig)</option>
-                    <option value="CHIPPING_FIXED_FORM"${group.rules?.parserType === "CHIPPING_FIXED_FORM" ? "selected" : ""}>Chipping Fixed Form (Standard / Backside Length)</option>
-                  </select>
-                  <label>
-                    <input type="checkbox" data-rule-highlight
-                      ${group.rules?.highlightTopBackMax ? "checked" : ""}>
-                    Highlight Top / Back Side Max &amp; Spec Verdict
-                  </label>
-                </div>
-              </div>
-              ${group.groupCode === "DEFAULT" ? "" : `<div class="actions"><button type="button" class="danger" data-remove-group="${idx}">Remove Group</button></div>`}
-            </section>
-          `;
-          }).join("")}
-        </div>
-        <datalist id="knownProcessCodesList">
-          ${knownProcesses.map(proc => `<option value="${E(proc.processCode)}">${E(proc.processName)}</option>`).join("")}
-        </datalist>
-        <div id="processGroupsFeedback" class="${pendingNotice ? "system-message" : "hide"}">${pendingNotice ? E(pendingNotice) : ""}</div>
-        <div class="actions" style="flex-wrap:wrap">
-          <button type="button" id="addProcessGroupCardBtn">+ Add Group</button>
-          <button type="button" id="exportProcessGroupsBtn">Export JSON</button>
-          <button type="button" id="importProcessGroupsBtn">Import JSON</button>
-          <input type="file" id="importProcessGroupsFile" accept=".json,application/json" class="hide">
-          <button type="button" onclick="document.getElementById('processGroupsDialog')?.close()">Cancel</button>
-          <button type="button" class="primary" id="saveProcessGroupsBtn">Save Process Groups</button>
-        </div>
-      `;
-
-      const applyProcessFilter = (groupIdx, query) => {
-        const needle = String(query || "").trim().toLowerCase();
-        body.querySelectorAll(`.process-group-card[data-group-index="${groupIdx}"] .process-group-option`)
-          .forEach(option => {
-            const hay = option.dataset.search || "";
-            option.classList.toggle("hide", Boolean(needle) && !hay.includes(needle));
-          });
-      };
-
-      const syncProcessAssignmentHints = () => {
-        const ownerByCode = new Map();
-        body.querySelectorAll(".process-group-card").forEach(card => {
-          const idx = Number(card.dataset.groupIndex);
-          const groupCode = card.querySelector('[data-group-field="groupCode"]')?.value.trim().toUpperCase() || "";
-          if (groupCode === "DEFAULT") return;
-          const groupName = card.querySelector('[data-group-field="groupName"]')?.value.trim() || groupCode;
-          card.querySelectorAll("[data-group-process]:checked").forEach(cb => {
-            const code = String(cb.dataset.groupProcess || "").trim().toUpperCase();
-            if (code && !ownerByCode.has(code)) {
-              ownerByCode.set(code, {groupIdx: idx, groupName});
-            }
-          });
-        });
-        body.querySelectorAll(".process-group-assigned-hint").forEach(hint => {
-          const idx = Number(hint.dataset.groupIndex);
-          const code = String(hint.dataset.hintProcess || "").trim().toUpperCase();
-          const owner = ownerByCode.get(code);
-          if (owner && owner.groupIdx !== idx) {
-            hint.textContent = `(in ${owner.groupName})`;
-            hint.classList.remove("hide");
-          } else {
-            hint.textContent = "";
-            hint.classList.add("hide");
-          }
-        });
-      };
-
-      const readDomGroups = () => [...body.querySelectorAll(".process-group-card")].map(card => {
-        const groupCode = card.querySelector('[data-group-field="groupCode"]')?.value.trim().toUpperCase() || "";
-        const groupName = card.querySelector('[data-group-field="groupName"]')?.value.trim() || groupCode;
-        const description = card.querySelector('[data-group-field="description"]')?.value.trim() || "";
-        const checkedCodes = [...card.querySelectorAll("[data-group-process]:checked")]
-          .map(el => String(el.dataset.groupProcess || "").trim().toUpperCase())
-          .filter(Boolean);
-        const rawCustomCodes = card.querySelector('[data-group-field="customProcessCodes"]')?.value || "";
-        const customCodes = rawCustomCodes.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
-        const processCodes = groupCode === "DEFAULT"
-          ? []
-          : [...new Set([...checkedCodes, ...customCodes])];
-        const extra = [...card.querySelectorAll("[data-rule-extra]:checked")].map(el => el.dataset.ruleExtra);
-        const profiles = [...card.querySelectorAll("[data-rule-profile]:checked")].map(el => el.dataset.ruleProfile);
-        const parserType = card.querySelector("[data-rule-parser]")?.value || "STANDARD_ANALYSIS_CONFIG";
-        const highlightTopBackMax = Boolean(card.querySelector("[data-rule-highlight]")?.checked);
-        return {
-          groupCode,
-          groupName,
-          description,
-          processCodes,
-          isDefault: groupCode === "DEFAULT",
-          rules: {
-            extraRequestFields: extra,
-            templateProfiles: profiles,
-            parserType,
-            highlightTopBackMax,
-          },
-        };
-      });
-
-      body.querySelectorAll(".process-group-filter").forEach(input => {
-        const idx = Number(input.dataset.groupIndex);
-        applyProcessFilter(idx, input.value);
-        input.addEventListener("input", () => {
-          filterQueries.set(idx, input.value);
-          applyProcessFilter(idx, input.value);
-        });
-      });
-
-      body.querySelectorAll("[data-group-process]").forEach(cb => {
-        cb.addEventListener("change", () => {
-          const targetIdx = Number(cb.dataset.groupIndex);
-          const procCode = String(cb.dataset.groupProcess || "").trim().toUpperCase();
-          if (cb.checked && procCode) {
-            body.querySelectorAll("[data-group-process]:checked").forEach(other => {
-              if (
-                Number(other.dataset.groupIndex) !== targetIdx
-                && String(other.dataset.groupProcess || "").trim().toUpperCase() === procCode
-              ) {
-                other.checked = false;
-              }
-            });
-          }
-          syncProcessAssignmentHints();
-        });
-      });
-
-      body.querySelectorAll("[data-remove-group]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          pendingNotice = "";
-          const current = readDomGroups();
-          current.splice(Number(btn.dataset.removeGroup), 1);
-          groups.splice(0, groups.length, ...current);
-          renderGroupsForm();
-        });
-      });
-      document.getElementById("addProcessGroupCardBtn").addEventListener("click", () => {
-        pendingNotice = "";
-        const current = readDomGroups();
-        const defIdx = current.findIndex(g => g.groupCode === "DEFAULT");
-        const newGroup = {
-          groupCode: `GROUP_${current.length + 1}`,
-          groupName: "New Process Group",
-          description: "",
-          processCodes: [],
-          isDefault: false,
-          rules: {
-            extraRequestFields: [],
-            templateProfiles: [],
-            parserType: "STANDARD_ANALYSIS_CONFIG",
-            highlightTopBackMax: false,
-          },
-        };
-        if (defIdx >= 0) current.splice(defIdx, 0, newGroup);
-        else current.push(newGroup);
-        groups.splice(0, groups.length, ...current);
-        renderGroupsForm();
-      });
-      document.getElementById("exportProcessGroupsBtn").addEventListener("click", () => {
-        const exported = JSON.stringify({version: 1, groups: readDomGroups()}, null, 2);
-        const blob = new Blob([exported], {type: "application/json"});
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "process_groups.json";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      });
-      const importInput = document.getElementById("importProcessGroupsFile");
-      document.getElementById("importProcessGroupsBtn").addEventListener("click", () => {
-        importInput?.click();
-      });
-      importInput?.addEventListener("change", async () => {
-        const file = importInput.files?.[0];
-        importInput.value = "";
-        if (!file) return;
-        const feedback = document.getElementById("processGroupsFeedback");
-        try {
-          if (file.size > 1024 * 1024) {
-            throw new Error("Process group JSON file exceeds 1 MB.");
-          }
-          const rawText = await file.text();
-          const imported = parseImportedProcessGroupsPayload(rawText);
-          groups.splice(0, groups.length, ...imported);
-          pendingNotice = "Imported process groups. Review changes and click Save Process Groups to apply.";
-          renderGroupsForm();
-        } catch (error) {
-          feedback.className = "system-message";
-          feedback.textContent = error.message;
-        }
-      });
-      document.getElementById("saveProcessGroupsBtn").addEventListener("click", async () => {
-        const feedback = document.getElementById("processGroupsFeedback");
-        const updated = readDomGroups();
-        try {
-          const saved = await fetchJson("/api/process-groups", {
-            method: "PUT",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({groups: updated}),
-          });
-          dialog.close();
-          if (typeof options.onSuccess === "function") {
-            await options.onSuccess(saved.groups);
-          }
-        } catch (error) {
-          feedback.className = "system-message";
-          feedback.textContent = error.message;
-        }
-      });
-    };
-
-    renderGroupsForm();
-  } catch (error) {
-    body.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
-  }
-}
-
-
 function processRequirement(processes, productCode) {
   return `
     ${_canManageCatalogAndGroups() ? `
       <div class="actions" style="justify-content:flex-end;margin-bottom:8px">
         <button type="button" onclick="openAddProcessDialog(${J(productCode)}, {nextOrder: ${processes.length + 1}, onSuccess: () => reqSearch()})">+ Add Process / Step</button>
-        <button type="button" onclick="openProcessGroupsDialog({onSuccess: () => reqSearch()})">Process Groups</button>
       </div>
     ` : ""}
     <div class="accordion">

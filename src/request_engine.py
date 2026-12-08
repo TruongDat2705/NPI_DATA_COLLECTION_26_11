@@ -37,6 +37,7 @@ class RequestEngine:
         )
 
         extra_fields = payload.get("extraFields")
+        field_labels = payload.get("fieldLabels")
         laserscribe = payload.get("laserscribe") or ""
         template_profile = payload.get("templateProfile") or ""
         with connection_context as connection:
@@ -181,6 +182,7 @@ class RequestEngine:
                 laserscribe=laserscribe,
                 extra_fields=extra_fields,
                 template_profile=template_profile,
+                field_labels=field_labels,
                 database_path=self.db.database_path,
             )
 
@@ -235,6 +237,7 @@ class RequestEngine:
             )
             row["laserscribe"] = meta["laserscribe"]
             row["extra_fields"] = meta["extraFields"]
+            row["extra_field_labels"] = meta["fieldLabels"]
             row["template_profile"] = meta["templateProfile"]
         return rows
 
@@ -272,6 +275,7 @@ class RequestEngine:
             meta = load_request_metadata(rid, database_path=self.db.database_path)
             o["laserscribe"] = meta["laserscribe"]
             o["extra_fields"] = meta["extraFields"]
+            o["extra_field_labels"] = meta["fieldLabels"]
             o["template_profile"] = meta["templateProfile"]
             group_id = o.get("request_group_id")
             o["request_group"] = None
@@ -288,6 +292,7 @@ class RequestEngine:
                     )
                     group_data["laserscribe"] = group_meta["laserscribe"]
                     group_data["extra_fields"] = group_meta["extraFields"]
+                    group_data["extra_field_labels"] = group_meta["fieldLabels"]
                     group_data["processes"] = []
                     for process in c.execute(
                         """

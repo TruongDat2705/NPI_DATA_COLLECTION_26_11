@@ -9,10 +9,10 @@ async function uploadExcel(
       fileId
     );
 
-  const file = fileInput?.files[0];
+  const files = [...(fileInput?.files || [])];
 
-  if (!file) {
-    alert("Choose an Excel file.");
+  if (!files.length) {
+    alert("Choose a file to upload.");
     return;
   }
 
@@ -20,10 +20,11 @@ async function uploadExcel(
     const formData =
       new FormData();
 
-    formData.append(
-      "file",
-      file
-    );
+    if (files.length === 1) {
+      formData.append("file", files[0]);
+    } else {
+      files.forEach(file => formData.append("files", file));
+    }
 
     const result = await fetchJson(
       `/api/requests/${encodeURIComponent(requestId)}/upload`,
@@ -58,20 +59,52 @@ async function uploadExcel(
       submissionActionsId(requestId)
     );
     const resultContainer = document.getElementById(resultId);
+    const uploadedName = result.fileName || files[files.length - 1]?.name || "";
+    const previewLabel = isExcelFileName(uploadedName) ? "Preview Excel" : "Preview File";
+    const activeList = Array.isArray(result.activeSubmissions) && result.activeSubmissions.length
+      ? result.activeSubmissions
+      : (Array.isArray(result.uploaded) && result.uploaded.length
+          ? result.uploaded.map(item => ({
+              submission_id: item.submissionId,
+              original_name: item.fileName,
+              version: item.version,
+              status: "UPLOADED",
+            }))
+          : [{
+              submission_id: result.submissionId,
+              original_name: uploadedName,
+              version: result.version,
+              status: "UPLOADED",
+            }]);
+    const listMarkup = submissionFileListMarkup(
+      activeList,
+      requestId,
+      resultId,
+      isCombined,
+      true,
+    );
     if (actions) {
-      actions.innerHTML = submissionActionButtons(result.submissionId);
-      resultContainer.innerHTML = '<span class="tag">Replacement file uploaded. Use Preview Excel to inspect or submit when ready.</span>';
-    } else {
+      actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId, uploadedName);
+      if (resultContainer) {
+        resultContainer.innerHTML = `<span class="tag">${files.length} file(s) uploaded. Total active: ${activeList.length}. Use ${E(previewLabel)} to inspect or submit when ready.</span>`;
+      }
+    } else if (resultContainer) {
       resultContainer.innerHTML = `
         <div id="${submissionActionsId(requestId)}" class="actions">
-          ${submissionActionButtons(result.submissionId)}
+          ${listMarkup || submissionActionButtons(result.submissionId, uploadedName)}
         </div>
-        <span class="tag">File uploaded. Use Preview Excel to inspect or submit when ready.</span>
+        <span class="tag">${files.length} file(s) uploaded. Use ${E(previewLabel)} to inspect or submit when ready.</span>
       `;
     }
+    if (fileInput) fileInput.value = "";
   } catch (error) {
     alert(error.message);
   }
+}
+
+function isExcelFileName(fileName = "") {
+  const normalized = String(fileName || "").trim();
+  return !normalized || /\.(xlsx|xlsm)$/i.test(normalized);
 }
 
 function submissionActionsId(requestId) {
@@ -79,12 +112,104 @@ function submissionActionsId(requestId) {
   return `submission-actions-${safeRequestId}`;
 }
 
-function submissionActionButtons(submissionId) {
+function submissionActionButtons(submissionId, fileName = "") {
   const downloadUrl = `/api/submissions/${encodeURIComponent(submissionId)}/download`;
+  const previewLabel = isExcelFileName(fileName) ? "Preview Excel" : "Preview File";
   return `
-    <button type="button" onclick="openPreview(${J(submissionId)})">Preview Excel</button>
+    <button type="button" onclick="openPreview(${J(submissionId)})">${previewLabel}</button>
     <button type="button" onclick="location.href=${J(downloadUrl)}">Download Original</button>
   `;
+}
+
+function submissionFileListMarkup(
+  submissions,
+  requestId,
+  resultId = "uploadResult",
+  isCombined = false,
+  canRemove = false,
+) {
+  const items = Array.isArray(submissions) ? submissions : [];
+  if (!items.length) return "";
+  if (items.length === 1 && !canRemove) {
+    return submissionActionButtons(
+      items[0].submission_id || items[0].submissionId,
+      items[0].original_name || items[0].fileName || "",
+    );
+  }
+  return `
+    <div class="submission-file-list">
+      ${items.map(item => {
+        const sid = item.submission_id || item.submissionId || "";
+        const fname = item.original_name || item.fileName || sid;
+        const canDrop = canRemove && String(item.status || "UPLOADED") === "UPLOADED";
+        return `
+          <div class="submission-file-item" data-submission-id="${E(sid)}">
+            <div class="submission-file-meta">
+              <b>${E(fname)}</b>
+              ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
+              ${item.uploaded_by ? `<span class="muted">${E(item.uploaded_by)}</span>` : ""}
+            </div>
+            <div class="submission-file-actions">
+              ${submissionActionButtons(sid, fname)}
+              ${canDrop ? `
+                <button type="button" class="danger"
+                  onclick="removePendingSubmission(${J(sid)}, ${J(requestId)}, ${J(resultId)}, ${isCombined ? "true" : "false"})">
+                  Remove
+                </button>
+              ` : ""}
+            </div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+async function removePendingSubmission(
+  submissionId,
+  requestId,
+  resultId = "uploadResult",
+  isCombined = false,
+) {
+  try {
+    const result = await fetchJson(
+      `/api/submissions/${encodeURIComponent(submissionId)}`,
+      {method: "DELETE"},
+    );
+    const activeList = Array.isArray(result?.activeSubmissions) ? result.activeSubmissions : [];
+    const actions = document.getElementById(submissionActionsId(requestId));
+    if (actions) {
+      actions.innerHTML = activeList.length
+        ? submissionFileListMarkup(activeList, requestId, resultId, isCombined, true)
+        : '<span class="muted">No files uploaded yet.</span>';
+    }
+    if (isCombined && currentCombinedGroupId) {
+      if (activeList.length) {
+        currentCombinedSubmissionIds[requestId] = activeList[0].submission_id;
+      } else {
+        delete currentCombinedSubmissionIds[requestId];
+      }
+      updateCombinedSubmitButton?.();
+      const uploadedCounter = document.getElementById("combinedUploadProgressCount");
+      if (uploadedCounter && currentCombinedRequestIds.length) {
+        uploadedCounter.textContent = String(Object.keys(currentCombinedSubmissionIds).length);
+      }
+    } else if (!isCombined) {
+      const submitButton = document.getElementById(`${resultId}-submit-button`);
+      if (submitButton) {
+        const nextId = activeList[0]?.submission_id || "";
+        submitButton.disabled = !nextId;
+        if (nextId) submitButton.dataset.submissionId = nextId;
+        else delete submitButton.dataset.submissionId;
+      }
+    }
+    const resultContainer = document.getElementById(resultId);
+    if (resultContainer) {
+      resultContainer.innerHTML = `<span class="tag">File removed. ${activeList.length} file(s) active.</span>`;
+    }
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 function submitSingleRequest(buttonId) {
@@ -239,13 +364,83 @@ async function openPreview(
         sheetName || ""
       )}`
     );
+    const previewType = preview.previewType || "excel";
+    selection = null;
+
+    if (previewType !== "excel") {
+      const inlineUrl = preview.inlineUrl
+        || `/api/submissions/${encodeURIComponent(submissionId)}/preview/file`;
+      let bodyMarkup = "";
+      if (previewType === "image") {
+        bodyMarkup = `
+          <div class="file-preview-stage">
+            <img class="file-preview-image" src="${E(inlineUrl)}" alt="${E(preview.fileName)}">
+          </div>
+        `;
+      } else if (previewType === "pdf") {
+        bodyMarkup = `
+          <div class="file-preview-stage">
+            <iframe class="file-preview-pdf" src="${E(inlineUrl)}" title="${E(preview.fileName)}"></iframe>
+          </div>
+          <div class="actions">
+            <a class="btn-link" href="${E(inlineUrl)}" target="_blank" rel="noopener noreferrer">Open PDF in New Tab</a>
+          </div>
+        `;
+      } else if (previewType === "csv") {
+        const rows = Array.isArray(preview.rows) ? preview.rows : [];
+        bodyMarkup = rows.length
+          ? `
+            <div class="spreadsheet">
+              <table class="sheet-table">
+                <tbody>
+                  ${rows.map((row, rowIndex) => `
+                    <tr>
+                      <th class="row-number">${rowIndex + 1}</th>
+                      ${(Array.isArray(row) ? row : []).map(cell => `<td>${E(cell)}</td>`).join("")}
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+            ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 200 rows. Download Original for the complete file.</p>' : ""}
+          `
+          : '<div class="empty">This CSV file is empty.</div>';
+      } else if (previewType === "text") {
+        bodyMarkup = `
+          <pre class="file-preview-text">${E(preview.text || "")}</pre>
+          ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 500 lines. Download Original for the complete file.</p>' : ""}
+        `;
+      } else {
+        bodyMarkup = `
+          <div class="empty">${E(preview.message || "Preview is not supported for this file format. Download the original file to view it.")}</div>
+        `;
+      }
+
+      work.innerHTML = `
+        <button type="button" onclick="returnFromPreview()">Back</button>
+        <h3>File Preview: ${E(preview.fileName)}</h3>
+        <p class="muted">Data analysis is only available for Excel (.xlsx, .xlsm) files.</p>
+        <div class="controls">
+          <button type="button" id="previewDownloadButton">Download Original</button>
+        </div>
+        ${bodyMarkup}
+      `;
+      window.previewData = null;
+      window.previewAnalysisSubmissionId = null;
+      document.getElementById("previewDownloadButton")?.addEventListener(
+        "click",
+        () => {
+          location.href = `/api/submissions/${encodeURIComponent(submissionId)}/download`;
+        }
+      );
+      return;
+    }
+
     const hasImages = preview.images?.length > 0;
     const hasPopulatedData = preview.rows.length > 1
       && preview.rows.slice(1).some(row => row.some(
         value => value !== "" && value !== null && value !== undefined
       ));
-
-    selection = null;
 
     work.innerHTML = `
       <button

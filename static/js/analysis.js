@@ -45,14 +45,6 @@ function _chippingVerdictBadge(verdict) {
 
 function renderChippingSummaryPanel(summary) {
   if (!summary) return "";
-  const h = summary.highlights || {};
-  const highlightCards = [
-    ["Highest Top Side Chipping", h.topSide],
-    ["Highest Back Side Chipping (Thickness)", h.backSide],
-    h.backSideLength ? ["Highest Back Side Chipping (Length)", h.backSideLength] : null,
-    h.wallSide ? ["Highest Side Wall Chipping", h.wallSide] : null,
-  ].filter(Boolean);
-
   const metrics = Array.isArray(summary.metrics) ? summary.metrics : [];
   const metadataList = Object.values(summary.formMetadata || {});
   const photos = (Array.isArray(summary.photos) ? summary.photos : []).filter(
@@ -74,29 +66,6 @@ function renderChippingSummaryPanel(summary) {
           ${_chippingVerdictBadge(summary.overallVerdict)}
         </div>
       </div>
-
-      ${highlightCards.length ? `
-        <div class="chipping-highlight-grid">
-          ${highlightCards.map(([title, item]) => item ? `
-            <article class="chipping-highlight-card">
-              <div class="chipping-highlight-top">
-                <span class="muted">${escapeHtml(title)}</span>
-                ${_chippingVerdictBadge(item.verdict)}
-              </div>
-              <div class="chipping-highlight-value">
-                <strong>${_formatChippingNumber(item.max, 2)}</strong>
-                <span>${escapeHtml(item.unit || "um")}</span>
-                <small class="muted">${escapeHtml(item.maxChannel || "-")} · No. ${escapeHtml(item.maxSampleNo ?? "-")}</small>
-              </div>
-              <div class="chipping-highlight-sub">
-                <span>CH1 Max: <b>${_formatChippingNumber(item.ch1Max, 2)}</b> (No. ${escapeHtml(item.ch1MaxSampleNo ?? "-")})</span>
-                <span>CH2 Max: <b>${_formatChippingNumber(item.ch2Max, 2)}</b> (No. ${escapeHtml(item.ch2MaxSampleNo ?? "-")})</span>
-                <span>Spec USL: <b>${item.usl !== null && item.usl !== undefined ? `${_formatChippingNumber(item.usl, 2)} ${escapeHtml(item.unit || "")}` : "-"}</b>${item.specSource === "FORM_SPEC" ? " (Form)" : item.specSource === "REQUEST_SPEC" ? " (Request)" : ""}</span>
-              </div>
-            </article>
-          ` : "").join("")}
-        </div>
-      ` : ""}
 
       ${metrics.length ? `
         <div class="wrap" style="margin-top:12px">

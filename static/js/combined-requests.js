@@ -43,25 +43,79 @@ function syncCombinedRequiresLaserscribe(selectedProcesses = null) {
   });
 }
 
-function syncCombinedDynamicRequestFields() {
+function getCombinedCustomFields(selectedProcesses = null) {
+  const list = Array.isArray(selectedProcesses)
+    ? selectedProcesses
+    : (productData?.processes || []).filter((_, idx) =>
+        Boolean(document.querySelector(`.combined-process-check[data-process-index="${idx}"]`)?.checked)
+      );
+  const byCode = new Map();
+  list.forEach(proc => {
+    const code = String(proc?.ProcessCode || proc?.processCode || "").trim().toUpperCase();
+    const matched = (productData?.processes || []).find(
+      item => String(item.ProcessCode || "").trim().toUpperCase() === code
+    );
+    const rules = matched?.ProcessGroup?.rules || proc?.ProcessGroup?.rules || {};
+    (rules.customFields || []).forEach(cf => {
+      const cfCode = String(cf?.code || "").trim().toLowerCase();
+      if (!cfCode) return;
+      if (!byCode.has(cfCode)) {
+        byCode.set(cfCode, {
+          code: cfCode,
+          label: String(cf.label || cfCode),
+          placeholder: String(cf.placeholder || ""),
+          required: Boolean(cf.required),
+        });
+      } else {
+        const existing = byCode.get(cfCode);
+        existing.required = Boolean(existing.required || cf.required);
+        if (!existing.placeholder && cf.placeholder) existing.placeholder = String(cf.placeholder);
+      }
+    });
+  });
+  return [...byCode.values()];
+}
+
+function syncCombinedDynamicRequestFields(preservedExtraValues = null) {
   const label = document.getElementById("combinedLaserscribeLabel");
-  if (!label) return;
-  const visible = syncCombinedRequiresLaserscribe();
-  label.classList.toggle("hide", !visible);
+  if (label) {
+    const visible = syncCombinedRequiresLaserscribe();
+    label.classList.toggle("hide", !visible);
+  }
+  const container = document.getElementById("combinedCustomExtraFields");
+  if (!container) return;
+  const currentValues = preservedExtraValues && typeof preservedExtraValues === "object"
+    ? {...preservedExtraValues}
+    : {};
+  container.querySelectorAll("[data-custom-extra-code]").forEach(input => {
+    const code = String(input.dataset.customExtraCode || "").trim().toLowerCase();
+    if (code && !(code in currentValues)) {
+      currentValues[code] = input.value;
+    }
+  });
+  const fields = getCombinedCustomFields();
+  container.innerHTML = fields.map(cf => `
+    <label class="combined-custom-extra-field">
+      <span>${E(cf.label)}${cf.required ? ' <span class="muted">*</span>' : ""}</span>
+      <input type="text" data-custom-extra-code="${E(cf.code)}" maxlength="200"
+        placeholder="${E(cf.placeholder || "")}" value="${E(currentValues[cf.code] ?? "")}">
+    </label>
+  `).join("");
 }
 
 function syncCombinedTemplateSelection(processIndex) {
   const process = productData?.processes?.[processIndex];
-  const select = document.querySelector(`.combined-template-profile[data-process-index="${processIndex}"]`);
+  const checked = [...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`)];
   const status = document.querySelector(`.combined-template-status[data-process-index="${processIndex}"]`);
   const previewButton = document.querySelector(`.combined-template-preview-button[data-process-index="${processIndex}"]`);
-  if (!process || !select) return;
-  const code = String(select.value || "").trim().toUpperCase();
+  if (!process) return;
   if (status) {
-    status.textContent = code ? `Form: ${getCombinedTemplateLabel(code)}` : "No fixed form selected";
+    status.textContent = checked.length
+      ? `${checked.length} form(s): ${checked.map(el => el.dataset.label || el.value).join(", ")}`
+      : "No template selected";
   }
-  if (previewButton && code) {
-    previewButton.disabled = false;
+  if (previewButton) {
+    previewButton.disabled = !checked.length && !previewButton.dataset.hasDefault;
   }
 }
 
@@ -125,20 +179,26 @@ async function openCombinedRequestBuilder() {
                 data-process-index="${processIndex}">
               Excel file required
             </label>
-            ${allowedProfiles.length ? `
-              <label class="process-template-profile-label">
-                Excel Form
-                <select class="combined-template-profile"
-                  data-process-index="${processIndex}"
-                  onchange="syncCombinedTemplateSelection(${processIndex})">
+            <div class="combined-template-selector" data-process-index="${processIndex}">
+              ${allowedProfiles.length ? `
+                <div class="combined-template-checkbox-list">
                   ${allowedProfiles.map((profileCode, idx) => `
-                    <option value="${E(profileCode)}"${idx === 0 ? " selected" : ""}>
-                      ${E(getCombinedTemplateLabel(profileCode))}
-                    </option>
+                    <label class="combined-template-option">
+                      <input type="checkbox"
+                        class="combined-template-check"
+                        data-process-index="${processIndex}"
+                        data-kind="fixed"
+                        data-label="${E(getCombinedTemplateLabel(profileCode))}"
+                        value="${E(profileCode)}"${idx === 0 ? " checked" : ""}
+                        onchange="syncCombinedTemplateSelection(${processIndex})">
+                      <span>${E(getCombinedTemplateLabel(profileCode))}</span>
+                      <button type="button" class="combined-template-mini-preview"
+                        onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, ${J(profileCode)}, '')">Preview</button>
+                    </label>
                   `).join("")}
-                </select>
-              </label>
-            ` : ""}
+                </div>
+              ` : ""}
+            </div>
             <div class="combined-template-actions">
               <span class="combined-template-status muted" data-process-index="${processIndex}"></span>
               <button type="button" class="combined-template-preview-button"
@@ -189,6 +249,7 @@ async function openCombinedRequestBuilder() {
       <label>Lot ID<input id="combinedLot" maxlength="120"></label>
       <label>Quantity<input id="combinedQty" maxlength="120"></label>
       <label id="combinedLaserscribeLabel" class="hide">Laserscribe<input id="combinedLaserscribe" maxlength="120" placeholder="Enter wafer laserscribe ID"></label>
+      <div id="combinedCustomExtraFields" style="display:contents"></div>
       <label>Build<select id="combinedBuild" onchange="toggleCombinedOtherBuild(this.value)">
         <option value="">Select a Build</option>
         <option>Qual</option><option>LAR</option><option>PcZ</option>
@@ -249,9 +310,9 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
     const requiresExcel = Boolean(
       document.querySelector(`.combined-excel-required[data-process-index="${idx}"]`)?.checked
     );
-    const templateProfile = String(
-      document.querySelector(`.combined-template-profile[data-process-index="${idx}"]`)?.value || ""
-    ).trim().toUpperCase();
+    const selectedTemplateIds = [
+      ...document.querySelectorAll(`.combined-template-check[data-process-index="${idx}"]:checked`),
+    ].map(el => String(el.value || "").trim()).filter(Boolean);
     const checkedCodes = new Set();
     document.querySelectorAll(`.combined-item-check[data-process-index="${idx}"]:checked`).forEach(input => {
       const row = input.closest(".combined-data-row");
@@ -259,8 +320,8 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
       const itemCode = String(codeField?.value || "").trim().toUpperCase();
       if (itemCode) checkedCodes.add(itemCode);
     });
-    if (code && (processChecked || requiresExcel || templateProfile || checkedCodes.size)) {
-      savedProcesses.set(code, {processChecked, requiresExcel, templateProfile, checkedCodes});
+    if (code && (processChecked || requiresExcel || selectedTemplateIds.length || checkedCodes.size)) {
+      savedProcesses.set(code, {processChecked, requiresExcel, selectedTemplateIds, checkedCodes});
     }
   });
   const step2Snapshot = {
@@ -268,6 +329,11 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
     lotId: document.getElementById("combinedLot")?.value || "",
     quantity: document.getElementById("combinedQty")?.value || "",
     laserscribe: document.getElementById("combinedLaserscribe")?.value || "",
+    extraFields: Object.fromEntries(
+      [...document.querySelectorAll("#combinedCustomExtraFields [data-custom-extra-code]")]
+        .map(el => [String(el.dataset.customExtraCode || "").trim().toLowerCase(), el.value || ""])
+        .filter(([code]) => Boolean(code))
+    ),
     build: document.getElementById("combinedBuild")?.value || "",
     otherBuild: document.getElementById("combinedOtherBuild")?.value || "",
     priority: document.getElementById("combinedPriority")?.value || "",
@@ -303,8 +369,11 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
     const profileSelect = document.querySelector(`.combined-template-profile[data-process-index="${idx}"]`);
     if (saved) {
       if (excelCheck) excelCheck.checked = saved.requiresExcel;
-      if (profileSelect && saved.templateProfile && [...profileSelect.options].some(o => o.value === saved.templateProfile)) {
-        profileSelect.value = saved.templateProfile;
+      if (Array.isArray(saved.selectedTemplateIds) && saved.selectedTemplateIds.length) {
+        const idSet = new Set(saved.selectedTemplateIds);
+        document.querySelectorAll(`.combined-template-check[data-process-index="${idx}"]`).forEach(el => {
+          el.checked = idSet.has(String(el.value || "").trim());
+        });
         syncCombinedTemplateSelection(idx);
       }
       if (saved.checkedCodes.size) {
@@ -339,7 +408,7 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
   document.querySelectorAll(".combined-operator-check").forEach(input => {
     input.checked = step2Snapshot.operatorIds.has(String(input.value));
   });
-  syncCombinedDynamicRequestFields();
+  syncCombinedDynamicRequestFields(step2Snapshot.extraFields);
 }
 
 function resizeCombinedDataField(field) {
@@ -568,49 +637,103 @@ async function loadCombinedTemplateAvailability() {
       combinedFixedTemplateCatalog = data.fixedProfiles;
     }
     const templates = Array.isArray(data?.templates) ? data.templates : [];
-    const byProcess = new Map(
-      templates
-        .filter(item => String(item.productCode || "").trim().toLowerCase() === productCode)
-        .map(item => [String(item.processCode || "").trim().toLowerCase(), item])
-    );
+    const byProcess = new Map();
+    templates
+      .filter(item => String(item.productCode || "").trim().toLowerCase() === productCode)
+      .forEach(item => {
+        const key = String(item.processCode || "").trim().toLowerCase();
+        if (!byProcess.has(key)) byProcess.set(key, []);
+        byProcess.get(key).push(item);
+      });
     (productData.processes || []).forEach((process, processIndex) => {
       const processCode = String(process.ProcessCode || "").trim().toLowerCase();
-      const match = byProcess.get(processCode);
+      const uploadedList = byProcess.get(processCode) || [];
       const allowedProfiles = combinedProcessAllowedProfiles(process);
-      const profileSelect = document.querySelector(
-        `.combined-template-profile[data-process-index="${processIndex}"]`
+      const selector = document.querySelector(
+        `.combined-template-selector[data-process-index="${processIndex}"]`
       );
-      const selectedProfile = String(profileSelect?.value || allowedProfiles[0] || "").trim().toUpperCase();
+      if (selector) {
+        const previouslyChecked = new Set(
+          [...selector.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`)]
+            .map(el => String(el.value || "").trim())
+        );
+        const fixedItems = allowedProfiles.map((profileCode, idx) => {
+          const isChecked = previouslyChecked.size ? previouslyChecked.has(profileCode) : idx === 0;
+          return `
+            <label class="combined-template-option">
+              <input type="checkbox"
+                class="combined-template-check"
+                data-process-index="${processIndex}"
+                data-kind="fixed"
+                data-label="${E(getCombinedTemplateLabel(profileCode))}"
+                value="${E(profileCode)}"${isChecked ? " checked" : ""}
+                onchange="syncCombinedTemplateSelection(${processIndex})">
+              <span>${E(getCombinedTemplateLabel(profileCode))}</span>
+              <button type="button" class="combined-template-mini-preview"
+                onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, ${J(profileCode)}, '')">Preview</button>
+            </label>
+          `;
+        });
+        const uploadedItems = uploadedList.map((tpl, idx) => {
+          const tid = String(tpl.templateId || "LEGACY");
+          const label = tpl.templateName || tpl.fileName || tid;
+          const isChecked = previouslyChecked.size
+            ? previouslyChecked.has(tid)
+            : (!allowedProfiles.length && idx === 0);
+          return `
+            <label class="combined-template-option">
+              <input type="checkbox"
+                class="combined-template-check"
+                data-process-index="${processIndex}"
+                data-kind="uploaded"
+                data-label="${E(label)}"
+                value="${E(tid)}"${isChecked ? " checked" : ""}
+                onchange="syncCombinedTemplateSelection(${processIndex})">
+              <span>${E(label)} <small class="muted">(${E(tpl.fileName)})</small></span>
+              <button type="button" class="combined-template-mini-preview"
+                onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, '', ${J(tid)})">Preview</button>
+            </label>
+          `;
+        });
+        const combinedMarkup = [...fixedItems, ...uploadedItems].join("");
+        selector.innerHTML = combinedMarkup
+          ? `<div class="combined-template-checkbox-list">${combinedMarkup}</div>`
+          : "";
+      }
       const previewButton = document.querySelector(
         `.combined-template-preview-button[data-process-index="${processIndex}"]`
       );
-      const status = document.querySelector(
-        `.combined-template-status[data-process-index="${processIndex}"]`
-      );
-      if (previewButton) previewButton.disabled = !(match || selectedProfile);
-      if (status) {
-        status.textContent = selectedProfile
-          ? `Form: ${getCombinedTemplateLabel(selectedProfile)}`
-          : (match ? `Template: ${match.fileName || "Uploaded"}` : "No template uploaded");
+      if (previewButton) {
+        previewButton.dataset.hasDefault = (uploadedList.length || allowedProfiles.length) ? "1" : "";
+        previewButton.disabled = !(uploadedList.length || allowedProfiles.length);
       }
+      syncCombinedTemplateSelection(processIndex);
     });
   } catch (error) {
     console.error("Unable to load process template availability.", error);
   }
 }
 
-function previewCombinedProcessTemplate(processIndex) {
+function previewCombinedProcessTemplate(processIndex, explicitProfile = null, explicitTemplateId = null) {
   const process = productData?.processes?.[processIndex];
   const productCode = productData?.product?.ProductCode;
   if (!process || !productCode || typeof openProcessTemplatePreview !== "function") return;
-  const templateProfile = String(
-    document.querySelector(`.combined-template-profile[data-process-index="${processIndex}"]`)?.value || ""
-  ).trim().toUpperCase();
+  let templateProfile = explicitProfile !== null ? String(explicitProfile || "").trim().toUpperCase() : "";
+  let templateId = explicitTemplateId !== null ? String(explicitTemplateId || "").trim() : "";
+  if (explicitProfile === null && explicitTemplateId === null) {
+    const firstChecked = document.querySelector(`.combined-template-check[data-process-index="${processIndex}"]:checked`);
+    if (firstChecked?.dataset.kind === "uploaded") {
+      templateId = String(firstChecked.value || "").trim();
+    } else if (firstChecked) {
+      templateProfile = String(firstChecked.value || "").trim().toUpperCase();
+    }
+  }
   openProcessTemplatePreview({
     productCode,
     processCode: process.ProcessCode,
     processName: process.ProcessName,
     templateProfile,
+    templateId,
     draftItems: collectCombinedProcessItems(processIndex),
   });
 }
@@ -631,14 +754,18 @@ function collectCombinedRequestPayload() {
     );
     const items = collectCombinedProcessItems(processIndex);
     if (!processCheck?.checked) return null;
-    const templateProfile = String(
-      document.querySelector(`.combined-template-profile[data-process-index="${processIndex}"]`)?.value || ""
-    ).trim().toUpperCase();
+    const checkedTemplates = [
+      ...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`),
+    ];
+    const templateIds = checkedTemplates.map(el => String(el.value || "").trim()).filter(Boolean);
+    const firstFixed = checkedTemplates.find(el => el.dataset.kind === "fixed");
+    const templateProfile = String(firstFixed?.value || "").trim().toUpperCase();
     return {
       processCode: process.ProcessCode,
       processName: process.ProcessName,
       ProcessGroup: process.ProcessGroup,
       templateProfile: templateProfile || undefined,
+      templateIds,
       templateProfileLabel: templateProfile ? getCombinedTemplateLabel(templateProfile) : "",
       requiresExcel: Boolean(document.querySelector(
         `.combined-excel-required[data-process-index="${processIndex}"]`
@@ -651,6 +778,14 @@ function collectCombinedRequestPayload() {
   const laserscribe = showLaserscribe
     ? (document.getElementById("combinedLaserscribe")?.value.trim() || "")
     : "";
+  const customFieldDefs = getCombinedCustomFields(processes);
+  const extraFields = {};
+  customFieldDefs.forEach(cf => {
+    const val = document.querySelector(
+      `#combinedCustomExtraFields [data-custom-extra-code="${cf.code}"]`
+    )?.value.trim() || "";
+    if (val) extraFields[cf.code] = val;
+  });
   return {
     packageCode: productData.package.PackageCode, productCode: productData.product.ProductCode,
     productName: productData.product.ProductName,
@@ -660,6 +795,8 @@ function collectCombinedRequestPayload() {
     lotId: document.getElementById("combinedLot")?.value.trim(),
     quantity: document.getElementById("combinedQty")?.value.trim(),
     laserscribe,
+    extraFields,
+    customFieldDefs,
     dueDate: document.getElementById("combinedDate")?.value,
     note: document.getElementById("combinedNote")?.value.trim(), processes,
   };
@@ -683,6 +820,7 @@ async function submitCombinedRequest() {
   if (previousButton) previousButton.disabled = true;
   const requestPayload = {
     ...payload,
+    extraFields: payload.extraFields || {},
     processes: payload.processes.map(({processCode, processName, requiresExcel, templateProfile, items}) => ({
       processCode,
       processName,
@@ -691,6 +829,7 @@ async function submitCombinedRequest() {
       items,
     })),
   };
+  delete requestPayload.customFieldDefs;
   try {
     const result = await fetchJson("/api/request-groups", {
       method: "POST",
@@ -768,10 +907,10 @@ async function listRequestGroups(
           <div id="requestHistoryStats">${workspaceSummary(groups, savedFilters.quick, "filterRequestHistoryQuick", true)}</div>
           <div class="request-history-filters">
         <label>
-          Search request ID or name, product, lot or operator
+          Search request
           <input id="requestHistorySearch" type="search"
             value="${E(savedFilters.search || "")}"
-            placeholder="Request, product, lot or operator" autocomplete="off">
+            placeholder="Search request" autocomplete="off">
         </label>
         <label>
           Product
@@ -1016,6 +1155,12 @@ async function openRequestGroup(groupId, targetId = null) {
         <div>Lot ID: <b>${E(group.lot_id || "-")}</b></div>
         <div>Quantity: <b>${E(group.quantity || "-")}</b></div>
         ${group.laserscribe ? `<div>Laserscribe: <b>${E(group.laserscribe)}</b></div>` : ""}
+        ${Object.entries(group.extra_fields || {})
+          .filter(([code, val]) => code !== "laserscribe" && String(val || "").trim())
+          .map(([code, val]) => {
+            const fieldLabel = group.extra_field_labels?.[code] || code.replace(/_/g, " ");
+            return `<div>${E(fieldLabel)}: <b>${E(val)}</b></div>`;
+          }).join("")}
         <div>Completed Date: <b>${E(group.due_date || "-")}</b> ${detailOverdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${detailOverdueDays}d</span>` : ""}</div>
       </div>
       ${group.note?.trim()
@@ -1053,6 +1198,21 @@ async function openRequestGroup(groupId, targetId = null) {
           <div class="workflow-next-step">
             <b>Next step:</b> ${E(workflowNextStep(process.status, role, process.requires_excel))}
           </div>
+          ${
+            role === "owner"
+            && isCombinedRequest
+            && !["APPROVED", "CANCELLED"].includes(process.status)
+              ? `<div class="owner-excel-toggle actions" style="align-items:center;gap:10px;margin:8px 0">
+                  <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500">
+                    <input type="checkbox" id="ownerExcelReq-${E(process.request_id)}"${process.requires_excel ? " checked" : ""}>
+                    Excel file required
+                  </label>
+                  <button type="button" onclick="updateProcessExcelRequired(${J(group.group_id)}, ${J(process.request_id)}, ${J(targetId)})">
+                    Update File Requirement
+                  </button>
+                </div>`
+              : ""
+          }
           ${dataTable(process.items)}
           ${
             role === "owner"
@@ -1062,12 +1222,12 @@ async function openRequestGroup(groupId, targetId = null) {
               ? renderProcessSpecEditor(group.group_id, process)
               : ""
           }
-          ${process.requires_excel && process.submission_id ? `
+          ${process.requires_excel && (Array.isArray(process.submissions) && process.submissions.length ? process.submissions.length : process.submission_id) ? `
             ${role !== "owner" || process.submission_status === "SUBMITTED"
               ? `<div class="submission-trace">
-                  File: ${E(process.submission_original_name || "-")} · Version ${E(process.submission_version ?? "-")} ·
-                  Uploaded by ${E(process.submission_uploaded_by || "-")} ·
-                  ${E(formatSubmissionTimestamp(process.submission_uploaded_at))}
+                  ${(Array.isArray(process.submissions) && process.submissions.length > 1)
+                    ? `${process.submissions.length} file(s) attached`
+                    : `File: ${E(process.submission_original_name || "-")} · Version ${E(process.submission_version ?? "-")} · Uploaded by ${E(process.submission_uploaded_by || "-")} · ${E(formatSubmissionTimestamp(process.submission_uploaded_at))}`}
                 </div>`
               : ""}
           ` : process.requires_excel
@@ -1075,13 +1235,19 @@ async function openRequestGroup(groupId, targetId = null) {
             : '<div class="submission-trace">Excel file not required for this process.</div>'}
           ${
             process.requires_excel
-            &&
-            (role === "operator" || role === "admin"
-              || process.submission_status === "SUBMITTED")
-            && process.submission_id
+            && (role === "operator" || role === "admin" || process.submission_status === "SUBMITTED")
+            && (process.submission_id || (Array.isArray(process.submissions) && process.submissions.length))
               ? `
                 <div id="${submissionActionsId(process.request_id)}" class="actions">
-                  ${submissionActionButtons(process.submission_id)}
+                  ${typeof submissionFileListMarkup === "function" && Array.isArray(process.submissions) && process.submissions.length
+                    ? submissionFileListMarkup(
+                        process.submissions,
+                        process.request_id,
+                        `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
+                        isCombinedRequest,
+                        role === "operator" && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
+                      )
+                    : submissionActionButtons(process.submission_id, process.submission_original_name)}
                 </div>
               `
               : ""
@@ -1095,7 +1261,8 @@ async function openRequestGroup(groupId, targetId = null) {
                   process.request_id,
                   group.product_code,
                   process.process_code,
-                  process.template_profile || ""
+                  process.template_profile || "",
+                  process.selected_templates || null
                 )
               : ""
           }
@@ -1298,6 +1465,27 @@ async function saveProcessSpecs(groupId, requestId, panelId, noteId) {
     await refreshRequestAfterManage(groupId);
   } catch (error) {
     alert(error.message);
+  }
+}
+
+async function updateProcessExcelRequired(groupId, requestId, targetId = "work") {
+  if (role !== "owner") return;
+  const checkbox = document.getElementById(`ownerExcelReq-${requestId}`);
+  if (!checkbox) return;
+  const requiresExcel = Boolean(checkbox.checked);
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/excel-required`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({requiresExcel}),
+      }
+    );
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+    await openRequestGroup(groupId, targetId);
   }
 }
 

@@ -1,11 +1,100 @@
 import base64
+import csv
 from datetime import date, datetime
+import io
 from pathlib import Path, PureWindowsPath
 import uuid
 
 from openpyxl.utils import get_column_letter
 
 from src.excel_safety import safe_load_workbook, validate_ooxml_archive
+
+
+EXCEL_SUBMISSION_EXTENSIONS = {".xlsx", ".xlsm"}
+IMAGE_SUBMISSION_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
+PDF_SUBMISSION_EXTENSIONS = {".pdf"}
+INLINE_PREVIEW_MIME_TYPES = {
+    **IMAGE_SUBMISSION_MIME_TYPES,
+    ".pdf": "application/pdf",
+}
+TEXT_SUBMISSION_EXTENSIONS = {".csv", ".txt"}
+OFFICE_DOWNLOAD_EXTENSIONS = {".xls", ".doc", ".docx", ".ppt", ".pptx"}
+ALLOWED_SUBMISSION_EXTENSIONS = (
+    EXCEL_SUBMISSION_EXTENSIONS
+    | set(IMAGE_SUBMISSION_MIME_TYPES)
+    | PDF_SUBMISSION_EXTENSIONS
+    | TEXT_SUBMISSION_EXTENSIONS
+    | OFFICE_DOWNLOAD_EXTENSIONS
+)
+MAX_TEXT_PREVIEW_BYTES = 200 * 1024
+MAX_CSV_PREVIEW_ROWS = 200
+MAX_CSV_PREVIEW_COLS = 50
+MAX_TEXT_PREVIEW_LINES = 500
+OLE2_HEADER = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def is_excel_submission_extension(extension):
+    """Return True when the file extension supports Excel analysis."""
+    return str(extension or "").strip().lower() in EXCEL_SUBMISSION_EXTENSIONS
+
+
+def validate_submission_file(file_name, file_bytes):
+    """Validate submission filename extension and magic-byte/archive content."""
+    safe_name = Path(str(file_name or "")).name.strip()
+    ext = Path(safe_name).suffix.lower()
+    if not safe_name or ext not in ALLOWED_SUBMISSION_EXTENSIONS:
+        raise ValueError(
+            "Unsupported file type. Allowed formats: .xlsx, .xlsm, .xls, "
+            ".csv, .txt, .pdf, .png, .jpg, .jpeg, .gif, .webp, .bmp, "
+            ".doc, .docx, .ppt, .pptx."
+        )
+    if not file_bytes:
+        raise ValueError("The uploaded file is empty.")
+
+    if ext in EXCEL_SUBMISSION_EXTENSIONS:
+        validate_ooxml_archive(file_bytes, allow_macros=(ext == ".xlsm"))
+    elif ext in {".docx", ".pptx"}:
+        validate_ooxml_archive(file_bytes, allow_macros=False)
+    elif ext == ".png" and not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Invalid PNG image content.")
+    elif ext in {".jpg", ".jpeg"} and not file_bytes.startswith(b"\xff\xd8\xff"):
+        raise ValueError("Invalid JPEG image content.")
+    elif ext == ".gif" and not file_bytes.startswith((b"GIF87a", b"GIF89a")):
+        raise ValueError("Invalid GIF image content.")
+    elif ext == ".webp" and not (
+        len(file_bytes) >= 12 and file_bytes[:4] == b"RIFF" and file_bytes[8:12] == b"WEBP"
+    ):
+        raise ValueError("Invalid WebP image content.")
+    elif ext == ".bmp" and not file_bytes.startswith(b"BM"):
+        raise ValueError("Invalid BMP image content.")
+    elif ext == ".pdf":
+        header = file_bytes[:1024].lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not header.startswith(b"%PDF-"):
+            raise ValueError("Invalid PDF document content.")
+    elif ext in {".xls", ".doc", ".ppt"} and not file_bytes.startswith(OLE2_HEADER):
+        raise ValueError(f"Invalid {ext} document content.")
+    elif ext in TEXT_SUBMISSION_EXTENSIONS and b"\x00" in file_bytes[:8192]:
+        raise ValueError(f"Invalid {ext} text content.")
+
+    return safe_name, ext
+
+
+def _read_text_snippet(stored_path):
+    with stored_path.open("rb") as handle:
+        raw = handle.read(MAX_TEXT_PREVIEW_BYTES + 1)
+    truncated = len(raw) > MAX_TEXT_PREVIEW_BYTES
+    snippet = raw[:MAX_TEXT_PREVIEW_BYTES]
+    try:
+        return snippet.decode("utf-8-sig"), truncated
+    except UnicodeDecodeError:
+        return snippet.decode("latin-1", errors="replace"), truncated
 
 
 def legacy_submission_tail(stored_path):
@@ -58,10 +147,12 @@ class SubmissionEngine:
     def upload(self, rid, name, data, user):
         from app.security import resolve_path_within
 
-        safe_name = Path(str(name or "")).name.strip()
-        ext = Path(safe_name).suffix.lower()
-        if not safe_name or ext not in (".xlsx", ".xlsm"):
-            raise ValueError("Only .xlsx and .xlsm files are supported.")
+        if isinstance(data, (bytes, bytearray)):
+            file_bytes = bytes(data)
+        else:
+            encoded = str(data).split(",")[-1]
+            file_bytes = base64.b64decode(encoded, validate=True)
+        safe_name, ext = validate_submission_file(name, file_bytes)
         if (
             not rid
             or "/" in str(rid)
@@ -69,12 +160,6 @@ class SubmissionEngine:
             or ".." in Path(str(rid)).parts
         ):
             raise ValueError("Invalid request identifier.")
-        if isinstance(data, (bytes, bytearray)):
-            file_bytes = bytes(data)
-        else:
-            encoded = str(data).split(",")[-1]
-            file_bytes = base64.b64decode(encoded, validate=True)
-        validate_ooxml_archive(file_bytes, allow_macros=(ext == ".xlsm"))
         sid = "SUB-" + uuid.uuid4().hex[:8].upper()
         now = datetime.now().isoformat(timespec="seconds")
         with self.db.connect() as c:
@@ -123,11 +208,54 @@ class SubmissionEngine:
             )
         return {"submissionId": sid, "version": v, "fileName": safe_name}
 
+    def remove_uploaded_submission(self, sid, user):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            s = c.execute(
+                "SELECT * FROM submissions WHERE submission_id=?",
+                (sid,),
+            ).fetchone()
+            if not s:
+                return None
+            request_row = c.execute(
+                "SELECT status FROM requests WHERE request_id=?",
+                (s["request_id"],),
+            ).fetchone()
+            if not request_row or request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+                raise ValueError(
+                    "Files can only be removed before the request is submitted for review."
+                )
+            if s["status"] != "UPLOADED":
+                raise ValueError("Only pending uploaded files can be removed.")
+            c.execute(
+                "UPDATE submissions SET status='REMOVED' WHERE submission_id=? AND status='UPLOADED'",
+                (sid,),
+            )
+            c.execute(
+                "INSERT INTO history(request_id,old_status,new_status,changed_by,changed_at,note) VALUES(?,?,?,?,?,?)",
+                (
+                    s["request_id"],
+                    request_row["status"],
+                    request_row["status"],
+                    user,
+                    now,
+                    f"Removed pending file {s['original_name']} ({sid}).",
+                ),
+            )
+        return dict(s)
+
     def submit(self, sid, user):
         results = self.submit_many([sid], user)
         return results[0] if results else None
 
-    def _submit_many_in_connection(self, c, submission_ids, user):
+    def _submit_many_in_connection(
+        self,
+        c,
+        submission_ids,
+        user,
+        allowed_submission_ids_by_request=None,
+    ):
         now = datetime.now().isoformat(timespec="seconds")
         validated = []
         for sid in submission_ids:
@@ -143,69 +271,101 @@ class SubmissionEngine:
             ).fetchone()
             if not request_row:
                 return None
-            latest = c.execute(
-                "SELECT submission_id,status FROM submissions "
-                "WHERE request_id=? ORDER BY version DESC LIMIT 1",
-                (s["request_id"],),
-            ).fetchone()
             if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
                 raise ValueError(
                     "This request is no longer accepting submissions."
                 )
-            if (
-                s["status"] != "UPLOADED"
-                or latest["submission_id"] != sid
-                or latest["status"] != "UPLOADED"
-            ):
-                raise ValueError(
-                    "Only the latest uploaded version can be submitted."
-                )
+            allowed_for_req = (
+                allowed_submission_ids_by_request.get(s["request_id"])
+                if allowed_submission_ids_by_request is not None
+                else None
+            )
+            if allowed_for_req is not None:
+                if s["status"] != "UPLOADED" or sid not in allowed_for_req:
+                    raise ValueError(
+                        "Only active uploaded files can be submitted."
+                    )
+            else:
+                latest = c.execute(
+                    "SELECT submission_id,status FROM submissions "
+                    "WHERE request_id=? ORDER BY version DESC LIMIT 1",
+                    (s["request_id"],),
+                ).fetchone()
+                if (
+                    s["status"] != "UPLOADED"
+                    or latest["submission_id"] != sid
+                    or latest["status"] != "UPLOADED"
+                ):
+                    raise ValueError(
+                        "Only the latest uploaded version can be submitted."
+                    )
             validated.append((sid, s["request_id"], request_row["status"]))
 
         results = []
+        updated_requests = set()
         for sid, request_id, old_status in validated:
             submission_update = c.execute(
                 "UPDATE submissions SET status=?,submitted_at=? "
                 "WHERE submission_id=? AND status=?",
                 ("SUBMITTED", now, sid, "UPLOADED"),
             )
-            request_update = c.execute(
-                "UPDATE requests SET status=? "
-                "WHERE request_id=? AND status=?",
-                ("PENDING_REVIEW", request_id, old_status),
-            )
-            if (
-                submission_update.rowcount != 1
-                or request_update.rowcount != 1
-            ):
+            if submission_update.rowcount != 1:
                 raise ValueError(
                     "This request changed while it was being submitted. "
                     "Refresh and try again."
                 )
-            c.execute(
-                "INSERT INTO history("
-                "request_id,old_status,new_status,changed_by,changed_at,note"
-                ") VALUES(?,?,?,?,?,?)",
-                (
-                    request_id,
-                    old_status,
-                    "PENDING_REVIEW",
-                    user,
-                    now,
-                    "Excel file submitted for Owner review.",
-                ),
-            )
-            results.append(
-                {"status": "PENDING_REVIEW", "requestId": request_id}
-            )
+            if request_id not in updated_requests:
+                request_update = c.execute(
+                    "UPDATE requests SET status=? "
+                    "WHERE request_id=? AND status=?",
+                    ("PENDING_REVIEW", request_id, old_status),
+                )
+                if request_update.rowcount != 1:
+                    raise ValueError(
+                        "This request changed while it was being submitted. "
+                        "Refresh and try again."
+                    )
+                c.execute(
+                    "INSERT INTO history("
+                    "request_id,old_status,new_status,changed_by,changed_at,note"
+                    ") VALUES(?,?,?,?,?,?)",
+                    (
+                        request_id,
+                        old_status,
+                        "PENDING_REVIEW",
+                        user,
+                        now,
+                        "Submission files submitted for Owner review.",
+                    ),
+                )
+                updated_requests.add(request_id)
+                results.append(
+                    {"status": "PENDING_REVIEW", "requestId": request_id}
+                )
         return results
 
-    def submit_many(self, submission_ids, user, connection=None):
+    def submit_many(
+        self,
+        submission_ids,
+        user,
+        connection=None,
+        allowed_submission_ids_by_request=None,
+    ):
         if connection is not None:
-            return self._submit_many_in_connection(connection, submission_ids, user)
+            return self._submit_many_in_connection(
+                connection,
+                submission_ids,
+                user,
+                allowed_submission_ids_by_request=allowed_submission_ids_by_request,
+            )
         with self.db.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            return self._submit_many_in_connection(c, submission_ids, user)
+            return self._submit_many_in_connection(
+                c,
+                submission_ids,
+                user,
+                allowed_submission_ids_by_request=allowed_submission_ids_by_request,
+            )
 
     def get(self, sid):
         with self.db.connect() as c:
@@ -222,6 +382,71 @@ class SubmissionEngine:
         stored_path = self._resolve_stored_path(submission["stored_path"])
         if not stored_path.is_file():
             raise FileNotFoundError("Submission file was not found.")
+        ext = stored_path.suffix.lower()
+        file_size = stored_path.stat().st_size
+        if ext in IMAGE_SUBMISSION_MIME_TYPES:
+            return {
+                "submissionId": sid,
+                "fileName": submission["original_name"],
+                "previewType": "image",
+                "analysisSupported": False,
+                "mimeType": IMAGE_SUBMISSION_MIME_TYPES[ext],
+                "fileSize": file_size,
+                "inlineUrl": f"/api/submissions/{sid}/preview/file",
+            }
+        if ext in PDF_SUBMISSION_EXTENSIONS:
+            return {
+                "submissionId": sid,
+                "fileName": submission["original_name"],
+                "previewType": "pdf",
+                "analysisSupported": False,
+                "mimeType": "application/pdf",
+                "fileSize": file_size,
+                "inlineUrl": f"/api/submissions/{sid}/preview/file",
+            }
+        if ext == ".csv":
+            text, bytes_truncated = _read_text_snippet(stored_path)
+            parsed_rows = []
+            truncated = bytes_truncated
+            reader = csv.reader(io.StringIO(text))
+            for row_index, row in enumerate(reader):
+                if row_index >= MAX_CSV_PREVIEW_ROWS:
+                    truncated = True
+                    break
+                if len(row) > MAX_CSV_PREVIEW_COLS:
+                    truncated = True
+                parsed_rows.append(row[:MAX_CSV_PREVIEW_COLS])
+            return {
+                "submissionId": sid,
+                "fileName": submission["original_name"],
+                "previewType": "csv",
+                "analysisSupported": False,
+                "fileSize": file_size,
+                "rows": parsed_rows,
+                "truncated": truncated,
+            }
+        if ext == ".txt":
+            text, bytes_truncated = _read_text_snippet(stored_path)
+            lines = text.splitlines()
+            truncated = bytes_truncated or len(lines) > MAX_TEXT_PREVIEW_LINES
+            return {
+                "submissionId": sid,
+                "fileName": submission["original_name"],
+                "previewType": "text",
+                "analysisSupported": False,
+                "fileSize": file_size,
+                "text": "\n".join(lines[:MAX_TEXT_PREVIEW_LINES]),
+                "truncated": truncated,
+            }
+        if not is_excel_submission_extension(ext):
+            return {
+                "submissionId": sid,
+                "fileName": submission["original_name"],
+                "previewType": "download_only",
+                "analysisSupported": False,
+                "fileSize": file_size,
+                "message": "Preview is not supported for this file format. Download the original file to view it.",
+            }
         # shortcut: shows Excel cached values; formulas never recalculated by Excel show blank
         wb = safe_load_workbook(
             stored_path,
@@ -275,6 +500,8 @@ class SubmissionEngine:
             return {
                 "submissionId": sid,
                 "fileName": submission["original_name"],
+                "previewType": "excel",
+                "analysisSupported": True,
                 "sheets": names,
                 "sheetName": ws.title,
                 "startRow": start,
@@ -298,6 +525,8 @@ class SubmissionEngine:
         path = self._resolve_stored_path(submission["stored_path"])
         if not path.is_file():
             raise FileNotFoundError("Submission file was not found.")
+        if not is_excel_submission_extension(path.suffix):
+            raise ValueError("Embedded worksheet images are only available for Excel files.")
         wb = safe_load_workbook(
             path,
             data_only=False,

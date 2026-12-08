@@ -13,6 +13,17 @@ from src.excel_safety import safe_load_workbook
 
 _GROUP_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$")
 _PROCESS_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _./-]{0,99}$")
+_CUSTOM_FIELD_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+_RESERVED_CUSTOM_FIELD_CODES = frozenset({
+    "laserscribe",
+    "lotid",
+    "quantity",
+    "build",
+    "priority",
+    "duedate",
+    "note",
+    "groupname",
+})
 _GROUP_LOCK = threading.RLock()
 
 AVAILABLE_EXTRA_FIELDS = (
@@ -44,16 +55,17 @@ DEFAULT_PROCESS_GROUPS_CONFIG = {
     "version": 1,
     "groups": [
         {
-            "groupCode": "WAFER_SAW_WASH_GROUP",
-            "groupName": "Wafer Saw Wash",
-            "description": "Wafer Saw Wash processes with Laserscribe tracking and fixed Chipping Excel forms.",
-            "processCodes": ["WAFER_SAW_WASH"],
+            "groupCode": "WAFER_SAW",
+            "groupName": "Wafer Saw",
+            "description": "Wafer Saw processes (Wafer Saw Wash / AOI Post Saw) with Laserscribe tracking and fixed Chipping Excel forms.",
+            "processCodes": ["WAFER_SAW_WASH", "AOI_POST_SAW"],
             "isDefault": False,
             "rules": {
                 "extraRequestFields": ["laserscribe"],
                 "templateProfiles": ["CHIPPING_STANDARD", "CHIPPING_BACKSIDE_LENGTH"],
                 "parserType": "CHIPPING_FIXED_FORM",
-                "highlightTopBackMax": True,
+                "highlightTopBackMax": False,
+                "customFields": [],
             },
         },
         {
@@ -67,6 +79,7 @@ DEFAULT_PROCESS_GROUPS_CONFIG = {
                 "templateProfiles": [],
                 "parserType": "STANDARD_ANALYSIS_CONFIG",
                 "highlightTopBackMax": False,
+                "customFields": [],
             },
         },
     ],
@@ -82,6 +95,48 @@ def get_config_root():
 
 def get_process_groups_path():
     return get_config_root() / "process_groups.json"
+
+
+def _slug_custom_field_code(label):
+    slug = re.sub(r"[^a-z0-9]+", "_", str(label or "").strip().lower()).strip("_")
+    if slug and not slug[0].isalpha():
+        slug = f"f_{slug}"
+    return slug[:48]
+
+
+def _normalize_custom_fields(raw_fields):
+    fields = raw_fields if raw_fields is not None else []
+    if not isinstance(fields, list):
+        raise ValueError("customFields must be a list.")
+    if len(fields) > 20:
+        raise ValueError("Each process group may define at most 20 custom fields.")
+    seen_codes = set()
+    normalized = []
+    for raw in fields:
+        if not isinstance(raw, dict):
+            raise ValueError("Each custom field definition must be an object.")
+        label = str(raw.get("label") or "").strip()[:80]
+        if not label:
+            raise ValueError("Each custom field requires a Label.")
+        raw_code = str(raw.get("code") or "").strip().lower()
+        code = raw_code or _slug_custom_field_code(label)
+        if not _CUSTOM_FIELD_CODE_RE.fullmatch(code):
+            raise ValueError(
+                f"Custom field key '{code}' must be 2–48 lowercase letters, digits, or underscores starting with a letter."
+            )
+        if code in _RESERVED_CUSTOM_FIELD_CODES:
+            raise ValueError(f"Custom field key '{code}' is reserved.")
+        if code in seen_codes:
+            raise ValueError(f"Duplicate custom field key '{code}'.")
+        seen_codes.add(code)
+        placeholder = str(raw.get("placeholder") or "").strip()[:120]
+        normalized.append({
+            "code": code,
+            "label": label,
+            "placeholder": placeholder,
+            "required": bool(raw.get("required", False)),
+        })
+    return normalized
 
 
 def _normalize_rules(raw_rules):
@@ -113,11 +168,13 @@ def _normalize_rules(raw_rules):
         raise ValueError(f"Unsupported parserType rule: {parser_type}")
 
     highlight_top_back_max = bool(rules.get("highlightTopBackMax", False))
+    custom_fields = _normalize_custom_fields(rules.get("customFields"))
     return {
         "extraRequestFields": extra_fields,
         "templateProfiles": template_profiles,
         "parserType": parser_type,
         "highlightTopBackMax": highlight_top_back_max,
+        "customFields": custom_fields,
     }
 
 
@@ -250,6 +307,7 @@ def resolve_rules_for_processes(process_codes, config=None):
     groups_data = config or load_process_groups()
     extra_fields = []
     template_profiles = []
+    custom_fields_by_code = {}
     per_process = {}
     highlight_top_back_max = False
 
@@ -270,6 +328,15 @@ def resolve_rules_for_processes(process_codes, config=None):
         for profile in rules.get("templateProfiles") or []:
             if profile not in template_profiles:
                 template_profiles.append(profile)
+        for cf in rules.get("customFields") or []:
+            cf_code = cf["code"]
+            if cf_code not in custom_fields_by_code:
+                custom_fields_by_code[cf_code] = dict(cf)
+            else:
+                existing = custom_fields_by_code[cf_code]
+                existing["required"] = bool(existing["required"] or cf.get("required"))
+                if not existing.get("placeholder") and cf.get("placeholder"):
+                    existing["placeholder"] = cf["placeholder"]
         if rules.get("highlightTopBackMax"):
             highlight_top_back_max = True
 
@@ -277,6 +344,7 @@ def resolve_rules_for_processes(process_codes, config=None):
         "extraRequestFields": extra_fields,
         "templateProfiles": template_profiles,
         "highlightTopBackMax": highlight_top_back_max,
+        "customFields": list(custom_fields_by_code.values()),
         "byProcess": per_process,
     }
 

@@ -96,11 +96,24 @@ def _clean_process_profiles(process_profiles):
     return cleaned
 
 
+def _clean_field_labels(field_labels):
+    if not isinstance(field_labels, dict):
+        return {}
+    cleaned = {}
+    for key, val in field_labels.items():
+        k = str(key or "").strip()
+        v = str(val or "").strip()
+        if k and v:
+            cleaned[k] = v[:80]
+    return cleaned
+
+
 def save_group_metadata(
     group_id,
     laserscribe="",
     extra_fields=None,
     process_profiles=None,
+    field_labels=None,
     database_path=None,
 ):
     """Persist group-level optional metadata atomically when non-empty."""
@@ -108,9 +121,10 @@ def save_group_metadata(
     clean_laserscribe = str(laserscribe or "").strip()
     clean_extra = _clean_extra_fields(extra_fields)
     clean_profiles = _clean_process_profiles(process_profiles)
+    clean_labels = _clean_field_labels(field_labels)
 
     with _METADATA_LOCK:
-        if not clean_laserscribe and not clean_extra and not clean_profiles:
+        if not clean_laserscribe and not clean_extra and not clean_profiles and not clean_labels:
             if target.exists():
                 target.unlink(missing_ok=True)
             return None
@@ -118,6 +132,7 @@ def save_group_metadata(
             "laserscribe": clean_laserscribe,
             "extraFields": clean_extra,
             "processProfiles": clean_profiles,
+            "fieldLabels": clean_labels,
         }
         _write_json_atomic(target, payload)
         return target
@@ -129,12 +144,29 @@ def load_group_metadata(group_id, database_path=None):
     with _METADATA_LOCK:
         data = _read_json_safe(target)
     if not data:
-        return {"laserscribe": "", "extraFields": {}, "processProfiles": {}}
+        return {"laserscribe": "", "extraFields": {}, "processProfiles": {}, "fieldLabels": {}}
     return {
         "laserscribe": str(data.get("laserscribe") or "").strip(),
         "extraFields": _clean_extra_fields(data.get("extraFields")),
         "processProfiles": _clean_process_profiles(data.get("processProfiles")),
+        "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
     }
+
+
+def _clean_id_list(values, max_len=20, uppercase=False):
+    if not isinstance(values, (list, tuple)):
+        return []
+    cleaned = []
+    seen = set()
+    for raw in values[:max_len]:
+        val = str(raw or "").strip()
+        if uppercase:
+            val = val.upper()
+        if not val or val in seen:
+            continue
+        seen.add(val)
+        cleaned.append(val[:100])
+    return cleaned
 
 
 def save_request_metadata(
@@ -142,6 +174,9 @@ def save_request_metadata(
     laserscribe="",
     extra_fields=None,
     template_profile="",
+    template_ids=None,
+    active_submission_ids=None,
+    field_labels=None,
     database_path=None,
 ):
     """Persist request-level optional metadata atomically when non-empty."""
@@ -149,9 +184,23 @@ def save_request_metadata(
     clean_laserscribe = str(laserscribe or "").strip()
     clean_extra = _clean_extra_fields(extra_fields)
     clean_profile = str(template_profile or "").strip().upper()
+    clean_template_ids = _clean_id_list(template_ids, max_len=20)
+    clean_active_subs = (
+        _clean_id_list(active_submission_ids, max_len=50)
+        if active_submission_ids is not None
+        else None
+    )
+    clean_labels = _clean_field_labels(field_labels)
 
     with _METADATA_LOCK:
-        if not clean_laserscribe and not clean_extra and not clean_profile:
+        if (
+            not clean_laserscribe
+            and not clean_extra
+            and not clean_profile
+            and not clean_template_ids
+            and not clean_active_subs
+            and not clean_labels
+        ):
             if target.exists():
                 target.unlink(missing_ok=True)
             return None
@@ -159,6 +208,9 @@ def save_request_metadata(
             "laserscribe": clean_laserscribe,
             "extraFields": clean_extra,
             "templateProfile": clean_profile,
+            "templateIds": clean_template_ids,
+            "activeSubmissionIds": clean_active_subs,
+            "fieldLabels": clean_labels,
         }
         _write_json_atomic(target, payload)
         return target
@@ -170,9 +222,42 @@ def load_request_metadata(request_id, database_path=None):
     with _METADATA_LOCK:
         data = _read_json_safe(target)
     if not data:
-        return {"laserscribe": "", "extraFields": {}, "templateProfile": ""}
+        return {
+            "laserscribe": "",
+            "extraFields": {},
+            "templateProfile": "",
+            "templateIds": [],
+            "activeSubmissionIds": None,
+            "fieldLabels": {},
+        }
+    raw_active = data.get("activeSubmissionIds")
     return {
         "laserscribe": str(data.get("laserscribe") or "").strip(),
         "extraFields": _clean_extra_fields(data.get("extraFields")),
         "templateProfile": str(data.get("templateProfile") or "").strip().upper(),
+        "templateIds": _clean_id_list(data.get("templateIds"), max_len=20),
+        "activeSubmissionIds": (
+            _clean_id_list(raw_active, max_len=50)
+            if isinstance(raw_active, list)
+            else None
+        ),
+        "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
     }
+
+
+def update_request_active_submissions(request_id, active_submission_ids, database_path=None):
+    """Atomically update activeSubmissionIds on a request without dropping template metadata."""
+    target = _resolve_metadata_path("requests", request_id, database_path=database_path)
+    clean_active = _clean_id_list(active_submission_ids, max_len=50)
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        return save_request_metadata(
+            request_id,
+            laserscribe=existing["laserscribe"],
+            extra_fields=existing["extraFields"],
+            template_profile=existing["templateProfile"],
+            template_ids=existing["templateIds"],
+            active_submission_ids=clean_active,
+            field_labels=existing["fieldLabels"],
+            database_path=database_path,
+        )

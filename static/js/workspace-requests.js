@@ -16,6 +16,7 @@ function filterWorkspaceRequests(groups, filters = {}) {
   const lower = value => String(value || "").trim().toLowerCase();
   const filtered = groups.filter(group => {
     const searchable = [group.group_id, group.request_id, group.group_name, group.lot_id,
+      group.laserscribe, ...Object.values(group.extra_fields || {}),
       group.product_code, group.product_name, group.assigned_operators, group.assigned_operator_name,
       ...(group.processes || []).flatMap(process => [process.request_id, process.process_name])];
     const due = group.due_date || "";

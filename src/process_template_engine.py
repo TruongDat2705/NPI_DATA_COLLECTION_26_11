@@ -19,6 +19,12 @@ from src.requirement_file_manager import (
     ACTIVE_FILE_PATH,
     PRODUCT_ACTIVE_DIRECTORY,
 )
+from src.template_inspector import (
+    inspect_excel_template,
+    sanitize_inspection_override,
+)
+
+_TEMPLATE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def resolve_path_within(*args, **kwargs):
@@ -97,11 +103,50 @@ def template_paths(product_code, process_code, create_dir=True):
     )
 
 
-def template_download_path(product_code, process_code):
-    xlsx_path, metadata_path = template_paths(
+def _validate_template_id(template_id):
+    cleaned = str(template_id or "").strip()
+    if not _TEMPLATE_ID_RE.fullmatch(cleaned):
+        raise ValueError("Invalid template identifier.")
+    return cleaned
+
+
+def template_collection_dir(product_code, process_code, create_dir=True):
+    product_segment = _require_safe_segment(product_code, "product code")
+    stem = _require_safe_segment(process_code, "process code")
+    product_directory = resolve_path_within(
+        PROCESS_TEMPLATE_DIRECTORY,
+        PROCESS_TEMPLATE_DIRECTORY / product_segment,
+    )
+    collection_dir = resolve_path_within(
+        product_directory,
+        product_directory / f"{stem}_templates",
+    )
+    if create_dir:
+        collection_dir.mkdir(parents=True, exist_ok=True)
+    return collection_dir
+
+
+def template_entry_paths(product_code, process_code, template_id, create_dir=True):
+    safe_id = _validate_template_id(template_id)
+    if safe_id == "LEGACY":
+        return template_paths(product_code, process_code, create_dir=create_dir)
+    collection_dir = template_collection_dir(
         product_code,
         process_code,
-        create_dir=False,
+        create_dir=create_dir,
+    )
+    return (
+        resolve_path_within(collection_dir, collection_dir / f"{safe_id}.xlsx"),
+        resolve_path_within(collection_dir, collection_dir / f"{safe_id}.json"),
+    )
+
+
+def template_download_path(product_code, process_code, template_id=None):
+    safe_id = _validate_template_id(template_id) if template_id else "LEGACY"
+    xlsx_path, metadata_path = (
+        template_paths(product_code, process_code, create_dir=False)
+        if safe_id == "LEGACY"
+        else template_entry_paths(product_code, process_code, safe_id, create_dir=False)
     )
     if metadata_path.is_file():
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -114,14 +159,31 @@ def template_download_path(product_code, process_code):
             )
             if original_path.is_file():
                 return original_path, original_name
+    if safe_id == "LEGACY" and not xlsx_path.is_file():
+        entries = list_process_templates_for(product_code, process_code)
+        if entries:
+            return template_download_path(
+                product_code,
+                process_code,
+                template_id=entries[0].get("templateId"),
+            )
     return xlsx_path, xlsx_path.name
 
 
-def existing_template_path(product_code, process_code):
-    xlsx_path, _ = template_paths(product_code, process_code, create_dir=False)
+def existing_template_path(product_code, process_code, template_id=None):
+    safe_id = _validate_template_id(template_id) if template_id else "LEGACY"
+    xlsx_path, _ = (
+        template_paths(product_code, process_code, create_dir=False)
+        if safe_id == "LEGACY"
+        else template_entry_paths(product_code, process_code, safe_id, create_dir=False)
+    )
     if xlsx_path.is_file():
         return xlsx_path
-    download_path, _ = template_download_path(product_code, process_code)
+    download_path, _ = template_download_path(
+        product_code,
+        process_code,
+        template_id=safe_id,
+    )
     if download_path.is_file():
         return download_path
     return None
@@ -891,8 +953,16 @@ def read_template_config(file_path):
         workbook.close()
 
 
-def save_template(uploaded_file, product_code, process_code, uploaded_by):
-    xlsx_path, metadata_path = template_paths(product_code, process_code)
+def _write_validated_template(
+    uploaded_file,
+    xlsx_path,
+    metadata_path,
+    product_code,
+    process_code,
+    uploaded_by,
+    template_id,
+    template_name="",
+):
     original_name = Path(
         uploaded_file.filename or "template.xlsx"
     ).name
@@ -916,11 +986,15 @@ def save_template(uploaded_file, product_code, process_code, uploaded_by):
     temp_original = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.orig{extension}"
     temp_xlsx = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.xlsx"
     temp_meta = xlsx_path.parent / f".{xlsx_path.stem}.{nonce}.json"
+    clean_name = str(template_name or "").strip()[:120] or Path(original_name).stem
     try:
         temp_original.write_bytes(uploaded_bytes)
         temp_xlsx.write_bytes(uploaded_bytes)
         write_template_config(temp_xlsx, product_code=product_code)
+        inspection = inspect_excel_template(temp_original)
         metadata = {
+            "templateId": template_id,
+            "templateName": clean_name,
             "productCode": product_code,
             "processCode": process_code,
             "uploadedBy": uploaded_by,
@@ -931,6 +1005,7 @@ def save_template(uploaded_file, product_code, process_code, uploaded_by):
             "configSheet": CONFIG_SHEET_NAME,
             "configuration": read_template_config(temp_xlsx),
             "sheets": inspect_workbook(temp_xlsx),
+            "inspection": inspection,
         }
         temp_meta.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         os.replace(temp_original, original_path)
@@ -942,31 +1017,226 @@ def save_template(uploaded_file, product_code, process_code, uploaded_by):
             temp_path.unlink(missing_ok=True)
 
 
-def load_template_metadata(product_code, process_code):
-    _, metadata_path = template_paths(
+def save_template(uploaded_file, product_code, process_code, uploaded_by):
+    xlsx_path, metadata_path = template_paths(product_code, process_code)
+    return _write_validated_template(
+        uploaded_file,
+        xlsx_path,
+        metadata_path,
+        product_code,
+        process_code,
+        uploaded_by,
+        template_id="LEGACY",
+    )
+
+
+def save_process_template_entry(
+    uploaded_file,
+    product_code,
+    process_code,
+    uploaded_by,
+    template_name="",
+):
+    template_id = f"TPL-{uuid4().hex[:8].upper()}"
+    xlsx_path, metadata_path = template_entry_paths(
+        product_code,
+        process_code,
+        template_id,
+        create_dir=True,
+    )
+    return _write_validated_template(
+        uploaded_file,
+        xlsx_path,
+        metadata_path,
+        product_code,
+        process_code,
+        uploaded_by,
+        template_id=template_id,
+        template_name=template_name,
+    )
+
+
+def _normalize_loaded_metadata(metadata, fallback_id="LEGACY", product_code=""):
+    item = dict(metadata or {})
+    item.setdefault("templateId", fallback_id)
+    if not item.get("templateName"):
+        item["templateName"] = Path(str(item.get("fileName") or "Template")).stem
+    if product_code:
+        item.setdefault("productCode", product_code)
+    return item
+
+
+def load_template_metadata(product_code, process_code, template_id=None):
+    safe_id = _validate_template_id(template_id) if template_id else "LEGACY"
+    _, metadata_path = (
+        template_paths(product_code, process_code, create_dir=False)
+        if safe_id == "LEGACY"
+        else template_entry_paths(product_code, process_code, safe_id, create_dir=False)
+    )
+    if not metadata_path.is_file():
+        return None
+    return _normalize_loaded_metadata(
+        json.loads(metadata_path.read_text(encoding="utf-8")),
+        fallback_id=safe_id,
+        product_code=product_code,
+    )
+
+
+def list_process_templates_for(product_code, process_code):
+    templates = []
+    legacy = load_template_metadata(product_code, process_code, template_id="LEGACY")
+    if legacy is not None:
+        templates.append(legacy)
+    collection_dir = template_collection_dir(
         product_code,
         process_code,
         create_dir=False,
     )
-    if not metadata_path.is_file():
+    if collection_dir.is_dir():
+        for metadata_path in sorted(collection_dir.glob("*.json")):
+            try:
+                raw = json.loads(metadata_path.read_text(encoding="utf-8"))
+                templates.append(
+                    _normalize_loaded_metadata(
+                        raw,
+                        fallback_id=metadata_path.stem,
+                        product_code=product_code,
+                    )
+                )
+            except (OSError, ValueError):
+                continue
+    templates.sort(key=lambda item: str(item.get("uploadedAtUtc") or ""), reverse=True)
+    return templates
+
+
+def get_template_by_id(product_code, process_code, template_id="LEGACY"):
+    safe_id = _validate_template_id(template_id or "LEGACY")
+    xlsx_path, _ = template_entry_paths(
+        product_code,
+        process_code,
+        safe_id,
+        create_dir=False,
+    )
+    download_path, download_name = template_download_path(
+        product_code,
+        process_code,
+        template_id=safe_id,
+    )
+    metadata = load_template_metadata(
+        product_code,
+        process_code,
+        template_id=safe_id,
+    )
+    return xlsx_path, download_path, download_name, metadata
+
+
+def get_or_compute_template_inspection(product_code, process_code, template_id="LEGACY"):
+    safe_id = _validate_template_id(template_id or "LEGACY")
+    metadata = load_template_metadata(product_code, process_code, template_id=safe_id)
+    if metadata is None:
         return None
-    return json.loads(metadata_path.read_text(encoding="utf-8"))
+    if isinstance(metadata.get("inspection"), dict) and metadata["inspection"].get("sheets") is not None:
+        return metadata
+    _, download_path, _, _ = get_template_by_id(product_code, process_code, safe_id)
+    if not download_path.is_file():
+        return metadata
+    inspection = inspect_excel_template(download_path)
+    metadata["inspection"] = inspection
+    _, metadata_path = template_entry_paths(product_code, process_code, safe_id, create_dir=False)
+    nonce = uuid4().hex
+    temp_meta = metadata_path.parent / f".{metadata_path.stem}.{nonce}.json"
+    try:
+        temp_meta.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        os.replace(temp_meta, metadata_path)
+    finally:
+        temp_meta.unlink(missing_ok=True)
+    return metadata
+
+
+def update_template_inspection(
+    product_code,
+    process_code,
+    template_id,
+    inspection_payload,
+    template_name=None,
+):
+    safe_id = _validate_template_id(template_id or "LEGACY")
+    metadata = load_template_metadata(product_code, process_code, template_id=safe_id)
+    if metadata is None:
+        return None
+    if inspection_payload is not None:
+        metadata["inspection"] = sanitize_inspection_override(inspection_payload)
+    if template_name is not None:
+        clean_name = str(template_name).strip()[:120]
+        if clean_name:
+            metadata["templateName"] = clean_name
+    _, metadata_path = template_entry_paths(product_code, process_code, safe_id, create_dir=False)
+    nonce = uuid4().hex
+    temp_meta = metadata_path.parent / f".{metadata_path.stem}.{nonce}.json"
+    try:
+        temp_meta.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        os.replace(temp_meta, metadata_path)
+    finally:
+        temp_meta.unlink(missing_ok=True)
+    return metadata
+
+
+def delete_template_by_id(product_code, process_code, template_id="LEGACY"):
+    safe_id = _validate_template_id(template_id or "LEGACY")
+    if safe_id == "LEGACY":
+        return delete_template(product_code, process_code)
+    collection_dir = template_collection_dir(
+        product_code,
+        process_code,
+        create_dir=False,
+    )
+    if not collection_dir.is_dir():
+        return False
+    deleted = False
+    for filename in (
+        f"{safe_id}.xlsx",
+        f"{safe_id}.json",
+        f"{safe_id}.original.xlsx",
+        f"{safe_id}.original.xlsm",
+    ):
+        candidate = resolve_path_within(collection_dir, collection_dir / filename)
+        if candidate.is_file():
+            candidate.unlink()
+            deleted = True
+    if collection_dir.is_dir() and not any(collection_dir.iterdir()):
+        collection_dir.rmdir()
+    return deleted
 
 
 def list_templates():
     templates = []
     for metadata_path in sorted(
-        PROCESS_TEMPLATE_DIRECTORY.glob("*/*.json")
+        list(PROCESS_TEMPLATE_DIRECTORY.glob("*/*.json"))
+        + list(PROCESS_TEMPLATE_DIRECTORY.glob("*/*_templates/*.json"))
     ):
         try:
             metadata = json.loads(
                 metadata_path.read_text(encoding="utf-8")
             )
-            metadata.setdefault(
-                "productCode",
-                metadata_path.parent.name,
+            parent = metadata_path.parent
+            product_code = (
+                parent.parent.name
+                if parent.name.endswith("_templates")
+                else parent.name
             )
-            templates.append(metadata)
+            fallback_id = (
+                metadata_path.stem
+                if parent.name.endswith("_templates")
+                else "LEGACY"
+            )
+            templates.append(
+                _normalize_loaded_metadata(
+                    metadata,
+                    fallback_id=fallback_id,
+                    product_code=product_code,
+                )
+            )
         except (OSError, ValueError):
             continue
+    templates.sort(key=lambda item: str(item.get("uploadedAtUtc") or ""), reverse=True)
     return templates

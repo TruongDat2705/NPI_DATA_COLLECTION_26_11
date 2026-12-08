@@ -14,6 +14,7 @@ const groups = [
     status: "PENDING_REQUEST",
     process_count: 1,
     is_single_request: false,
+    laserscribe: "LS-ALPHA-01",
     processes: [{request_id: "REQ-1", process_name: "Assembly"}],
   },
   {
@@ -139,11 +140,17 @@ vm.runInContext(
 
 (async () => {
   await context.listRequestGroups();
-  assert.match(initialHtml, /Search request ID or name/);
+  assert.match(initialHtml, /Search request/);
+  assert.doesNotMatch(initialHtml, /Search request ID or name/);
   assert.match(initialHtml, /requestHistoryLayout/);
   assert.match(initialHtml, /Select a request to view its details/);
   assert.match(renderedHtml, /request-history-row/);
   assert.match(renderedHtml, /Lot Alpha/);
+
+  searchInput.value = "ls-alpha-01";
+  searchListener();
+  assert.match(renderedHtml, /GRP-1/);
+  assert.doesNotMatch(renderedHtml, /REQ-2/);
 
   searchInput.value = "lot alpha";
   searchListener();
