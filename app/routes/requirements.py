@@ -44,8 +44,10 @@ from src.requirement_file_manager import (
     PRODUCT_ACTIVE_DIRECTORY,
     add_process_to_product,
     add_product_to_catalog,
+    delete_process_from_product,
     product_requirement_paths,
     read_product_catalog,
+    update_process_in_product,
 )
 requirement_blueprint = Blueprint(
     "requirement",
@@ -777,6 +779,101 @@ def add_product_process_step(product_code):
         "message": f"Process {created['processCode']} added to {created['productCode']}.",
         "process": created,
     }), 201
+
+
+@requirement_blueprint.put("/api/requirements/products/<string:product_code>/processes/<string:process_code>")
+@require_role("OWNER", "ADMIN")
+def update_product_process_step(product_code, process_code):
+    payload = request.get_json(silent=True) or {}
+    process_name = payload.get("processName")
+    process_order = payload.get("processOrder")
+    actor_name = (
+        getattr(current_user, "display_name", None)
+        or getattr(current_user, "username", None)
+        or "User"
+    )
+    try:
+        updated = update_process_in_product(
+            product_code=product_code,
+            process_code=process_code,
+            process_name=process_name,
+            process_order=process_order,
+            updated_by=actor_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "VALIDATION_FAILED",
+            "message": str(error),
+        }), 400
+    except OSError:
+        current_app.logger.exception("Unable to update process %s on product %s.", process_code, product_code)
+        return jsonify({
+            "status": "FILE_SYSTEM_ERROR",
+            "message": "Unable to update the Process.",
+        }), 500
+
+    with request_routes.database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "PRODUCT_PROCESS_UPDATED",
+            "PRODUCT",
+            updated["productCode"],
+            updated,
+            utc_now_text(),
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"Process {updated['processCode']} updated on {updated['productCode']}.",
+        "process": updated,
+    }), 200
+
+
+@requirement_blueprint.delete("/api/requirements/products/<string:product_code>/processes/<string:process_code>")
+@require_role("OWNER", "ADMIN")
+def delete_product_process_step(product_code, process_code):
+    actor_name = (
+        getattr(current_user, "display_name", None)
+        or getattr(current_user, "username", None)
+        or "User"
+    )
+    try:
+        removed = delete_process_from_product(
+            product_code=product_code,
+            process_code=process_code,
+            deleted_by=actor_name,
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "VALIDATION_FAILED",
+            "message": str(error),
+        }), 400
+    except OSError:
+        current_app.logger.exception("Unable to delete process %s on product %s.", process_code, product_code)
+        return jsonify({
+            "status": "FILE_SYSTEM_ERROR",
+            "message": "Unable to delete the Process.",
+        }), 500
+
+    with request_routes.database.connect() as connection:
+        record_audit(
+            connection,
+            current_user.user_id,
+            "PRODUCT_PROCESS_DELETED",
+            "PRODUCT",
+            removed["productCode"],
+            removed,
+            utc_now_text(),
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "message": f"Process {removed['processCode']} removed from {removed['productCode']}.",
+        "process": removed,
+    }), 200
 
 
 @requirement_blueprint.get("/api/process-groups")

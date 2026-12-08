@@ -405,6 +405,60 @@ class OwnerCatalogAndProcessGroupsTests(unittest.TestCase):
         self.assertEqual(detail_b["extra_field_labels"].get("recipe_name"), "Recipe Name")
         self.assertNotIn("wafer_id", detail_b["extra_fields"])
 
+    def test_owner_can_permanently_edit_and_delete_product_process_and_operator_is_blocked(self):
+        self._login(11)
+        prod_res = self.client.post(
+            "/api/requirements/products",
+            json={"packageCode": "APM", "productCode": "APM88", "productName": "APM 88"},
+        )
+        self.assertEqual(prod_res.status_code, 201, prod_res.get_json())
+        add_res = self.client.post(
+            "/api/requirements/products/APM88/processes",
+            json={
+                "processCode": "TEMP_PERM_STEP",
+                "processName": "Initial Permanent Step",
+                "processOrder": 10,
+                "items": [{"DataCode": "D1", "DataName": "Data One", "DataType": "NUMBER"}],
+            },
+        )
+        self.assertEqual(add_res.status_code, 201, add_res.get_json())
+
+        # Operator is blocked from editing or deleting permanent processes
+        self._login(21)
+        self.assertEqual(
+            self.client.put(
+                "/api/requirements/products/APM88/processes/TEMP_PERM_STEP",
+                json={"processName": "Hacked", "processOrder": 1},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete("/api/requirements/products/APM88/processes/TEMP_PERM_STEP").status_code,
+            403,
+        )
+
+        # Owner updates name and order permanently
+        self._login(11)
+        upd_res = self.client.put(
+            "/api/requirements/products/APM88/processes/TEMP_PERM_STEP",
+            json={"processName": "Updated Permanent Step", "processOrder": 2},
+        )
+        self.assertEqual(upd_res.status_code, 200, upd_res.get_json())
+        self.assertEqual(upd_res.get_json()["process"]["processName"], "Updated Permanent Step")
+        self.assertEqual(upd_res.get_json()["process"]["processOrder"], 2)
+
+        req_after_upd = self.client.get("/api/requirement?q=APM88").get_json()
+        matched = [p for p in req_after_upd["processes"] if p["ProcessCode"] == "TEMP_PERM_STEP"]
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(matched[0]["ProcessName"], "Updated Permanent Step")
+
+        # Owner deletes process permanently
+        del_res = self.client.delete("/api/requirements/products/APM88/processes/TEMP_PERM_STEP")
+        self.assertEqual(del_res.status_code, 200, del_res.get_json())
+
+        req_after_del = self.client.get("/api/requirement?q=APM88").get_json()
+        self.assertFalse(any(p["ProcessCode"] == "TEMP_PERM_STEP" for p in req_after_del["processes"]))
+
 
 if __name__ == "__main__":
     unittest.main()

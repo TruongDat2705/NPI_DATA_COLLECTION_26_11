@@ -172,8 +172,14 @@ async function openCombinedRequestBuilder() {
           <button type="button" class="combined-process-toggle"
             aria-expanded="false"
             aria-controls="combined-process-body-${processIndex}">
-            ${processIndex + 1}. ${E(process.ProcessName)}
+            ${processIndex + 1}. ${E(process.ProcessName)}${process._temporary ? ' <span class="tag">Request only</span>' : ""}
           </button>
+          ${canAddProcess ? `
+            <span class="process-head-actions">
+              <button type="button" onclick="event.stopPropagation(); editCombinedWizardProcess(${processIndex})">Edit</button>
+              <button type="button" class="danger" onclick="event.stopPropagation(); removeCombinedWizardProcess(${processIndex})">Remove</button>
+            </span>
+          ` : ""}
         </div>
         <div id="combined-process-body-${processIndex}" class="body hide">
           <div class="combined-process-toolbar">
@@ -274,17 +280,50 @@ async function openCombinedRequestBuilder() {
 function openAddProcessFromCombinedWizard() {
   const productCode = productData?.product?.ProductCode;
   if (!productCode || typeof openAddProcessDialog !== "function") return;
+  const existingCodes = (productData.processes || []).map(p => p.ProcessCode);
   openAddProcessDialog(productCode, {
+    temporary: true,
     nextOrder: (productData.processes || []).length + 1,
-    onSuccess: added => reloadCombinedWizardProcesses(added),
+    existingCodes,
+    onTemporarySubmit: tempProc => applyCombinedWizardProcessChange("add", tempProc),
   });
 }
 
-async function reloadCombinedWizardProcesses(addedProcess = null) {
+function editCombinedWizardProcess(processIndex) {
+  const productCode = productData?.product?.ProductCode;
+  const targetProc = productData?.processes?.[processIndex];
+  if (!productCode || !targetProc || typeof openEditProcessDialog !== "function") return;
+  const existingCodes = (productData.processes || []).map(p => p.ProcessCode);
+  openEditProcessDialog(
+    productCode,
+    {
+      ...targetProc,
+      ProcessOrder: Number(targetProc.ProcessOrder || processIndex + 1),
+    },
+    {
+      temporary: true,
+      existingCodes,
+      onTemporarySubmit: updated => applyCombinedWizardProcessChange("edit", updated, processIndex),
+    }
+  );
+}
+
+function removeCombinedWizardProcess(processIndex) {
+  const targetProc = productData?.processes?.[processIndex];
+  if (!targetProc) return;
+  const label = targetProc.ProcessName || targetProc.ProcessCode || "process";
+  const confirmed = typeof confirm === "function"
+    ? confirm(`Remove "${label}" from this Request? (Does not change Data Requirements)`)
+    : true;
+  if (!confirmed) return;
+  return applyCombinedWizardProcessChange("remove", targetProc, processIndex);
+}
+
+async function applyCombinedWizardProcessChange(mode, changedProcess = null, targetIndex = -1) {
   const productCode = productData?.product?.ProductCode;
   if (!productCode) return;
 
-  // Snapshot existing selections and Step 2 details before re-rendering Step 1
+  // Snapshot existing selections and Step 2 details before updating in-memory draft processes
   const savedProcesses = new Map();
   (productData.processes || []).forEach((proc, idx) => {
     const code = String(proc?.ProcessCode || "").trim().toUpperCase();
@@ -328,29 +367,44 @@ async function reloadCombinedWizardProcesses(addedProcess = null) {
     ),
   };
 
-  try {
-    const refreshed = typeof getRequirement === "function"
-      ? await getRequirement(productCode)
-      : await fetchJson("/api/requirement?q=" + encodeURIComponent(productCode), {cache: "no-store"});
-    if (refreshed?.status === "COMPLETED" && refreshed.product) {
-      productData = refreshed;
+  const nextProcesses = [...(productData.processes || [])];
+  let renamedFromCode = "";
+  if (mode === "add" && changedProcess) {
+    nextProcesses.push(changedProcess);
+  } else if (mode === "edit" && changedProcess && targetIndex >= 0 && targetIndex < nextProcesses.length) {
+    renamedFromCode = String(nextProcesses[targetIndex]?.ProcessCode || "").trim().toUpperCase();
+    nextProcesses[targetIndex] = {
+      ...nextProcesses[targetIndex],
+      ProcessCode: changedProcess.ProcessCode,
+      ProcessName: changedProcess.ProcessName,
+      ProcessOrder: changedProcess.ProcessOrder,
+    };
+  } else if (mode === "remove" && targetIndex >= 0 && targetIndex < nextProcesses.length) {
+    const removedCode = String(nextProcesses[targetIndex]?.ProcessCode || "").trim().toUpperCase();
+    savedProcesses.delete(removedCode);
+    nextProcesses.splice(targetIndex, 1);
+  }
+  nextProcesses.sort((a, b) => Number(a.ProcessOrder || 9999) - Number(b.ProcessOrder || 9999));
+  productData = {...productData, processes: nextProcesses};
+
+  if (mode === "edit" && renamedFromCode) {
+    const nextCode = String(changedProcess?.ProcessCode || "").trim().toUpperCase();
+    if (renamedFromCode !== nextCode && savedProcesses.has(renamedFromCode)) {
+      savedProcesses.set(nextCode, savedProcesses.get(renamedFromCode));
+      savedProcesses.delete(renamedFromCode);
     }
-  } catch (error) {
-    console.error("Unable to refresh product processes.", error);
-    return;
   }
 
   await openCombinedRequestBuilder();
 
-  const addedCode = String(
-    addedProcess?.ProcessCode || addedProcess?.processCode || ""
-  ).trim().toUpperCase();
+  const addedCode = mode === "add"
+    ? String(changedProcess?.ProcessCode || changedProcess?.processCode || "").trim().toUpperCase()
+    : "";
   (productData.processes || []).forEach((proc, idx) => {
     const code = String(proc?.ProcessCode || "").trim().toUpperCase();
     const saved = savedProcesses.get(code);
     const processCheck = document.querySelector(`.combined-process-check[data-process-index="${idx}"]`);
     const excelCheck = document.querySelector(`.combined-excel-required[data-process-index="${idx}"]`);
-    const profileSelect = document.querySelector(`.combined-template-profile[data-process-index="${idx}"]`);
     if (saved) {
       if (excelCheck) excelCheck.checked = saved.requiresExcel;
       if (Array.isArray(saved.selectedTemplateIds) && saved.selectedTemplateIds.length) {

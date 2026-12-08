@@ -2326,3 +2326,266 @@ def add_process_to_product(
             }
         finally:
             staging_path.unlink(missing_ok=True)
+
+
+def _save_archive_and_activate_workbook(
+    workbook,
+    staging_path,
+    active_path,
+    metadata_path,
+    archive_dir,
+    canonical_product_code,
+    actor_name,
+    source_tag,
+):
+    workbook.save(staging_path)
+    workbook_info = validate_excel_file(
+        staging_path,
+        product_code=canonical_product_code,
+    )
+    if active_path.is_file():
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        archived_file = archive_dir / (
+            f"{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_{active_path.name}"
+        )
+        shutil.copy2(active_path, archived_file)
+    os.replace(staging_path, active_path)
+    now_iso = utc_now().isoformat()
+    previous_meta = read_json_file(metadata_path) or {}
+    write_json_file(
+        metadata_path,
+        {
+            **previous_meta,
+            "originalFileName": active_path.name,
+            "systemFileName": active_path.name,
+            "fileSize": active_path.stat().st_size,
+            "activatedAtUtc": now_iso,
+            "uploadedBy": normalize_text(actor_name) or previous_meta.get("uploadedBy"),
+            "validationStatus": workbook_info.get("validationStatus", "VALID"),
+            "warningCount": workbook_info.get("warningCount", 0),
+            "worksheets": workbook_info.get("worksheets", []),
+            "source": source_tag,
+        },
+    )
+
+
+def _resolve_active_product_code_for_edit(product_code):
+    clean_product_code = normalize_text(product_code)
+    if not clean_product_code:
+        raise ValueError("Product Code is required.")
+    catalog = read_product_catalog()
+    matched = next(
+        (
+            item for item in catalog
+            if normalize_text(item.get("productCode")).casefold() == clean_product_code.casefold()
+            and normalize_text(item.get("status")).casefold() == "active"
+        ),
+        None,
+    )
+    if matched is not None:
+        return matched["productCode"]
+    active_path, _, _ = product_requirement_paths(clean_product_code)
+    if active_path.is_file():
+        return clean_product_code
+    raise ValueError(f"Active product '{clean_product_code}' was not found in Product Library.")
+
+
+def update_process_in_product(
+    product_code,
+    process_code,
+    *,
+    process_name=None,
+    process_order=None,
+    updated_by=None,
+):
+    """Update Name and/or Order of an active Process on a Product workbook."""
+    ensure_directories()
+    canonical_product_code = _resolve_active_product_code_for_edit(product_code)
+    clean_process_code = _validate_catalog_code(process_code, "Process Code").upper()
+
+    clean_process_name = None
+    if process_name is not None and normalize_text(process_name):
+        clean_process_name = _safe_excel_text(process_name, "Process Name")
+        if len(clean_process_name) > 160:
+            raise ValueError("Process Name cannot exceed 160 characters.")
+
+    parsed_order = None
+    if process_order not in (None, ""):
+        try:
+            parsed_order = int(process_order)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Process Order must be a positive integer.") from error
+        if parsed_order < 1 or parsed_order > 9999:
+            raise ValueError("Process Order must be between 1 and 9999.")
+
+    if clean_process_name is None and parsed_order is None:
+        raise ValueError("Provide a Process Name or Process Order to update.")
+
+    active_path, metadata_path, archive_dir = product_requirement_paths(canonical_product_code)
+    active_path = resolve_path_within(PRODUCT_ACTIVE_DIRECTORY, active_path)
+    if not active_path.is_file():
+        raise ValueError(f"No requirement workbook found for product '{canonical_product_code}'.")
+    staging_path = STAGING_DIRECTORY / f"update_process_{uuid4().hex}.xlsx"
+
+    with _file_update_lock:
+        try:
+            workbook = safe_load_workbook(
+                active_path,
+                allow_macros=False,
+                read_only=False,
+                data_only=False,
+            )
+            try:
+                proc_ws = workbook["ProcessLibrary"]
+                map_ws = workbook["ProductProcessMap"]
+                map_headers = [str(c.value or "").strip() for c in map_ws[1]]
+                map_idx = {h.casefold(): i for i, h in enumerate(map_headers)}
+                matched_map_rows = []
+                current_order = None
+                for row_num, row in _iter_nonempty_rows(map_ws, min_row=2):
+                    row_prod = normalize_text(
+                        row[map_idx["productcode"]] if "productcode" in map_idx and map_idx["productcode"] < len(row) else ""
+                    )
+                    row_proc = normalize_text(
+                        row[map_idx["processcode"]] if "processcode" in map_idx and map_idx["processcode"] < len(row) else ""
+                    )
+                    row_status = normalize_text(
+                        row[map_idx["status"]] if "status" in map_idx and map_idx["status"] < len(row) else "ACTIVE"
+                    )
+                    if (
+                        row_prod.casefold() == canonical_product_code.casefold()
+                        and row_proc.casefold() == clean_process_code.casefold()
+                        and row_status.casefold() == "active"
+                    ):
+                        matched_map_rows.append(row_num)
+                        if parsed_order is not None and "processorder" in map_idx:
+                            map_ws.cell(row=row_num, column=map_idx["processorder"] + 1, value=parsed_order)
+                        elif current_order is None and "processorder" in map_idx and map_idx["processorder"] < len(row):
+                            current_order = row[map_idx["processorder"]]
+
+                if not matched_map_rows:
+                    raise ValueError(
+                        f"Active process '{clean_process_code}' was not found on product '{canonical_product_code}'."
+                    )
+
+                proc_headers = [str(c.value or "").strip() for c in proc_ws[1]]
+                proc_idx = {h.casefold(): i for i, h in enumerate(proc_headers)}
+                resolved_name = clean_process_name
+                updated_proc_lib = False
+                if "processcode" in proc_idx:
+                    for row_num, row in _iter_nonempty_rows(proc_ws, min_row=2):
+                        if (
+                            proc_idx["processcode"] < len(row)
+                            and normalize_text(row[proc_idx["processcode"]]).casefold() == clean_process_code.casefold()
+                        ):
+                            updated_proc_lib = True
+                            if clean_process_name is not None and "processname" in proc_idx:
+                                proc_ws.cell(row=row_num, column=proc_idx["processname"] + 1, value=clean_process_name)
+                            elif resolved_name is None and "processname" in proc_idx and proc_idx["processname"] < len(row):
+                                resolved_name = normalize_text(row[proc_idx["processname"]])
+                            if parsed_order is not None and "processorder" in proc_idx:
+                                proc_ws.cell(row=row_num, column=proc_idx["processorder"] + 1, value=parsed_order)
+                if not updated_proc_lib and clean_process_name is not None:
+                    _append_sheet_row_by_headers(
+                        proc_ws,
+                        REQUIRED_SHEETS["ProcessLibrary"],
+                        {
+                            "ProcessCode": clean_process_code,
+                            "ProcessName": clean_process_name,
+                            "ProcessOrder": parsed_order or current_order or 1,
+                            "Status": "ACTIVE",
+                        },
+                    )
+                _save_archive_and_activate_workbook(
+                    workbook,
+                    staging_path,
+                    active_path,
+                    metadata_path,
+                    archive_dir,
+                    canonical_product_code,
+                    updated_by,
+                    "UPDATE_PROCESS",
+                )
+                return {
+                    "productCode": canonical_product_code,
+                    "processCode": clean_process_code,
+                    "processName": resolved_name or clean_process_code,
+                    "processOrder": parsed_order if parsed_order is not None else current_order,
+                }
+            finally:
+                workbook.close()
+        finally:
+            staging_path.unlink(missing_ok=True)
+
+
+def delete_process_from_product(product_code, process_code, *, deleted_by=None):
+    """Deactivate an active Process and its items/specs on a Product workbook."""
+    ensure_directories()
+    canonical_product_code = _resolve_active_product_code_for_edit(product_code)
+    clean_process_code = _validate_catalog_code(process_code, "Process Code").upper()
+
+    active_path, metadata_path, archive_dir = product_requirement_paths(canonical_product_code)
+    active_path = resolve_path_within(PRODUCT_ACTIVE_DIRECTORY, active_path)
+    if not active_path.is_file():
+        raise ValueError(f"No requirement workbook found for product '{canonical_product_code}'.")
+    staging_path = STAGING_DIRECTORY / f"delete_process_{uuid4().hex}.xlsx"
+
+    with _file_update_lock:
+        try:
+            workbook = safe_load_workbook(
+                active_path,
+                allow_macros=False,
+                read_only=False,
+                data_only=False,
+            )
+            try:
+                deactivated_map = 0
+                for sheet_name in ("ProductProcessMap", "ProcessDataMap", "SpecificationLibrary"):
+                    if sheet_name not in workbook.sheetnames:
+                        continue
+                    ws = workbook[sheet_name]
+                    headers = [str(c.value or "").strip() for c in ws[1]]
+                    idx = {h.casefold(): i for i, h in enumerate(headers)}
+                    if "processcode" not in idx or "status" not in idx:
+                        continue
+                    for row_num, row in _iter_nonempty_rows(ws, min_row=2):
+                        row_prod = normalize_text(
+                            row[idx["productcode"]] if "productcode" in idx and idx["productcode"] < len(row) else ""
+                        )
+                        row_proc = normalize_text(
+                            row[idx["processcode"]] if idx["processcode"] < len(row) else ""
+                        )
+                        row_status = normalize_text(
+                            row[idx["status"]] if idx["status"] < len(row) else "ACTIVE"
+                        )
+                        if (
+                            (not row_prod or row_prod.casefold() == canonical_product_code.casefold())
+                            and row_proc.casefold() == clean_process_code.casefold()
+                            and row_status.casefold() == "active"
+                        ):
+                            ws.cell(row=row_num, column=idx["status"] + 1, value="INACTIVE")
+                            if sheet_name == "ProductProcessMap":
+                                deactivated_map += 1
+                if deactivated_map == 0:
+                    raise ValueError(
+                        f"Active process '{clean_process_code}' was not found on product '{canonical_product_code}'."
+                    )
+                _save_archive_and_activate_workbook(
+                    workbook,
+                    staging_path,
+                    active_path,
+                    metadata_path,
+                    archive_dir,
+                    canonical_product_code,
+                    deleted_by,
+                    "DELETE_PROCESS",
+                )
+                return {
+                    "productCode": canonical_product_code,
+                    "processCode": clean_process_code,
+                    "deleted": True,
+                }
+            finally:
+                workbook.close()
+        finally:
+            staging_path.unlink(missing_ok=True)

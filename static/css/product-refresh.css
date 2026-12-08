@@ -1795,6 +1795,16 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   gap: 8px;
   margin-bottom: 6px;
 }
+.process-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.process-head-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
 .inspection-columns-table {
   width: 100%;
   border-collapse: collapse;

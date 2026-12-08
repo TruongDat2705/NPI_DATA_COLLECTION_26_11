@@ -964,45 +964,59 @@ async function openAddProductDialog(options = {}) {
 
 async function openAddProcessDialog(productCode, options = {}) {
   if (!_canManageCatalogAndGroups() || !productCode) return;
-  const dialog = _ensureCatalogDialog("addProcessDialog", `Add Process / Step — ${productCode}`);
+  const isTemporary = Boolean(options.temporary);
+  const isEdit = options.mode === "edit" && Boolean(options.initialProcess);
+  const initialProc = options.initialProcess || {};
+  const canEditCode = !isEdit || Boolean(isTemporary && initialProc._temporary);
+  const dialogTitle = isEdit
+    ? `${isTemporary ? "Edit Request Process" : "Edit Process / Step"} — ${productCode}`
+    : `${isTemporary ? "Add Temporary Process / Step (Request Only)" : "Add Process / Step"} — ${productCode}`;
+  const dialog = _ensureCatalogDialog("addProcessDialog", dialogTitle);
   const body = dialog.querySelector(".catalog-modal-body");
   if (!dialog.open) dialog.showModal?.();
   try {
-    const defaultOrder = Number(options.nextOrder || 1);
+    const defaultOrder = Number(initialProc.ProcessOrder ?? options.nextOrder ?? 1);
+    const submitLabel = isEdit ? "Save Changes" : (isTemporary ? "Add to This Request" : "Add Process");
     body.innerHTML = `
       <form id="addProcessForm" class="catalog-modal-form">
+        ${isTemporary ? '<p class="muted" style="margin:0 0 8px">Temporary for this Request only — will not be saved to Data Requirements.</p>' : ""}
         <div class="form-grid">
           <label>Process Code
-            <input id="newProcessCodeInput" maxlength="64" required placeholder="e.g. FINAL_AOI">
+            <input id="newProcessCodeInput" maxlength="64" required placeholder="e.g. FINAL_AOI"
+              value="${E(initialProc.ProcessCode || "")}"${canEditCode ? "" : " readonly"}>
           </label>
           <label>Process Name
-            <input id="newProcessNameInput" maxlength="160" required placeholder="e.g. FINAL AOI">
+            <input id="newProcessNameInput" maxlength="160" required placeholder="e.g. FINAL AOI"
+              value="${E(initialProc.ProcessName || "")}">
           </label>
           <label>Process Order
             <input id="newProcessOrderInput" type="number" min="1" max="9999" value="${defaultOrder}" required>
           </label>
         </div>
-        <div class="catalog-items-header">
-          <h4 style="margin:8px 0">Initial Data Items (optional)</h4>
-          <button type="button" id="addProcessItemRowBtn">+ Add Data Item</button>
-        </div>
-        <div class="wrap">
-          <table>
-            <thead>
-              <tr><th>Data Code</th><th>Data Name</th><th>Type</th><th>Sample Size</th><th>LSL</th><th>Target</th><th>USL</th><th>Unit</th><th></th></tr>
-            </thead>
-            <tbody id="newProcessItemsBody"></tbody>
-          </table>
-        </div>
+        ${isEdit ? "" : `
+          <div class="catalog-items-header">
+            <h4 style="margin:8px 0">Initial Data Items (optional)</h4>
+            <button type="button" id="addProcessItemRowBtn">+ Add Data Item</button>
+          </div>
+          <div class="wrap">
+            <table>
+              <thead>
+                <tr><th>Data Code</th><th>Data Name</th><th>Type</th><th>Sample Size</th><th>LSL</th><th>Target</th><th>USL</th><th>Unit</th><th></th></tr>
+              </thead>
+              <tbody id="newProcessItemsBody"></tbody>
+            </table>
+          </div>
+        `}
         <div id="addProcessFeedback" class="hide"></div>
         <div class="actions">
           <button type="button" onclick="document.getElementById('addProcessDialog')?.close()">Cancel</button>
-          <button type="submit" class="primary">Add Process</button>
+          <button type="submit" class="primary">${submitLabel}</button>
         </div>
       </form>
     `;
     const itemsBody = document.getElementById("newProcessItemsBody");
     const appendItemRow = () => {
+      if (!itemsBody) return;
       itemsBody.insertAdjacentHTML("beforeend", `
         <tr class="new-process-item-row">
           <td><input data-field="DataCode" maxlength="64" placeholder="CODE"></td>
@@ -1023,7 +1037,7 @@ async function openAddProcessDialog(productCode, options = {}) {
         </tr>
       `);
     };
-    document.getElementById("addProcessItemRowBtn").addEventListener("click", appendItemRow);
+    document.getElementById("addProcessItemRowBtn")?.addEventListener("click", appendItemRow);
     document.getElementById("addProcessForm").addEventListener("submit", async event => {
       event.preventDefault();
       const feedback = document.getElementById("addProcessFeedback");
@@ -1031,27 +1045,82 @@ async function openAddProcessDialog(productCode, options = {}) {
       const processName = document.getElementById("newProcessNameInput").value.trim();
       const processOrder = Number(document.getElementById("newProcessOrderInput").value || 1);
       const groupCode = "DEFAULT";
-      const items = [...itemsBody.querySelectorAll(".new-process-item-row")].map(row => {
-        const entry = {};
-        row.querySelectorAll("[data-field]").forEach(el => {
-          entry[el.dataset.field] = el.value.trim();
-        });
-        return entry;
-      }).filter(item => item.DataCode);
+      const items = itemsBody
+        ? [...itemsBody.querySelectorAll(".new-process-item-row")].map(row => {
+            const entry = {};
+            row.querySelectorAll("[data-field]").forEach(el => {
+              entry[el.dataset.field] = el.value.trim();
+            });
+            return entry;
+          }).filter(item => item.DataCode)
+        : (initialProc.DataCollection || []);
       if (!processCode || !processName) {
         feedback.className = "system-message";
         feedback.textContent = "Process Code and Process Name are required.";
         return;
       }
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(processCode)) {
+        feedback.className = "system-message";
+        feedback.textContent = "Process Code can only use letters, digits, '_', '-', and '.'.";
+        return;
+      }
+      if (isTemporary) {
+        const existingCodes = Array.isArray(options.existingCodes) ? options.existingCodes : [];
+        const originalCode = String(initialProc.ProcessCode || "").trim().toUpperCase();
+        if (
+          existingCodes.some(c => String(c || "").trim().toUpperCase() === processCode)
+          && (!isEdit || processCode !== originalCode)
+        ) {
+          feedback.className = "system-message";
+          feedback.textContent = `Process '${processCode}' is already present in this Request.`;
+          return;
+        }
+        const tempPayload = {
+          ...initialProc,
+          ProcessCode: processCode,
+          ProcessName: processName,
+          ProcessOrder: processOrder,
+          DataCollection: items.map(item => ({
+            DataCode: String(item.DataCode || "").trim().toUpperCase(),
+            DataName: String(item.DataName || item.DataCode || "").trim(),
+            DataType: item.DataType || "NUMBER",
+            SampleLevel: item.SampleLevel || "UNIT",
+            SampleSize: item.SampleSize || "30",
+            LSL: item.LSL ?? "",
+            Target: item.Target ?? "",
+            USL: item.USL ?? "",
+            ExpectedValue: item.ExpectedValue ?? "",
+            StandardUnit: item.StandardUnit ?? "",
+          })),
+          _temporary: isEdit ? Boolean(initialProc._temporary) : true,
+        };
+        dialog.close();
+        if (typeof options.onTemporarySubmit === "function") {
+          await options.onTemporarySubmit(tempPayload);
+        }
+        return;
+      }
       try {
-        const result = await fetchJson(
-          `/api/requirements/products/${encodeURIComponent(productCode)}/processes`,
-          {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({processCode, processName, processOrder, groupCode, items}),
-          }
-        );
+        let result;
+        if (isEdit) {
+          result = await fetchJson(
+            `/api/requirements/products/${encodeURIComponent(productCode)}/processes/${encodeURIComponent(initialProc.ProcessCode || processCode)}`,
+            {
+              method: "PUT",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({processName, processOrder}),
+            }
+          );
+        } else {
+          result = await fetchJson(
+            `/api/requirements/products/${encodeURIComponent(productCode)}/processes`,
+            {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({processCode, processName, processOrder, groupCode, items}),
+            }
+          );
+        }
         dialog.close();
         if (typeof options.onSuccess === "function") {
           await options.onSuccess(result.process);
@@ -1063,6 +1132,32 @@ async function openAddProcessDialog(productCode, options = {}) {
     });
   } catch (error) {
     body.innerHTML = `<div class="system-message">${E(error.message)}</div>`;
+  }
+}
+
+function openEditProcessDialog(productCode, processObj, options = {}) {
+  return openAddProcessDialog(productCode, {
+    ...options,
+    mode: "edit",
+    initialProcess: processObj,
+  });
+}
+
+async function deletePermanentProcess(productCode, processCode, processName = "") {
+  if (!_canManageCatalogAndGroups() || !productCode || !processCode) return;
+  const label = processName ? `${processName} (${processCode})` : processCode;
+  const confirmed = typeof confirm === "function"
+    ? confirm(`Permanently delete process "${label}" from Data Requirements for ${productCode}?`)
+    : window.confirm(`Permanently delete process "${label}" from Data Requirements for ${productCode}?`);
+  if (!confirmed) return;
+  try {
+    await fetchJson(
+      `/api/requirements/products/${encodeURIComponent(productCode)}/processes/${encodeURIComponent(processCode)}`,
+      {method: "DELETE"}
+    );
+    await reqSearch();
+  } catch (error) {
+    alert(error.message);
   }
 }
 
@@ -1088,6 +1183,12 @@ function processRequirement(processes, productCode) {
                 ${index + 1}.
                 ${escapeHtml(process.ProcessName)}
               </span>
+              ${_canManageCatalogAndGroups() ? `
+                <span class="process-head-actions">
+                  <button type="button" onclick="event.stopPropagation(); openEditProcessDialog(${J(productCode)}, {ProcessCode: ${J(process.ProcessCode)}, ProcessName: ${J(process.ProcessName)}, ProcessOrder: ${Number(process.ProcessOrder || index + 1)}}, {onSuccess: () => reqSearch()})">Edit</button>
+                  <button type="button" class="danger" onclick="event.stopPropagation(); deletePermanentProcess(${J(productCode)}, ${J(process.ProcessCode)}, ${J(process.ProcessName)})">Delete</button>
+                </span>
+              ` : ""}
             </div>
 
             <div class="body hide">
