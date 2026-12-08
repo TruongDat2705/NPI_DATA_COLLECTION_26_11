@@ -105,14 +105,17 @@ function syncCombinedDynamicRequestFields(preservedExtraValues = null) {
 
 function syncCombinedTemplateSelection(processIndex) {
   const process = productData?.processes?.[processIndex];
-  const checked = [...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`)];
+  const allChecks = [...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]`)];
+  const checked = allChecks.filter(el => el.checked);
   const status = document.querySelector(`.combined-template-status[data-process-index="${processIndex}"]`);
   const previewButton = document.querySelector(`.combined-template-preview-button[data-process-index="${processIndex}"]`);
   if (!process) return;
   if (status) {
-    status.textContent = checked.length
-      ? `${checked.length} form(s): ${checked.map(el => el.dataset.label || el.value).join(", ")}`
-      : "No template selected";
+    status.textContent = !allChecks.length
+      ? ""
+      : checked.length
+        ? `${checked.length} form(s): ${checked.map(el => el.dataset.label || el.value).join(", ")}`
+        : "No template selected";
   }
   if (previewButton) {
     previewButton.disabled = !checked.length && !previewButton.dataset.hasDefault;
@@ -179,32 +182,13 @@ async function openCombinedRequestBuilder() {
                 data-process-index="${processIndex}">
               Excel file required
             </label>
-            <div class="combined-template-selector" data-process-index="${processIndex}">
-              ${allowedProfiles.length ? `
-                <div class="combined-template-checkbox-list">
-                  ${allowedProfiles.map((profileCode, idx) => `
-                    <label class="combined-template-option">
-                      <input type="checkbox"
-                        class="combined-template-check"
-                        data-process-index="${processIndex}"
-                        data-kind="fixed"
-                        data-label="${E(getCombinedTemplateLabel(profileCode))}"
-                        value="${E(profileCode)}"${idx === 0 ? " checked" : ""}
-                        onchange="syncCombinedTemplateSelection(${processIndex})">
-                      <span>${E(getCombinedTemplateLabel(profileCode))}</span>
-                      <button type="button" class="combined-template-mini-preview"
-                        onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, ${J(profileCode)}, '')">Preview</button>
-                    </label>
-                  `).join("")}
-                </div>
-              ` : ""}
-            </div>
-            <div class="combined-template-actions">
+            <div class="combined-template-selector" data-process-index="${processIndex}" hidden></div>
+            <div class="combined-template-actions" data-process-index="${processIndex}" hidden>
               <span class="combined-template-status muted" data-process-index="${processIndex}"></span>
               <button type="button" class="combined-template-preview-button"
                 data-process-index="${processIndex}"
                 onclick="previewCombinedProcessTemplate(${processIndex})"
-                ${allowedProfiles.length ? "" : "disabled"}>
+                disabled hidden>
                 Preview Template
               </button>
             </div>
@@ -648,7 +632,6 @@ async function loadCombinedTemplateAvailability() {
     (productData.processes || []).forEach((process, processIndex) => {
       const processCode = String(process.ProcessCode || "").trim().toLowerCase();
       const uploadedList = byProcess.get(processCode) || [];
-      const allowedProfiles = combinedProcessAllowedProfiles(process);
       const selector = document.querySelector(
         `.combined-template-selector[data-process-index="${processIndex}"]`
       );
@@ -657,29 +640,12 @@ async function loadCombinedTemplateAvailability() {
           [...selector.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`)]
             .map(el => String(el.value || "").trim())
         );
-        const fixedItems = allowedProfiles.map((profileCode, idx) => {
-          const isChecked = previouslyChecked.size ? previouslyChecked.has(profileCode) : idx === 0;
-          return `
-            <label class="combined-template-option">
-              <input type="checkbox"
-                class="combined-template-check"
-                data-process-index="${processIndex}"
-                data-kind="fixed"
-                data-label="${E(getCombinedTemplateLabel(profileCode))}"
-                value="${E(profileCode)}"${isChecked ? " checked" : ""}
-                onchange="syncCombinedTemplateSelection(${processIndex})">
-              <span>${E(getCombinedTemplateLabel(profileCode))}</span>
-              <button type="button" class="combined-template-mini-preview"
-                onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, ${J(profileCode)}, '')">Preview</button>
-            </label>
-          `;
-        });
         const uploadedItems = uploadedList.map((tpl, idx) => {
           const tid = String(tpl.templateId || "LEGACY");
           const label = tpl.templateName || tpl.fileName || tid;
           const isChecked = previouslyChecked.size
             ? previouslyChecked.has(tid)
-            : (!allowedProfiles.length && idx === 0);
+            : idx === 0;
           return `
             <label class="combined-template-option">
               <input type="checkbox"
@@ -695,17 +661,24 @@ async function loadCombinedTemplateAvailability() {
             </label>
           `;
         });
-        const combinedMarkup = [...fixedItems, ...uploadedItems].join("");
+        const combinedMarkup = uploadedItems.join("");
         selector.innerHTML = combinedMarkup
           ? `<div class="combined-template-checkbox-list">${combinedMarkup}</div>`
           : "";
       }
+      const hasTemplates = uploadedList.length > 0;
+      if (selector) selector.hidden = !hasTemplates;
+      const actionsWrap = document.querySelector(
+        `.combined-template-actions[data-process-index="${processIndex}"]`
+      );
+      if (actionsWrap) actionsWrap.hidden = !hasTemplates;
       const previewButton = document.querySelector(
         `.combined-template-preview-button[data-process-index="${processIndex}"]`
       );
       if (previewButton) {
-        previewButton.dataset.hasDefault = (uploadedList.length || allowedProfiles.length) ? "1" : "";
-        previewButton.disabled = !(uploadedList.length || allowedProfiles.length);
+        previewButton.dataset.hasDefault = hasTemplates ? "1" : "";
+        previewButton.disabled = !hasTemplates;
+        previewButton.hidden = hasTemplates;
       }
       syncCombinedTemplateSelection(processIndex);
     });

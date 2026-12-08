@@ -386,32 +386,6 @@ def download_process_template(product_code, process_code):
             "message": str(error),
         }), 400
     if not template_path.exists():
-        group_profile = _resolve_fixed_profile(
-            process_code,
-            request_data=request_data,
-            explicit_profile=explicit_profile,
-            fallback_group_default=True,
-        )
-        if group_profile is not None:
-            download_name = sanitize_download_name(
-                f"{Path(group_profile['fileName']).stem}_{request_id}.xlsx"
-                if request_id
-                else group_profile["fileName"],
-                "template.xlsx",
-            )
-            response = send_file(
-                group_profile["assetPath"],
-                as_attachment=True,
-                download_name=download_name,
-                mimetype=(
-                    "application/vnd.openxmlformats-officedocument."
-                    "spreadsheetml.sheet"
-                ),
-                max_age=0,
-            )
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["Cache-Control"] = "no-store"
-            return response
         return jsonify({
             "status": "NOT_FOUND",
             "message": "No template is available for this process.",
@@ -524,13 +498,6 @@ def preview_process_template(product_code, process_code):
             "status": "INVALID_REQUEST",
             "message": str(error),
         }), 400
-    if fixed_profile is None and source_path is None and not explicit_template_id:
-        fixed_profile = _resolve_fixed_profile(
-            process_code,
-            request_data=request_data,
-            explicit_profile=explicit_profile,
-            fallback_group_default=True,
-        )
     if fixed_profile is not None:
         preview_name = (
             f"{Path(fixed_profile['fileName']).stem}_{request_id}.xlsx"
@@ -699,14 +666,6 @@ def preview_process_template_image(product_code, process_code, image_index):
                 "status": "INVALID_REQUEST",
                 "message": str(error),
             }), 400
-        if source_path is None and not explicit_template_id:
-            group_profile = _resolve_fixed_profile(
-                process_code,
-                request_data=request_data,
-                explicit_profile=explicit_profile,
-                fallback_group_default=True,
-            )
-            source_path = group_profile["assetPath"] if group_profile else None
     if source_path is None:
         return jsonify({
             "status": "NOT_FOUND",
@@ -744,6 +703,7 @@ def preview_process_template_draft():
     process_code = str(payload.get("processCode") or "").strip()
     sheet = str(payload.get("sheet") or "").strip() or None
     explicit_profile = str(payload.get("templateProfile") or "").strip()
+    explicit_template_id = str(payload.get("templateId") or "").strip()
     items = payload.get("items")
     if not product_code or not process_code:
         return jsonify({
@@ -755,10 +715,14 @@ def preview_process_template_draft():
     image_base_url = (
         f"/api/process-templates/{encoded_product}/{encoded_process}/preview/images"
     )
-    fixed_profile = _resolve_fixed_profile(
-        process_code,
-        explicit_profile=explicit_profile,
-        fallback_group_default=False,
+    fixed_profile = (
+        None
+        if explicit_template_id
+        else _resolve_fixed_profile(
+            process_code,
+            explicit_profile=explicit_profile,
+            fallback_group_default=False,
+        )
     )
     if fixed_profile is not None:
         preview = preview_workbook(
@@ -779,7 +743,11 @@ def preview_process_template_draft():
             **preview,
         })
     try:
-        source_path = existing_template_path(product_code, process_code)
+        source_path = existing_template_path(
+            product_code,
+            process_code,
+            template_id=explicit_template_id or None,
+        )
     except ValueError as error:
         return jsonify({
             "status": "INVALID_REQUEST",
@@ -790,7 +758,11 @@ def preview_process_template_draft():
             "status": "NOT_FOUND",
             "message": "No template is uploaded for this process.",
         }), 404
-    _, download_name = template_download_path(product_code, process_code)
+    _, download_name = template_download_path(
+        product_code,
+        process_code,
+        template_id=explicit_template_id or None,
+    )
     normalized_items = [
         item for item in (items if isinstance(items, list) else [])
         if isinstance(item, dict)
@@ -883,13 +855,6 @@ def process_template_availability(product_code, process_code):
             "status": "INVALID_REQUEST",
             "message": str(error),
         }), 400
-    if fixed_profile is None and not template_path.is_file() and not uploaded_list:
-        fixed_profile = _resolve_fixed_profile(
-            process_code,
-            request_data=request_data,
-            explicit_profile=explicit_profile,
-            fallback_group_default=True,
-        )
     available = template_path.is_file() or bool(uploaded_list) or fixed_profile is not None
     encoded_product = quote(product_code, safe="")
     encoded_process = quote(process_code, safe="")

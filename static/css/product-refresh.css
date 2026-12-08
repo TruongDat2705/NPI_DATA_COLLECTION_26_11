@@ -1718,6 +1718,11 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   flex-wrap: wrap;
   gap: 6px;
 }
+.combined-template-selector[hidden],
+.combined-template-actions[hidden],
+.combined-template-preview-button[hidden] {
+  display: none;
+}
 .combined-template-checkbox-list {
   display: flex;
   flex-wrap: wrap;

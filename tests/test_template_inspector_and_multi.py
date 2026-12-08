@@ -331,6 +331,32 @@ class TemplateInspectorAndMultiFlowTests(unittest.TestCase):
         owner_after = owner.get(f"/api/request-groups/{group_id}").get_json()
         self.assertEqual(len(owner_after["processes"][0]["submissions"]), 2)
 
+    def test_template_visibility_is_strictly_per_process_even_within_same_group(self):
+        owner = self._client_as(2)
+        form_bytes = _xlsx_bytes([["No.", "KERF_W"], [1, 12.3]])
+
+        up_res = owner.post(
+            "/api/admin/process-templates",
+            data={
+                "productCode": "APM16",
+                "processCode": "WAFER_SAW_WASH",
+                "multi": "1",
+                "templateName": "Wafer Saw Only",
+                "files": (BytesIO(form_bytes), "saw_only.xlsx"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_res.status_code, 201)
+
+        saw_avail = owner.get("/api/process-templates/APM16/WAFER_SAW_WASH/availability").get_json()
+        self.assertTrue(saw_avail["available"])
+        self.assertEqual(len(saw_avail["templates"]), 1)
+
+        # Sibling process in WAFER_SAW group (AOI_POST_SAW) must NOT inherit template
+        aoi_avail = owner.get("/api/process-templates/APM16/AOI_POST_SAW/availability").get_json()
+        self.assertFalse(aoi_avail["available"])
+        self.assertEqual(aoi_avail["templates"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -244,6 +244,7 @@ async function openProcessTemplatePreview(options = {}) {
           productCode,
           processCode,
           templateProfile: state.templateProfile || undefined,
+          templateId: state.templateId || undefined,
           items: state.draftItems,
           sheet: state.sheet,
         }),
