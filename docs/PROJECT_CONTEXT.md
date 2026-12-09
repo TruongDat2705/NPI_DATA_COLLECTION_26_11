@@ -40,6 +40,9 @@ không nói rõ cần thay đổi.
 - Python tests: `python -m unittest ...` hoặc pytest nếu cần. JavaScript tests:
   `node tests\<test_file>.js`. Dùng đúng test nhỏ nhất bao phủ thay đổi; các
   test JS chạy trực tiếp bằng Node.
+- Git repository chính thức (`origin`, nhánh `main`):
+  `https://github.com/TruongDat2705/NPI_DATA_COLLECTION_26_11.git` — mọi thao
+  tác `git commit` / `git push` đều thực hiện lên remote này.
 
 ## 3. Cấu trúc và điểm bắt đầu để tra cứu
 
