@@ -198,6 +198,20 @@ async function openCombinedRequestBuilder() {
                 Preview Template
               </button>
             </div>
+            ${canAddProcess ? `
+              <span class="combined-template-add-wrap">
+                <input type="file"
+                  class="combined-template-upload-input"
+                  data-process-index="${processIndex}"
+                  multiple
+                  accept=".xlsx,.xlsm"
+                  hidden
+                  onchange="uploadCombinedWizardProcessTemplate(${processIndex}, this)">
+                <button type="button"
+                  class="combined-template-add-btn"
+                  onclick="event.stopPropagation(); this.previousElementSibling?.click()">+ Add Template</button>
+              </span>
+            ` : ""}
           </div>
           <div class="wrap"><table class="combined-data-table">
             <colgroup>
@@ -424,6 +438,9 @@ async function applyCombinedWizardProcessChange(mode, changedProcess = null, tar
       if (processCheck) processCheck.checked = saved.processChecked;
     } else if (addedCode && code === addedCode) {
       if (processCheck) processCheck.checked = true;
+      if (excelCheck && Array.isArray(proc._preselectedTemplateIds) && proc._preselectedTemplateIds.length) {
+        excelCheck.checked = true;
+      }
       toggleCombinedProcessItems(idx, true);
       expandCombinedProcess(idx);
     }
@@ -694,6 +711,13 @@ async function loadCombinedTemplateAvailability() {
           [...selector.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`)]
             .map(el => String(el.value || "").trim())
         );
+        if (Array.isArray(process._preselectedTemplateIds) && process._preselectedTemplateIds.length) {
+          process._preselectedTemplateIds.forEach(id => {
+            const clean = String(id || "").trim();
+            if (clean) previouslyChecked.add(clean);
+          });
+          delete process._preselectedTemplateIds;
+        }
         const uploadedItems = uploadedList.map((tpl, idx) => {
           const tid = String(tpl.templateId || "LEGACY");
           const label = tpl.templateName || tpl.fileName || tid;
@@ -712,6 +736,10 @@ async function loadCombinedTemplateAvailability() {
               <span>${E(label)} <small class="muted">(${E(tpl.fileName)})</small></span>
               <button type="button" class="combined-template-mini-preview"
                 onclick="event.stopPropagation();previewCombinedProcessTemplate(${processIndex}, '', ${J(tid)})">Preview</button>
+              ${typeof role === "string" && (role === "owner" || role === "admin") ? `
+                <button type="button" class="danger combined-template-mini-delete"
+                  onclick="event.stopPropagation();event.preventDefault();deleteCombinedWizardProcessTemplate(${processIndex}, ${J(tid)}, ${J(label)})">Delete</button>
+              ` : ""}
             </label>
           `;
         });
@@ -738,6 +766,77 @@ async function loadCombinedTemplateAvailability() {
     });
   } catch (error) {
     console.error("Unable to load process template availability.", error);
+  }
+}
+
+async function uploadCombinedWizardProcessTemplate(processIndex, input) {
+  const process = productData?.processes?.[processIndex];
+  const productCode = productData?.product?.ProductCode;
+  const files = [...(input?.files || [])];
+  if (!process || !productCode || !files.length) return;
+  for (const file of files) {
+    if (!/\.(xlsx|xlsm)$/i.test(String(file.name || ""))) {
+      alert("Only .xlsx and .xlsm files are supported.");
+      input.value = "";
+      return;
+    }
+  }
+  const formData = new FormData();
+  formData.append("productCode", productCode);
+  formData.append("processCode", process.ProcessCode);
+  formData.append("multi", "1");
+  files.forEach(file => formData.append("files", file));
+  try {
+    const result = await fetchJson("/api/admin/process-templates", {
+      method: "POST",
+      body: formData,
+    });
+    const newIds = (Array.isArray(result?.templates) ? result.templates : [])
+      .map(tpl => String(tpl.templateId || "").trim())
+      .filter(Boolean);
+    const existingChecked = [
+      ...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`),
+    ].map(el => String(el.value || "").trim()).filter(Boolean);
+    process._preselectedTemplateIds = [...new Set([...existingChecked, ...newIds])];
+    const excelCheck = document.querySelector(`.combined-excel-required[data-process-index="${processIndex}"]`);
+    if (excelCheck) excelCheck.checked = true;
+    const processCheck = document.querySelector(`.combined-process-check[data-process-index="${processIndex}"]`);
+    if (processCheck) processCheck.checked = true;
+    await loadCombinedTemplateAvailability();
+  } catch (error) {
+    alert(error.message || "Unable to upload process template.");
+  } finally {
+    if (input) input.value = "";
+  }
+}
+
+async function deleteCombinedWizardProcessTemplate(processIndex, templateId, templateLabel = "") {
+  const process = productData?.processes?.[processIndex];
+  const productCode = productData?.product?.ProductCode;
+  const cleanTid = String(templateId || "").trim();
+  if (!process || !productCode || !cleanTid) return;
+  const label = templateLabel || cleanTid;
+  const procLabel = process.ProcessName || process.ProcessCode || "process";
+  const confirmed = typeof confirm === "function"
+    ? confirm(`Delete template "${label}" from "${procLabel}"?`)
+    : true;
+  if (!confirmed) return;
+  try {
+    await fetchJson(
+      `/api/admin/process-templates/${encodeURIComponent(productCode)}/${encodeURIComponent(process.ProcessCode)}/${encodeURIComponent(cleanTid)}`,
+      {method: "DELETE"}
+    );
+    const remainingChecked = [
+      ...document.querySelectorAll(`.combined-template-check[data-process-index="${processIndex}"]:checked`),
+    ].map(el => String(el.value || "").trim()).filter(id => id && id !== cleanTid);
+    if (remainingChecked.length) {
+      process._preselectedTemplateIds = remainingChecked;
+    } else {
+      delete process._preselectedTemplateIds;
+    }
+    await loadCombinedTemplateAvailability();
+  } catch (error) {
+    alert(error.message || "Unable to delete process template.");
   }
 }
 

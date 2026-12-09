@@ -1006,6 +1006,14 @@ async function openAddProcessDialog(productCode, options = {}) {
               <tbody id="newProcessItemsBody"></tbody>
             </table>
           </div>
+          <div class="add-process-template-section" style="margin-top:10px">
+            <h4 style="margin:6px 0">Excel Template(s) (optional)</h4>
+            <div class="add-process-template-box">
+              <input id="newProcessTemplateName" type="text" maxlength="120" placeholder="Optional template name">
+              <input id="newProcessTemplateFiles" type="file" multiple accept=".xlsx,.xlsm">
+            </div>
+            <div class="muted" style="margin-top:4px;font-size:12px">Optional: attach one or more .xlsx / .xlsm templates for this process.</div>
+          </div>
         `}
         <div id="addProcessFeedback" class="hide"></div>
         <div class="actions">
@@ -1036,6 +1044,32 @@ async function openAddProcessDialog(productCode, options = {}) {
           <td><button type="button" onclick="this.closest('tr').remove()">Remove</button></td>
         </tr>
       `);
+    };
+    const _uploadNewProcessTemplates = async (targetProductCode, targetProcessCode) => {
+      const fileInput = document.getElementById("newProcessTemplateFiles");
+      const nameInput = document.getElementById("newProcessTemplateName");
+      const files = [...(fileInput?.files || [])];
+      if (!files.length) return [];
+      for (const file of files) {
+        if (!/\.(xlsx|xlsm)$/i.test(String(file.name || ""))) {
+          throw new Error("Template files must be .xlsx or .xlsm.");
+        }
+      }
+      const formData = new FormData();
+      formData.append("productCode", targetProductCode);
+      formData.append("processCode", targetProcessCode);
+      formData.append("multi", "1");
+      if (nameInput?.value.trim()) {
+        formData.append("templateName", nameInput.value.trim());
+      }
+      files.forEach(file => formData.append("files", file));
+      const uploadResult = await fetchJson("/api/admin/process-templates", {
+        method: "POST",
+        body: formData,
+      });
+      return (Array.isArray(uploadResult?.templates) ? uploadResult.templates : [])
+        .map(tpl => String(tpl.templateId || "").trim())
+        .filter(Boolean);
     };
     document.getElementById("addProcessItemRowBtn")?.addEventListener("click", appendItemRow);
     document.getElementById("addProcessForm").addEventListener("submit", async event => {
@@ -1075,6 +1109,16 @@ async function openAddProcessDialog(productCode, options = {}) {
           feedback.textContent = `Process '${processCode}' is already present in this Request.`;
           return;
         }
+        let uploadedIds = [];
+        if (!isEdit) {
+          try {
+            uploadedIds = await _uploadNewProcessTemplates(productCode, processCode);
+          } catch (error) {
+            feedback.className = "system-message";
+            feedback.textContent = error.message;
+            return;
+          }
+        }
         const tempPayload = {
           ...initialProc,
           ProcessCode: processCode,
@@ -1092,6 +1136,7 @@ async function openAddProcessDialog(productCode, options = {}) {
             ExpectedValue: item.ExpectedValue ?? "",
             StandardUnit: item.StandardUnit ?? "",
           })),
+          _preselectedTemplateIds: uploadedIds,
           _temporary: isEdit ? Boolean(initialProc._temporary) : true,
         };
         dialog.close();
@@ -1120,6 +1165,7 @@ async function openAddProcessDialog(productCode, options = {}) {
               body: JSON.stringify({processCode, processName, processOrder, groupCode, items}),
             }
           );
+          await _uploadNewProcessTemplates(productCode, processCode);
         }
         dialog.close();
         if (typeof options.onSuccess === "function") {

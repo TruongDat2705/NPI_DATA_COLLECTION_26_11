@@ -1739,7 +1739,8 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   background: #fff;
   font-weight: 500;
 }
-.combined-template-mini-preview {
+.combined-template-mini-preview,
+.combined-template-mini-delete {
   padding: 2px 8px;
   font-size: 12px;
 }
@@ -1869,4 +1870,26 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
 .upload-status-tag,
 .template-match-tag {
   text-transform: none;
+}
+.add-process-template-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed #c2cfdd;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+.add-process-template-box input[type="text"] {
+  min-width: 180px;
+  flex: 1 1 180px;
+}
+.combined-template-add-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.combined-template-add-btn {
+  padding: 5px 10px;
+  font-size: 12px;
 }
