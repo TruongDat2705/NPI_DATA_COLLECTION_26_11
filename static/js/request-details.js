@@ -514,6 +514,12 @@ async function openRequest(
       </div>
 
       ${requestNoteSection(requestData.note)}
+      ${requestData.process_note?.trim()
+        ? `<div class="process-note-box"><b>Process Note:</b> ${E(requestData.process_note.trim())}</div>`
+        : ""}
+      ${requestData.operator_note?.trim()
+        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(requestData.operator_note.trim())}</div></section>`
+        : ""}
 
       <div class="request-meta">
         <div>
@@ -630,13 +636,18 @@ function uploadArea(
     ${
       isCombined
         ? ""
-        : `<div class="actions">
+        : `<label class="request-note-label" for="${resultId}-operator-note">
+             Operator Note (optional)
+             <textarea id="${resultId}-operator-note" maxlength="1000" rows="2"
+               placeholder="Optional note for the Owner"></textarea>
+           </label>
+           <div class="actions">
              <button
                id="${resultId}-submit-button"
                class="primary"
                type="button"
                ${canSubmitExisting ? `data-submission-id="${escapeHtml(existingSubmissionId)}"` : "disabled"}
-               onclick="submitSingleRequest(${serializeJsAttr(`${resultId}-submit-button`)})"
+               onclick="submitSingleRequest(${serializeJsAttr(`${resultId}-submit-button`)}, ${serializeJsAttr(`${resultId}-operator-note`)})"
              >
                Submit for Review
              </button>

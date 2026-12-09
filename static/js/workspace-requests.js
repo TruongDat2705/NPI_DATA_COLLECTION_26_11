@@ -69,19 +69,29 @@ function workspaceRequestTable(groups, selectedId, viewRole) {
       const total = Number(group.process_count || 0);
       const approved = Number(group.approved_process_count);
       const overdue = requestOverdueDays(group.due_date, group.status);
+      const overdueNames = Array.isArray(group.processes)
+        ? group.processes
+            .filter(p => requestOverdueDays(p?.due_date, p?.status) > 0)
+            .map(p => p.process_name || p.process_code)
+            .filter(Boolean)
+        : [];
+      const overdueText = overdueNames.length
+        ? `Overdue ${overdue}d · ${overdueNames.join(", ")}`
+        : `Overdue ${overdue}d`;
       return `<tr class="request-history-tr" onclick="openWorkspaceRequestRow(event, ${J(group.group_id)})"><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>
         <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small></td>
         <td><span class="tag">${E(workflowStatusLabel(group.status))}</span><small>${E(group.priority || "No")} priority</small></td>
-        <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">Overdue ${overdue}d</small>` : ""}</td>
+        <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}</td>
         <td>${Number.isFinite(approved) ? `<span>Approved ${approved}/${total}</span><progress max="${Math.max(1, total)}" value="${approved}" aria-label="Approved ${approved} of ${total} processes"></progress>` : `<span>${total} processes</span>`}</td>
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
 let requestDrawerOpener = null;
+let requestDrawerResizeBound = false;
 let requestDetailSequence = 0;
 let workspaceListSequence = 0;
 let workspaceDashboardSequence = 0;
@@ -90,11 +100,39 @@ let workspaceReplaceRequest = null;
 function filterRequestHistoryQuick(filter) {
   workspaceQuickFilterHandler?.(filter);
 }
+function syncRequestDrawerBounds(drawer) {
+  if (!drawer || !drawer.style?.setProperty || typeof document === "undefined") return;
+  const topBar = document.querySelector?.(".top");
+  const nav = document.getElementById?.("mainNavigation");
+  const isMobile = typeof window !== "undefined" && Number(window.innerWidth) > 0 && window.innerWidth <= 767;
+  const top = isMobile
+    ? (nav?.getBoundingClientRect
+        ? Math.max(0, Math.round(nav.getBoundingClientRect().bottom))
+        : (topBar?.getBoundingClientRect ? Math.max(0, Math.round(topBar.getBoundingClientRect().bottom)) : 0))
+    : (topBar?.getBoundingClientRect ? Math.max(0, Math.round(topBar.getBoundingClientRect().bottom)) : 70);
+  const left = isMobile
+    ? 0
+    : (nav?.getBoundingClientRect ? Math.max(0, Math.round(nav.getBoundingClientRect().right)) : 208);
+  drawer.style.setProperty("--request-drawer-top", `${top}px`);
+  drawer.style.setProperty("--request-drawer-left", `${left}px`);
+}
+function bindRequestDrawerResize() {
+  if (requestDrawerResizeBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  requestDrawerResizeBound = true;
+  window.addEventListener("resize", () => {
+    const drawer = typeof document !== "undefined" ? document.getElementById?.("requestDrawer") : null;
+    if (drawer?.open) syncRequestDrawerBounds(drawer);
+  });
+}
 function showRequestDrawer() {
   const drawer = document.getElementById("requestDrawer");
   if (!drawer || drawer.open) return;
   requestDrawerOpener = document.activeElement;
-  drawer.showModal();
+  bindRequestDrawerResize();
+  syncRequestDrawerBounds(drawer);
+  if (typeof drawer.show === "function") drawer.show();
+  else drawer.showModal();
+  drawer.querySelector?.("button")?.focus?.();
 }
 function closeRequestDrawer() {
   const drawer = document.getElementById("requestDrawer");

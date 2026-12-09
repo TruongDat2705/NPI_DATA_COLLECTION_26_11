@@ -385,6 +385,20 @@ def operator_assigned_to_group(connection, group_id, user_id):
 
 
 def operator_assigned_to_request(connection, request_data, user_id):
+    request_id = request_data.get("request_id")
+    if request_id:
+        try:
+            from src.request_metadata_store import load_request_metadata
+
+            row = connection.execute("PRAGMA database_list").fetchone()
+            db_path = row["file"] if row and row["file"] else None
+            if db_path:
+                meta = load_request_metadata(request_id, database_path=db_path)
+                op_ids = meta.get("assignedOperatorUserIds") or []
+                if op_ids:
+                    return any(str(op_id) == str(user_id) for op_id in op_ids)
+        except Exception:
+            pass
     group_id = request_data.get("request_group_id")
     if group_id:
         if operator_assigned_to_group(connection, group_id, user_id):
@@ -647,6 +661,151 @@ def create_overdue_review_reminders(
                 "for more than 24 hours."
             ),
             created_at=now.isoformat(),
+        )
+        sent += 1
+    return sent
+
+
+def create_process_due_date_reminders(
+    connection,
+    user_id,
+    role,
+    now=None,
+):
+    """Send deduplicated due-today / overdue reminders per open process."""
+    role_code = str(role or "").strip().upper()
+    if role_code not in ("OWNER", "OPERATOR"):
+        return 0
+    columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(requests)").fetchall()
+    }
+    if "due_date" not in columns:
+        return 0
+
+    if now is None:
+        now_dt = datetime.now(timezone.utc)
+        today_date = datetime.now().date()
+    else:
+        now_dt = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+        today_date = now_dt.date()
+    today_str = today_date.isoformat()
+
+    has_group_operators = (
+        connection.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='request_group_operators'
+            """
+        ).fetchone()
+        is not None
+    )
+    if role_code == "OWNER":
+        rows = connection.execute(
+            """
+            SELECT r.request_id, r.process_name, r.due_date, r.status,
+                   r.request_group_id AS group_id, g.group_name
+            FROM requests AS r
+            LEFT JOIN request_groups AS g ON g.group_id = r.request_group_id
+            WHERE r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'PENDING_REVIEW', 'REJECTED')
+              AND r.created_by_user_id = ?
+              AND r.due_date IS NOT NULL
+              AND TRIM(r.due_date) != ''
+              AND TRIM(r.due_date) <= ?
+            """,
+            (user_id, today_str),
+        ).fetchall()
+    elif has_group_operators:
+        rows = connection.execute(
+            """
+            SELECT r.request_id, r.process_name, r.due_date, r.status,
+                   r.request_group_id AS group_id, g.group_name
+            FROM requests AS r
+            LEFT JOIN request_groups AS g ON g.group_id = r.request_group_id
+            WHERE r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'REJECTED')
+              AND (
+                  r.assigned_operator_user_id = ?
+                  OR EXISTS (
+                      SELECT 1
+                      FROM request_group_operators AS o
+                      WHERE o.group_id = r.request_group_id
+                        AND o.operator_user_id = ?
+                  )
+              )
+              AND r.due_date IS NOT NULL
+              AND TRIM(r.due_date) != ''
+              AND TRIM(r.due_date) <= ?
+            """,
+            (user_id, user_id, today_str),
+        ).fetchall()
+    else:
+        rows = connection.execute(
+            """
+            SELECT r.request_id, r.process_name, r.due_date, r.status,
+                   r.request_group_id AS group_id, g.group_name
+            FROM requests AS r
+            LEFT JOIN request_groups AS g ON g.group_id = r.request_group_id
+            WHERE r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'REJECTED')
+              AND r.assigned_operator_user_id = ?
+              AND r.due_date IS NOT NULL
+              AND TRIM(r.due_date) != ''
+              AND TRIM(r.due_date) <= ?
+            """,
+            (user_id, today_str),
+        ).fetchall()
+
+    sent = 0
+    for row in rows:
+        due_date = str(row["due_date"] or "").strip()
+        try:
+            due_date_obj = datetime.strptime(due_date, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if due_date_obj > today_date:
+            continue
+        reminder_key = f"PROCESS_DUE:{row['request_id']}:{due_date}:{user_id}"
+        cursor = connection.execute(
+            """
+            INSERT OR IGNORE INTO notification_reminders
+                (reminder_key, sent_at_utc)
+            VALUES (?, ?)
+            """,
+            (reminder_key, now_dt.isoformat()),
+        )
+        if cursor.rowcount == 0:
+            continue
+        if row["group_id"]:
+            group_name = str(row["group_name"] or "").strip()
+            request_ref = (
+                f"{row['group_id']} ({group_name})"
+                if group_name
+                else row["group_id"]
+            )
+            target_id = row["group_id"]
+        else:
+            request_ref = row["request_id"]
+            target_id = row["request_id"]
+        if due_date_obj == today_date:
+            title = "Process due today"
+            message = (
+                f"Process {row['process_name']} of request {request_ref} "
+                f"is due today ({due_date})."
+            )
+        else:
+            days_overdue = (today_date - due_date_obj).days
+            title = "Process overdue"
+            message = (
+                f"Process {row['process_name']} of request {request_ref} "
+                f"is overdue by {days_overdue} day(s) (due {due_date})."
+            )
+        notify_user(
+            connection,
+            user_id,
+            target_id,
+            "PROCESS_DUE_REMINDER",
+            title,
+            message,
+            created_at=now_dt.isoformat(),
         )
         sent += 1
     return sent

@@ -108,12 +108,17 @@ def _clean_field_labels(field_labels):
     return cleaned
 
 
+def _clean_note_text(value):
+    return str(value or "").strip()[:1000]
+
+
 def save_group_metadata(
     group_id,
     laserscribe="",
     extra_fields=None,
     process_profiles=None,
     field_labels=None,
+    operator_note="",
     database_path=None,
 ):
     """Persist group-level optional metadata atomically when non-empty."""
@@ -122,9 +127,16 @@ def save_group_metadata(
     clean_extra = _clean_extra_fields(extra_fields)
     clean_profiles = _clean_process_profiles(process_profiles)
     clean_labels = _clean_field_labels(field_labels)
+    clean_op_note = _clean_note_text(operator_note)
 
     with _METADATA_LOCK:
-        if not clean_laserscribe and not clean_extra and not clean_profiles and not clean_labels:
+        if (
+            not clean_laserscribe
+            and not clean_extra
+            and not clean_profiles
+            and not clean_labels
+            and not clean_op_note
+        ):
             if target.exists():
                 target.unlink(missing_ok=True)
             return None
@@ -133,6 +145,7 @@ def save_group_metadata(
             "extraFields": clean_extra,
             "processProfiles": clean_profiles,
             "fieldLabels": clean_labels,
+            "operatorNote": clean_op_note,
         }
         _write_json_atomic(target, payload)
         return target
@@ -144,13 +157,36 @@ def load_group_metadata(group_id, database_path=None):
     with _METADATA_LOCK:
         data = _read_json_safe(target)
     if not data:
-        return {"laserscribe": "", "extraFields": {}, "processProfiles": {}, "fieldLabels": {}}
+        return {
+            "laserscribe": "",
+            "extraFields": {},
+            "processProfiles": {},
+            "fieldLabels": {},
+            "operatorNote": "",
+        }
     return {
         "laserscribe": str(data.get("laserscribe") or "").strip(),
         "extraFields": _clean_extra_fields(data.get("extraFields")),
         "processProfiles": _clean_process_profiles(data.get("processProfiles")),
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
+        "operatorNote": _clean_note_text(data.get("operatorNote")),
     }
+
+
+def update_group_operator_note(group_id, operator_note, database_path=None):
+    """Atomically update operatorNote on a request group while preserving other fields."""
+    _resolve_metadata_path("groups", group_id, database_path=database_path)
+    with _METADATA_LOCK:
+        existing = load_group_metadata(group_id, database_path=database_path)
+        return save_group_metadata(
+            group_id,
+            laserscribe=existing["laserscribe"],
+            extra_fields=existing["extraFields"],
+            process_profiles=existing["processProfiles"],
+            field_labels=existing["fieldLabels"],
+            operator_note=operator_note,
+            database_path=database_path,
+        )
 
 
 def _clean_id_list(values, max_len=20, uppercase=False):
@@ -166,6 +202,24 @@ def _clean_id_list(values, max_len=20, uppercase=False):
             continue
         seen.add(val)
         cleaned.append(val[:100])
+    return cleaned
+
+
+def _clean_int_id_list(values, max_len=50):
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    cleaned = []
+    seen = set()
+    for val in values:
+        try:
+            num = int(val)
+        except (TypeError, ValueError):
+            continue
+        if num > 0 and num not in seen:
+            seen.add(num)
+            cleaned.append(num)
+        if len(cleaned) >= max_len:
+            break
     return cleaned
 
 
@@ -201,6 +255,9 @@ def save_request_metadata(
     active_submission_ids=None,
     submission_templates=None,
     field_labels=None,
+    process_note="",
+    operator_note="",
+    assigned_operator_user_ids=None,
     database_path=None,
 ):
     """Persist request-level optional metadata atomically when non-empty."""
@@ -216,6 +273,9 @@ def save_request_metadata(
     )
     clean_sub_templates = _clean_submission_templates(submission_templates)
     clean_labels = _clean_field_labels(field_labels)
+    clean_proc_note = _clean_note_text(process_note)
+    clean_op_note = _clean_note_text(operator_note)
+    clean_op_ids = _clean_int_id_list(assigned_operator_user_ids, max_len=50)
 
     with _METADATA_LOCK:
         if (
@@ -226,6 +286,9 @@ def save_request_metadata(
             and clean_active_subs is None
             and not clean_sub_templates
             and not clean_labels
+            and not clean_proc_note
+            and not clean_op_note
+            and not clean_op_ids
         ):
             if target.exists():
                 target.unlink(missing_ok=True)
@@ -238,6 +301,9 @@ def save_request_metadata(
             "activeSubmissionIds": clean_active_subs,
             "submissionTemplates": clean_sub_templates,
             "fieldLabels": clean_labels,
+            "processNote": clean_proc_note,
+            "operatorNote": clean_op_note,
+            "assignedOperatorUserIds": clean_op_ids,
         }
         _write_json_atomic(target, payload)
         return target
@@ -257,6 +323,9 @@ def load_request_metadata(request_id, database_path=None):
             "activeSubmissionIds": None,
             "submissionTemplates": {},
             "fieldLabels": {},
+            "processNote": "",
+            "operatorNote": "",
+            "assignedOperatorUserIds": [],
         }
     raw_active = data.get("activeSubmissionIds")
     return {
@@ -271,26 +340,44 @@ def load_request_metadata(request_id, database_path=None):
         ),
         "submissionTemplates": _clean_submission_templates(data.get("submissionTemplates")),
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
+        "processNote": _clean_note_text(data.get("processNote")),
+        "operatorNote": _clean_note_text(data.get("operatorNote")),
+        "assignedOperatorUserIds": _clean_int_id_list(
+            data.get("assignedOperatorUserIds"), max_len=50
+        ),
     }
 
 
-def update_request_active_submissions(request_id, active_submission_ids, database_path=None):
-    """Atomically update activeSubmissionIds on a request without dropping template metadata."""
+def _resave_request_metadata(request_id, database_path=None, **overrides):
     _resolve_metadata_path("requests", request_id, database_path=database_path)
-    clean_active = _clean_id_list(active_submission_ids, max_len=50)
     with _METADATA_LOCK:
         existing = load_request_metadata(request_id, database_path=database_path)
         return save_request_metadata(
             request_id,
-            laserscribe=existing["laserscribe"],
-            extra_fields=existing["extraFields"],
-            template_profile=existing["templateProfile"],
-            template_ids=existing["templateIds"],
-            active_submission_ids=clean_active,
-            submission_templates=existing["submissionTemplates"],
-            field_labels=existing["fieldLabels"],
+            laserscribe=overrides.get("laserscribe", existing["laserscribe"]),
+            extra_fields=overrides.get("extra_fields", existing["extraFields"]),
+            template_profile=overrides.get("template_profile", existing["templateProfile"]),
+            template_ids=overrides.get("template_ids", existing["templateIds"]),
+            active_submission_ids=overrides.get("active_submission_ids", existing["activeSubmissionIds"]),
+            submission_templates=overrides.get("submission_templates", existing["submissionTemplates"]),
+            field_labels=overrides.get("field_labels", existing["fieldLabels"]),
+            process_note=overrides.get("process_note", existing["processNote"]),
+            operator_note=overrides.get("operator_note", existing["operatorNote"]),
+            assigned_operator_user_ids=overrides.get(
+                "assigned_operator_user_ids", existing["assignedOperatorUserIds"]
+            ),
             database_path=database_path,
         )
+
+
+def update_request_active_submissions(request_id, active_submission_ids, database_path=None):
+    """Atomically update activeSubmissionIds on a request without dropping template metadata."""
+    clean_active = _clean_id_list(active_submission_ids, max_len=50)
+    return _resave_request_metadata(
+        request_id,
+        database_path=database_path,
+        active_submission_ids=clean_active,
+    )
 
 
 def update_request_templates(
@@ -300,22 +387,14 @@ def update_request_templates(
     database_path=None,
 ):
     """Atomically update selected templateIds / templateProfile on an existing request."""
-    _resolve_metadata_path("requests", request_id, database_path=database_path)
     clean_ids = _clean_id_list(template_ids, max_len=20)
     clean_profile = str(template_profile or "").strip().upper()
-    with _METADATA_LOCK:
-        existing = load_request_metadata(request_id, database_path=database_path)
-        return save_request_metadata(
-            request_id,
-            laserscribe=existing["laserscribe"],
-            extra_fields=existing["extraFields"],
-            template_profile=clean_profile,
-            template_ids=clean_ids,
-            active_submission_ids=existing["activeSubmissionIds"],
-            submission_templates=existing["submissionTemplates"],
-            field_labels=existing["fieldLabels"],
-            database_path=database_path,
-        )
+    return _resave_request_metadata(
+        request_id,
+        database_path=database_path,
+        template_profile=clean_profile,
+        template_ids=clean_ids,
+    )
 
 
 def update_submission_template_matches(
@@ -334,14 +413,36 @@ def update_submission_template_matches(
         if isinstance(updates, dict):
             cleaned_updates = _clean_submission_templates(updates)
             merged.update(cleaned_updates)
-        return save_request_metadata(
+        return _resave_request_metadata(
             request_id,
-            laserscribe=existing["laserscribe"],
-            extra_fields=existing["extraFields"],
-            template_profile=existing["templateProfile"],
-            template_ids=existing["templateIds"],
-            active_submission_ids=existing["activeSubmissionIds"],
-            submission_templates=merged,
-            field_labels=existing["fieldLabels"],
             database_path=database_path,
+            submission_templates=merged,
         )
+
+
+def update_request_process_note(request_id, process_note, database_path=None):
+    """Atomically update processNote on a process request."""
+    return _resave_request_metadata(
+        request_id,
+        database_path=database_path,
+        process_note=process_note,
+    )
+
+
+def update_request_operator_note(request_id, operator_note, database_path=None):
+    """Atomically update operatorNote on a process request."""
+    return _resave_request_metadata(
+        request_id,
+        database_path=database_path,
+        operator_note=operator_note,
+    )
+
+
+def update_request_assigned_operators(request_id, operator_ids, database_path=None):
+    """Atomically update assignedOperatorUserIds on a process request."""
+    clean_ids = _clean_int_id_list(operator_ids, max_len=50)
+    return _resave_request_metadata(
+        request_id,
+        database_path=database_path,
+        assigned_operator_user_ids=clean_ids,
+    )

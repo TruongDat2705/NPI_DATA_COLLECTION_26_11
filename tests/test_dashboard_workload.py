@@ -52,6 +52,7 @@ class DashboardWorkloadTests(unittest.TestCase):
                 due_date TEXT,
                 created_by_user_id INTEGER,
                 assigned_operator_user_id INTEGER,
+                assigned_operator_name TEXT,
                 status TEXT,
                 priority TEXT
             );
@@ -75,11 +76,13 @@ class DashboardWorkloadTests(unittest.TestCase):
                 request_id TEXT
             );
             INSERT INTO requests VALUES
-                ('REQ-1', NULL, 'P-1', 'Product', 'Assembly', 'LOT-1', '2026-12-01', 1, 2, 'PENDING_REQUEST', 'Urgent'),
-                ('REQ-2', NULL, 'P-1', 'Product', 'Inspection', 'LOT-2', '2026-12-02', 1, 2, 'REJECTED', 'Low'),
-                ('REQ-3', NULL, 'P-2', 'Other Product', 'Assembly', 'LOT-3', '2026-12-03', 1, 2, 'APPROVED', 'Urgent'),
-                ('REQ-OTHER', NULL, 'P-1', 'Product', 'Testing', 'LOT-4', '2026-12-04', 9, 9, 'REJECTED', 'High'),
-                ('REQ-REVIEW', NULL, 'P-1', 'Product', 'Review', 'LOT-5', '2026-11-18', 1, 9, 'PENDING_REVIEW', NULL);
+                ('REQ-1', NULL, 'P-1', 'Product', 'Assembly', 'LOT-1', '2026-12-01', 1, 2, 'Operator Two', 'PENDING_REQUEST', 'Urgent'),
+                ('REQ-2', NULL, 'P-1', 'Product', 'Inspection', 'LOT-2', '2026-12-02', 1, 2, 'Operator Two', 'REJECTED', 'Low'),
+                ('REQ-3', NULL, 'P-2', 'Other Product', 'Assembly', 'LOT-3', '2026-12-03', 1, 2, 'Operator Two', 'APPROVED', 'Urgent'),
+                ('REQ-OTHER', NULL, 'P-1', 'Product', 'Testing', 'LOT-4', '2026-12-04', 9, 9, 'Operator Nine', 'REJECTED', 'High'),
+                ('REQ-REVIEW', NULL, 'P-1', 'Product', 'Review', 'LOT-5', '2026-11-18', 1, 9, 'Operator Nine', 'PENDING_REVIEW', NULL),
+                ('REQ-GROUP-1', 'GRP-1', 'P-1', 'Product', 'Saw', 'LOT-1', '2026-12-05', 1, 2, 'Operator Two', 'PENDING_REVIEW', 'High'),
+                ('REQ-GROUP-2', 'GRP-1', 'P-1', 'Product', 'Wash', 'LOT-1', '2026-12-05', 1, 2, 'Operator Two', 'PENDING_REVIEW', 'High');
             INSERT INTO request_groups VALUES
                 ('GRP-1', 'P-1', 'Product', 'Combined Wash', 'LOT-1', '2026-12-05', 1, 'PENDING_REVIEW', 'High');
             INSERT INTO request_group_operators VALUES ('GRP-1', 2);
@@ -118,9 +121,9 @@ class DashboardWorkloadTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
-        # Owner workload includes all open requests (PENDING_REQUEST, ASSIGNED, PENDING_REVIEW, REJECTED)
+        # Owner workload lists per-process open requests (PENDING_REQUEST, ASSIGNED, PENDING_REVIEW, REJECTED)
         self.assertEqual(result["priorityCounts"], {
-            "High": 1,
+            "High": 2,
             "Low": 1,
         })
         self.assertNotIn("Urgent", result["requestsByPriority"])
@@ -130,11 +133,15 @@ class DashboardWorkloadTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["groupId"] for item in result["requestsByPriority"]["High"]],
-            ["GRP-1"],
+            ["GRP-1", "GRP-1"],
         )
         self.assertEqual(
-            result["requestsByPriority"]["High"][0]["processCount"],
-            2,
+            [item["processName"] for item in result["requestsByPriority"]["High"]],
+            ["Saw", "Wash"],
+        )
+        self.assertEqual(
+            result["requestsByPriority"]["High"][0]["requestName"],
+            "Combined Wash",
         )
         self.assertEqual(
             result["requestsByPriority"]["High"][0]["completedDate"],
@@ -142,9 +149,9 @@ class DashboardWorkloadTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["request_id"] for item in result["actionItems"]["items"]],
-            ["REQ-REVIEW"],
+            ["REQ-REVIEW", "REQ-GROUP-1", "REQ-GROUP-2"],
         )
-        self.assertEqual(result["actionItems"]["total"], 1)
+        self.assertEqual(result["actionItems"]["total"], 3)
 
     def test_owner_action_queue_returns_all_requests_for_scrollable_list(self):
         with dashboard.database.connect() as connection:
@@ -164,10 +171,10 @@ class DashboardWorkloadTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         action_items = response.get_json()["actionItems"]
-        self.assertEqual(action_items["total"], 26)
-        self.assertEqual(len(action_items["items"]), 26)
+        self.assertEqual(action_items["total"], 28)
+        self.assertEqual(len(action_items["items"]), 28)
 
-    def test_action_queue_groups_combined_processes_as_one_request(self):
+    def test_action_queue_lists_combined_processes_with_request_name(self):
         with dashboard.database.connect() as connection:
             connection.execute(
                 """
@@ -176,10 +183,10 @@ class DashboardWorkloadTests(unittest.TestCase):
                      process_name, lot_id, due_date, created_by_user_id,
                      status, priority)
                 VALUES
-                    ('REQ-GROUP-1', 'GRP-2', 'P-2', 'Grouped Product',
+                    ('REQ-G2-1', 'GRP-2', 'P-2', 'Grouped Product',
                      'Process One', 'LOT-G', '2026-12-10', 1,
                      'PENDING_REVIEW', 'High'),
-                    ('REQ-GROUP-2', 'GRP-2', 'P-2', 'Grouped Product',
+                    ('REQ-G2-2', 'GRP-2', 'P-2', 'Grouped Product',
                      'Process Two', 'LOT-G', '2026-12-10', 1,
                      'PENDING_REVIEW', 'High')
                 """
@@ -200,28 +207,28 @@ class DashboardWorkloadTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         action_items = response.get_json()["actionItems"]
         grouped = [item for item in action_items["items"] if item["group_id"] == "GRP-2"]
-        self.assertEqual(len(grouped), 1)
-        self.assertEqual(grouped[0]["request_name"], "Grouped Request")
-        self.assertEqual(grouped[0]["process_count"], 2)
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual({item["process_name"] for item in grouped}, {"Process One", "Process Two"})
+        self.assertTrue(all(item["request_name"] == "Grouped Request" for item in grouped))
 
     def test_operator_dashboard_aggregates_priority_across_statuses_and_products(self):
         response = self.request_as(2, "/api/operator/dashboard")
 
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
-        # Operator workload excludes PENDING_REVIEW, APPROVED, and CANCELLED
+        # Operator workload excludes PENDING_REVIEW, APPROVED, and CANCELLED, and allows unrestricted Operator view
         self.assertEqual(result["priorityCounts"], {
+            "High": 1,
             "Low": 1,
         })
         self.assertNotIn("Urgent", result["requestsByPriority"])
-        self.assertNotIn("High", result["requestsByPriority"])
         self.assertEqual(
             [item["groupId"] for item in result["requestsByPriority"]["Low"]],
             ["REQ-2"],
         )
         self.assertEqual(
             {item["request_id"] for item in result["actionItems"]["items"]},
-            {"REQ-1", "REQ-2"},
+            {"REQ-1", "REQ-2", "REQ-OTHER"},
         )
 
     def test_partially_submitted_group_remains_in_operator_action_queue(self):
@@ -284,20 +291,24 @@ class DashboardWorkloadTests(unittest.TestCase):
                     (request_id, request_group_id, product_code, product_name,
                      process_name, lot_id, due_date, created_by_user_id,
                      assigned_operator_user_id, status, priority)
-                VALUES (?, NULL, 'P-1', 'Product', ?, 'LOT-S', '2026-12-13', 1, 2, ?, ?)
+                VALUES (?, ?, 'P-1', 'Product', ?, 'LOT-S', '2026-12-13', 1, 2, ?, ?)
                 """,
                 [
-                    ("REQ-APPROVED", "Solo Approved", "APPROVED", "Medium"),
-                    ("REQ-CANCELLED", "Solo Cancelled", "CANCELLED", "High"),
+                    ("REQ-G-OPEN", "GRP-OPEN", "Open Proc", "PENDING_REQUEST", "Medium"),
+                    ("REQ-G-ASSIGNED", "GRP-ASSIGNED", "Assigned Proc", "ASSIGNED", "High"),
+                    ("REQ-G-APPROVED", "GRP-APPROVED", "Done Proc", "APPROVED", "High"),
+                    ("REQ-G-CANCELLED", "GRP-CANCELLED", "Cancel Proc", "CANCELLED", "Medium"),
+                    ("REQ-APPROVED", None, "Solo Approved", "APPROVED", "Medium"),
+                    ("REQ-CANCELLED", None, "Solo Cancelled", "CANCELLED", "High"),
                 ],
             )
             connection.commit()
 
         owner_res = self.request_as(1, "/api/owner/dashboard").get_json()
-        self.assertEqual(owner_res["priorityCounts"], {"High": 2, "Low": 1, "Medium": 1})
+        self.assertEqual(owner_res["priorityCounts"], {"High": 3, "Low": 1, "Medium": 1})
         self.assertEqual(
             [item["groupId"] for item in owner_res["requestsByPriority"]["High"]],
-            ["GRP-ASSIGNED", "GRP-1"],
+            ["GRP-ASSIGNED", "GRP-1", "GRP-1"],
         )
         self.assertEqual(
             [item["groupId"] for item in owner_res["requestsByPriority"]["Medium"]],
@@ -309,10 +320,10 @@ class DashboardWorkloadTests(unittest.TestCase):
         )
 
         op_res = self.request_as(2, "/api/operator/dashboard").get_json()
-        self.assertEqual(op_res["priorityCounts"], {"High": 1, "Low": 1, "Medium": 1})
+        self.assertEqual(op_res["priorityCounts"], {"High": 2, "Low": 1, "Medium": 1})
         self.assertEqual(
             [item["groupId"] for item in op_res["requestsByPriority"]["High"]],
-            ["GRP-ASSIGNED"],
+            ["GRP-ASSIGNED", "REQ-OTHER"],
         )
         self.assertEqual(
             [item["groupId"] for item in op_res["requestsByPriority"]["Medium"]],

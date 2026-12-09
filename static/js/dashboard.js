@@ -85,8 +85,8 @@ function dashboardRequestsByPriority(requestsByPriority) {
               ${requests.map(item => `
                 <button type="button" class="dashboard-request-link"
                   onclick="dashboardOpenRequest(${J(item.groupId)})">
-                  <span><strong>${E(item.name || item.requestId)}</strong><small>${E(item.groupId)}</small></span>
-                  <span>${E(item.productName || item.productCode)} · ${Number(item.processCount)} process(es) · Completed: ${E(item.completedDate || "-")}</span>
+                  <span><strong>${E(item.processName || item.name || item.requestId)}</strong><small>${E(item.groupId)}${item.requestName && item.processName && item.requestName !== item.processName ? ` · ${E(item.requestName)}` : ""}</small></span>
+                  <span>${E(item.productName || item.productCode)}${item.assignedOperator ? ` · ${E(item.assignedOperator)}` : ""} · ${Number(item.processCount)} process(es) · Completed: ${E(item.completedDate || "-")}</span>
                 </button>
               `).join("")}
             </div>
@@ -147,8 +147,8 @@ function dashboardActionQueue(actionQueue) {
             <button type="button" class="dashboard-action-item"
               onclick="dashboardOpenRequest(${J(item.group_id)}, ${J(item.status)})">
               <span class="dashboard-action-item-main">
-                <strong>${E(item.request_name || item.group_id)}</strong>
-                <small>${E(item.group_id)} · ${E(item.product_name || item.product_code)} · Lot ${E(item.lot_id || "-")}</small>
+                <strong>${E(item.process_name || item.request_name || item.group_id)}</strong>
+                <small>${item.process_name && item.request_name && item.request_name !== item.process_name ? `Request: ${E(item.request_name)} · ` : ""}${E(item.group_id)} · ${E(item.product_name || item.product_code)} · Lot ${E(item.lot_id || "-")}${item.assigned_operator_name ? ` · ${E(item.assigned_operator_name)}` : ""}</small>
               </span>
               <span class="dashboard-action-item-meta">
                 <span class="tag ${overdue ? "dashboard-overdue" : ""}">${Number(item.process_count) > 1 ? `${Number(item.process_count)} processes need action` : E(workflowStatusLabel(item.status))}</span>

@@ -1,5 +1,6 @@
 from datetime import datetime
 import math
+import re
 import sqlite3
 from urllib.parse import quote
 from flask import current_app, jsonify, request
@@ -19,6 +20,8 @@ from src.request_metadata_store import (
     load_request_metadata,
     save_group_metadata,
     save_request_metadata,
+    update_request_assigned_operators,
+    update_request_process_note,
     update_request_templates,
 )
 from src.activity import (
@@ -37,6 +40,161 @@ from app.routes.requests import (
     request_blueprint,
     request_engine,
 )
+
+OPEN_REQUEST_STATUSES = {
+    "PENDING_REQUEST",
+    "ASSIGNED",
+    "PENDING_REVIEW",
+    "REJECTED",
+}
+
+
+def _validate_optional_due_date(value):
+    """Validate optional YYYY-MM-DD date text, returning empty string when blank."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Due Date must be a string")
+    due_date = value.strip()
+    if not due_date:
+        return ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
+        raise ValueError("Invalid date format")
+    datetime.strptime(due_date, "%Y-%m-%d")
+    return due_date
+
+
+def _compute_group_due_date(rows):
+    """Return earliest open process due date, falling back to earliest overall due date."""
+    open_dates = []
+    all_dates = []
+    for row in rows:
+        due = str(row["due_date"] or "").strip() if isinstance(row, dict) or hasattr(row, "keys") else ""
+        status = str(row["status"] or "").strip().upper()
+        if not due:
+            continue
+        all_dates.append(due)
+        if status in OPEN_REQUEST_STATUSES:
+            open_dates.append(due)
+    if open_dates:
+        return min(open_dates)
+    return min(all_dates) if all_dates else ""
+
+
+_PRIORITY_RANK = {"High": 0, "Medium": 1, "Low": 2}
+
+
+def _compute_group_priority(rows):
+    """Return highest urgency priority across open processes, or all processes as fallback."""
+    open_prios = []
+    all_prios = []
+    for row in rows:
+        prio = str(row["priority"] or "").strip().title()
+        status = str(row["status"] or "").strip().upper()
+        if prio not in _PRIORITY_RANK:
+            continue
+        all_prios.append(prio)
+        if status in OPEN_REQUEST_STATUSES:
+            open_prios.append(prio)
+    candidates = open_prios or all_prios
+    if not candidates:
+        return "Medium"
+    return min(candidates, key=lambda p: _PRIORITY_RANK[p])
+
+
+def _sync_group_priority(connection, group_id):
+    """Recompute and persist request_groups.priority from its child process rows."""
+    rows = connection.execute(
+        "SELECT status, priority FROM requests WHERE request_group_id = ?",
+        (group_id,),
+    ).fetchall()
+    priority = _compute_group_priority(rows)
+    connection.execute(
+        "UPDATE request_groups SET priority = ? WHERE group_id = ?",
+        (priority, group_id),
+    )
+    return priority
+
+
+def _sync_group_operators(connection, group_id, db_path=None, override_operators=None):
+    """Recompute union of child process assigned operators on request_group_operators."""
+    rows = connection.execute(
+        """
+        SELECT request_id, assigned_operator_user_id, assigned_operator_name
+        FROM requests
+        WHERE request_group_id = ?
+        ORDER BY request_id
+        """,
+        (group_id,),
+    ).fetchall()
+    overrides = override_operators or {}
+    union_ids = []
+    seen = set()
+    for row in rows:
+        req_id = row["request_id"]
+        if req_id in overrides:
+            ids = list(overrides[req_id])
+        else:
+            meta = (
+                load_request_metadata(req_id, database_path=db_path)
+                if db_path is not None
+                else {"assignedOperatorUserIds": []}
+            )
+            ids = meta.get("assignedOperatorUserIds") or []
+        if not ids and row["assigned_operator_user_id"]:
+            ids = [int(row["assigned_operator_user_id"])]
+        for op_id in ids:
+            if op_id not in seen:
+                seen.add(op_id)
+                union_ids.append(op_id)
+    connection.execute("DELETE FROM request_group_operators WHERE group_id = ?", (group_id,))
+    if not union_ids:
+        return []
+    op_rows = connection.execute(
+        """
+        SELECT user_id, COALESCE(NULLIF(TRIM(display_name), ''), username) AS name
+        FROM users
+        WHERE user_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+        ORDER BY user_id
+        """,
+        (json.dumps(union_ids),),
+    ).fetchall()
+    names_by_id = {int(r["user_id"]): r["name"] for r in op_rows}
+    ordered = [(oid, names_by_id[oid]) for oid in union_ids if oid in names_by_id]
+    for oid, oname in ordered:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO request_group_operators
+                (group_id, operator_user_id, operator_name)
+            VALUES (?, ?, ?)
+            """,
+            (group_id, oid, oname),
+        )
+    if ordered:
+        connection.execute(
+            """
+            UPDATE request_groups
+            SET assigned_operator_user_id = ?, assigned_operator_name = ?
+            WHERE group_id = ?
+            """,
+            (ordered[0][0], ", ".join(name for _, name in ordered), group_id),
+        )
+    return ordered
+
+
+def _sync_group_due_date(connection, group_id):
+    """Recompute and persist request_groups.due_date from its child process rows."""
+    rows = connection.execute(
+        "SELECT status, due_date FROM requests WHERE request_group_id = ?",
+        (group_id,),
+    ).fetchall()
+    due_date = _compute_group_due_date(rows)
+    connection.execute(
+        "UPDATE request_groups SET due_date = ? WHERE group_id = ?",
+        (due_date, group_id),
+    )
+    return due_date
+
 
 def _build_selected_templates(
     product_code,
@@ -139,7 +297,7 @@ _LIST_GROUPS_SQL = """
                AS approved_process_count,
            GROUP_CONCAT(DISTINCT r.status) AS process_statuses,
            (
-               SELECT GROUP_CONCAT(operator_name)
+               SELECT GROUP_CONCAT(operator_name, ', ')
                FROM request_group_operators AS assigned_operator
                WHERE assigned_operator.group_id = g.group_id
            ) AS assigned_operators,
@@ -169,15 +327,6 @@ _LIST_GROUPS_SQL = """
         OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
-        ? != 'OPERATOR'
-        OR EXISTS (
-            SELECT 1
-            FROM request_group_operators AS assigned_operator
-            WHERE assigned_operator.group_id = g.group_id
-              AND assigned_operator.operator_user_id = ?
-        )
-    )
-      AND (
         ? != 'OWNER'
         OR g.created_by_user_id = ?
     )
@@ -193,7 +342,7 @@ _LIST_GROUPS_BY_PRODUCT_SQL = """
                AS approved_process_count,
            GROUP_CONCAT(DISTINCT r.status) AS process_statuses,
            (
-               SELECT GROUP_CONCAT(operator_name)
+               SELECT GROUP_CONCAT(operator_name, ', ')
                FROM request_group_operators AS assigned_operator
                WHERE assigned_operator.group_id = g.group_id
            ) AS assigned_operators,
@@ -224,15 +373,6 @@ _LIST_GROUPS_BY_PRODUCT_SQL = """
         OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
-        ? != 'OPERATOR'
-        OR EXISTS (
-            SELECT 1
-            FROM request_group_operators AS assigned_operator
-            WHERE assigned_operator.group_id = g.group_id
-              AND assigned_operator.operator_user_id = ?
-        )
-    )
-      AND (
         ? != 'OWNER'
         OR g.created_by_user_id = ?
     )
@@ -245,16 +385,6 @@ _LIST_STANDALONE_SQL = """
     WHERE r.request_group_id IS NULL
       AND (? = '' OR r.status = ?)
       AND (
-        ? != 'OPERATOR'
-        OR r.assigned_operator_user_id = ?
-        OR EXISTS (
-            SELECT 1
-            FROM request_group_operators AS assigned_operator
-            WHERE assigned_operator.group_id = r.request_group_id
-              AND assigned_operator.operator_user_id = ?
-        )
-    )
-      AND (
         ? != 'OWNER'
         OR r.created_by_user_id = ?
     )
@@ -266,16 +396,6 @@ _LIST_STANDALONE_BY_PRODUCT_SQL = """
     WHERE r.request_group_id IS NULL
       AND r.product_code = ?
       AND (? = '' OR r.status = ?)
-      AND (
-        ? != 'OPERATOR'
-        OR r.assigned_operator_user_id = ?
-        OR EXISTS (
-            SELECT 1
-            FROM request_group_operators AS assigned_operator
-            WHERE assigned_operator.group_id = r.request_group_id
-              AND assigned_operator.operator_user_id = ?
-        )
-    )
       AND (
         ? != 'OWNER'
         OR r.created_by_user_id = ?
@@ -304,8 +424,6 @@ def list_request_groups():
                     status,
                     role,
                     user_id,
-                    role,
-                    user_id,
                 ),
             ).fetchall()
         else:
@@ -320,15 +438,18 @@ def list_request_groups():
                     status,
                     role,
                     user_id,
-                    role,
-                    user_id,
                 ),
             ).fetchall()
         group_processes_sql = """
-            SELECT process_order, process_code, process_name, request_id
-            FROM request_group_processes
-            WHERE group_id = ?
-            ORDER BY process_order
+            SELECT gp.process_order, gp.process_code, gp.process_name, gp.request_id,
+                   COALESCE(r.due_date, '') AS due_date,
+                   COALESCE(r.status, '') AS status,
+                   COALESCE(r.priority, '') AS priority,
+                   COALESCE(r.assigned_operator_name, '') AS assigned_operator_name
+            FROM request_group_processes AS gp
+            LEFT JOIN requests AS r ON r.request_id = gp.request_id
+            WHERE gp.group_id = ?
+            ORDER BY gp.process_order
             """
         result = []
         for group in groups:
@@ -381,12 +502,12 @@ def list_request_groups():
         if product:
             standalone_rows = connection.execute(
                 _LIST_STANDALONE_BY_PRODUCT_SQL,
-                (product, status, status, role, user_id, user_id, role, user_id),
+                (product, status, status, role, user_id),
             ).fetchall()
         else:
             standalone_rows = connection.execute(
                 _LIST_STANDALONE_SQL,
-                (status, status, role, user_id, user_id, role, user_id),
+                (status, status, role, user_id),
             ).fetchall()
         for row in standalone_rows:
             request_data = dict(row)
@@ -435,6 +556,19 @@ def list_request_groups():
                     "process_name": request_data["process_name"],
                     "requires_excel": 1,
                     "request_id": request_data["request_id"],
+                    "due_date": request_data["due_date"] or "",
+                    "priority": request_data["priority"] or "",
+                    "assigned_operator_name": request_data["assigned_operator_name"] or "",
+                    "assigned_operators": request_data["assigned_operator_name"] or "",
+                    "assigned_operator_user_ids": (
+                        req_meta.get("assignedOperatorUserIds")
+                        or (
+                            [int(request_data["assigned_operator_user_id"])]
+                            if request_data.get("assigned_operator_user_id")
+                            else []
+                        )
+                    ),
+                    "status": request_data["status"],
                     "template_profile": req_meta["templateProfile"],
                 }],
             })
@@ -463,18 +597,6 @@ def get_request_group(group_id):
                 }), 404
             if not owner_can_access(request_row["created_by_user_id"]):
                 return forbidden_other_owner_response()
-            if (
-                current_user.approved_role == "OPERATOR"
-                and not operator_assigned_to_request(
-                    connection,
-                    dict(request_row),
-                    current_user.user_id,
-                )
-            ):
-                return jsonify({
-                    "status": "FORBIDDEN",
-                    "message": "This request is assigned to another Operator.",
-                }), 403
             request_data = dict(request_row)
             req_meta = load_request_metadata(
                 request_data["request_id"],
@@ -515,6 +637,7 @@ def get_request_group(group_id):
                 "reviewed_by": request_data.get("reviewed_by"),
                 "reviewed_at": request_data.get("reviewed_at"),
                 "review_note": request_data.get("review_note"),
+                "operator_note": req_meta.get("operatorNote") or "",
                 "is_single_request": True,
                 "timeline": [
                     dict(row)
@@ -533,6 +656,18 @@ def get_request_group(group_id):
                     "process_code": request_data["process_code"],
                     "process_name": request_data["process_name"],
                     "request_id": request_data["request_id"],
+                    "due_date": request_data["due_date"] or "",
+                    "priority": request_data["priority"] or "",
+                    "assigned_operator_name": request_data["assigned_operator_name"] or "",
+                    "assigned_operators": request_data["assigned_operator_name"] or "",
+                    "assigned_operator_user_ids": (
+                        req_meta.get("assignedOperatorUserIds")
+                        or (
+                            [int(request_data["assigned_operator_user_id"])]
+                            if request_data.get("assigned_operator_user_id")
+                            else []
+                        )
+                    ),
                     "template_profile": (
                         profile_meta["code"] if profile_meta else req_meta["templateProfile"]
                     ),
@@ -540,6 +675,8 @@ def get_request_group(group_id):
                         profile_meta["label"] if profile_meta else ""
                     ),
                     "selected_templates": selected_templates,
+                    "process_note": req_meta.get("processNote") or "",
+                    "operator_note": req_meta.get("operatorNote") or "",
                     "status": request_data["status"],
                     "submissions": active_subs,
                     "submission_id": (
@@ -589,18 +726,6 @@ def get_request_group(group_id):
             return jsonify(result), 200
         if not owner_can_access(group["created_by_user_id"]):
             return forbidden_other_owner_response()
-        if (
-            current_user.approved_role == "OPERATOR"
-            and not operator_assigned_to_group(
-                connection,
-                group_id,
-                current_user.user_id,
-            )
-        ):
-            return jsonify({
-                "status": "FORBIDDEN",
-                "message": "This request is assigned to another Operator.",
-            }), 403
         result = dict(group)
         group_meta = load_group_metadata(
             group_id,
@@ -609,6 +734,7 @@ def get_request_group(group_id):
         result["laserscribe"] = group_meta["laserscribe"]
         result["extra_fields"] = group_meta["extraFields"]
         result["extra_field_labels"] = group_meta["fieldLabels"]
+        result["operator_note"] = group_meta.get("operatorNote") or ""
         operator_rows = connection.execute(
             """
             SELECT operator_user_id, operator_name
@@ -655,12 +781,15 @@ def get_request_group(group_id):
             profile_meta = get_fixed_template_profile(raw_profile)
             process["template_profile"] = profile_meta["code"] if profile_meta else raw_profile
             process["template_profile_label"] = profile_meta["label"] if profile_meta else ""
+            process["process_note"] = proc_meta.get("processNote") or ""
+            process["operator_note"] = proc_meta.get("operatorNote") or ""
             proc_group = resolve_group_for_process(process.get("process_code"), config=group_config)
             process["process_group_code"] = proc_group["groupCode"]
             process["process_group_name"] = proc_group["groupName"]
             request_row = connection.execute(
                 """
-                SELECT status, reviewed_by, reviewed_at, review_note
+                SELECT status, due_date, priority, assigned_operator_user_id,
+                       assigned_operator_name, reviewed_by, reviewed_at, review_note
                 FROM requests
                 WHERE request_id=?
                 """,
@@ -670,6 +799,26 @@ def get_request_group(group_id):
                 request_row["status"]
                 if request_row else result["status"]
             )
+            process["due_date"] = (
+                (request_row["due_date"] or "")
+                if request_row else ""
+            )
+            process["priority"] = (
+                (request_row["priority"] or result.get("priority") or "")
+                if request_row else (result.get("priority") or "")
+            )
+            process_op_ids = list(proc_meta.get("assignedOperatorUserIds") or [])
+            if not process_op_ids and request_row and request_row["assigned_operator_user_id"]:
+                process_op_ids = [int(request_row["assigned_operator_user_id"])]
+            elif not process_op_ids:
+                process_op_ids = list(result.get("assigned_operator_user_ids") or [])
+            process_op_name = (
+                (request_row["assigned_operator_name"] if request_row else "")
+                or result.get("assigned_operators", "")
+            )
+            process["assigned_operator_user_ids"] = process_op_ids
+            process["assigned_operator_name"] = process_op_name
+            process["assigned_operators"] = process_op_name
             process["reviewed_by"] = (
                 request_row["reviewed_by"]
                 if request_row else None
@@ -798,9 +947,16 @@ def create_request_group():
         label for key, label in required.items()
         if not str(payload.get(key) or "").strip()
     ]
-    if not payload.get("assignedOperatorUserIds") and not payload.get(
-        "assignedOperatorUserId"
-    ):
+    has_top_operator = bool(
+        payload.get("assignedOperatorUserIds")
+        or payload.get("assignedOperatorUserId")
+    )
+    has_process_operator = isinstance(processes, list) and bool(processes) and all(
+        isinstance(proc, dict)
+        and bool(proc.get("assignedOperatorUserIds") or proc.get("assignedOperatorUserId"))
+        for proc in processes
+    )
+    if not has_top_operator and not has_process_operator:
         missing.append("Operator")
     if missing:
         return jsonify({
@@ -827,36 +983,53 @@ def create_request_group():
             "status": "INVALID_REQUEST",
             "message": "Select between one and forty processes.",
         }), 400
+    try:
+        fallback_due_date = _validate_optional_due_date(payload.get("dueDate"))
+    except ValueError:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Enter a valid Due Date (YYYY-MM-DD).",
+        }), 400
     build = str(payload.get("build") or "").strip()
-    priority = str(payload.get("priority") or "").strip().title()
+    fallback_priority = str(payload.get("priority") or "").strip().title()
     allowed_builds = {"Qual", "LAR", "PcZ", "Engineering Build", "DOE"}
     allowed_priorities = {"High", "Medium", "Low"}
     if (
         not build
         or len(build) > 80
         or (build not in allowed_builds and build.casefold() == "other")
-        or priority not in allowed_priorities
+        or (fallback_priority and fallback_priority not in allowed_priorities)
     ):
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Choose a valid Build and Priority.",
         }), 400
-    raw_operator_ids = payload.get(
-        "assignedOperatorUserIds",
-        [payload.get("assignedOperatorUserId")],
-    )
-    if not isinstance(raw_operator_ids, list) or not raw_operator_ids or len(raw_operator_ids) > 20:
-        return jsonify({
-            "status": "INVALID_OPERATOR",
-            "message": "Select between one and twenty Operators.",
-        }), 400
-    try:
-        operator_ids = list(dict.fromkeys(int(value) for value in raw_operator_ids))
-    except (TypeError, ValueError):
-        return jsonify({
-            "status": "INVALID_OPERATOR",
-            "message": "The selected Operator list is invalid.",
-        }), 400
+    raw_fallback_ops = payload.get("assignedOperatorUserIds")
+    if raw_fallback_ops is None and payload.get("assignedOperatorUserId") is not None:
+        raw_fallback_ops = [payload.get("assignedOperatorUserId")]
+    if raw_fallback_ops is not None:
+        if (
+            not isinstance(raw_fallback_ops, list)
+            or len(raw_fallback_ops) > 20
+        ):
+            return jsonify({
+                "status": "INVALID_OPERATOR",
+                "message": "Select between one and twenty Operators.",
+            }), 400
+        try:
+            fallback_operator_ids = list(dict.fromkeys(
+                int(v) if not isinstance(v, bool) else int("bad")
+                for v in raw_fallback_ops
+            ))
+        except (TypeError, ValueError):
+            return jsonify({
+                "status": "INVALID_OPERATOR",
+                "message": "The selected Operator list is invalid.",
+            }), 400
+    else:
+        fallback_operator_ids = []
+    all_operator_ids = []
+    all_operator_id_set = set()
     clean_processes = []
     allowed_item_fields = {
         "DataCode", "DataName", "DataType", "SampleLevel", "SampleSize",
@@ -968,6 +1141,58 @@ def create_request_group():
                 }), 400
             if template_profile not in selected_template_ids:
                 selected_template_ids.insert(0, template_profile)
+        process_note = str(process.get("processNote") or "").strip()
+        if len(process_note) > 1000:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"Process note for '{code}' cannot exceed 1000 characters.",
+            }), 400
+        if "dueDate" in process:
+            try:
+                process_due_date = _validate_optional_due_date(process.get("dueDate"))
+            except ValueError:
+                return jsonify({
+                    "status": "INVALID_REQUEST",
+                    "message": f"Enter a valid Due Date (YYYY-MM-DD) for process '{code}'.",
+                }), 400
+        else:
+            process_due_date = fallback_due_date
+        proc_priority = str(process.get("priority") or fallback_priority).strip().title()
+        if proc_priority not in allowed_priorities:
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": f"Choose a valid Priority for process '{code}'.",
+            }), 400
+        raw_proc_ops = process.get("assignedOperatorUserIds")
+        if raw_proc_ops is None and process.get("assignedOperatorUserId") is not None:
+            raw_proc_ops = [process.get("assignedOperatorUserId")]
+        if raw_proc_ops is None:
+            proc_operator_ids = list(fallback_operator_ids)
+        else:
+            if not isinstance(raw_proc_ops, list) or len(raw_proc_ops) > 20:
+                return jsonify({
+                    "status": "INVALID_OPERATOR",
+                    "message": "Select between one and twenty Operators.",
+                }), 400
+            try:
+                proc_operator_ids = list(dict.fromkeys(
+                    int(v) if not isinstance(v, bool) else int("bad")
+                    for v in raw_proc_ops
+                ))
+            except (TypeError, ValueError):
+                return jsonify({
+                    "status": "INVALID_OPERATOR",
+                    "message": "The selected Operator list is invalid.",
+                }), 400
+        if not proc_operator_ids:
+            return jsonify({
+                "status": "INVALID_OPERATOR",
+                "message": "Select between one and twenty Operators.",
+            }), 400
+        for op_id in proc_operator_ids:
+            if op_id not in all_operator_id_set:
+                all_operator_id_set.add(op_id)
+                all_operator_ids.append(op_id)
         clean_processes.append({
             "order": order,
             "code": code,
@@ -976,6 +1201,10 @@ def create_request_group():
             "requires_excel": requires_excel,
             "template_profile": template_profile,
             "template_ids": selected_template_ids,
+            "process_note": process_note,
+            "due_date": process_due_date,
+            "priority": proc_priority,
+            "operator_ids": proc_operator_ids,
         })
     if len({process["code"].casefold() for process in clean_processes}) != len(clean_processes):
         return jsonify({
@@ -1045,23 +1274,31 @@ def create_request_group():
                   AND is_active = 1
                 ORDER BY user_id
                 """,
-                (json.dumps(operator_ids),),
+                (json.dumps(all_operator_ids),),
             ).fetchall()
             operators_by_id = {row["user_id"]: row for row in operators}
-            if len(operators_by_id) != len(operator_ids):
+            if len(operators_by_id) != len(all_operator_ids):
                 return jsonify({
                     "status": "INVALID_OPERATOR",
                     "message": "One or more selected Operators are not active.",
                 }), 400
-            primary_operator = operators_by_id[operator_ids[0]]
             operator_names = {
                 operator_id: (
                     operators_by_id[operator_id]["display_name"]
                     or operators_by_id[operator_id]["username"]
                 )
-                for operator_id in operator_ids
+                for operator_id in all_operator_ids
             }
-            operator_name = operator_names[operator_ids[0]]
+            primary_operator = operators_by_id[all_operator_ids[0]]
+            operator_name = ", ".join(operator_names[oid] for oid in all_operator_ids)
+            group_priority = _compute_group_priority([
+                {"status": "PENDING_REQUEST", "priority": process["priority"]}
+                for process in clean_processes
+            ])
+            group_due_date = _compute_group_due_date([
+                {"status": "PENDING_REQUEST", "due_date": process["due_date"]}
+                for process in clean_processes
+            ])
             connection.execute(
                 """
                 INSERT INTO request_groups
@@ -1082,7 +1319,7 @@ def create_request_group():
                     str(payload.get("groupName") or f"Request {group_id}").strip(),
                     str(payload.get("lotId") or "").strip(),
                     str(payload.get("quantity") or "").strip(),
-                    str(payload.get("dueDate") or "").strip(),
+                    group_due_date,
                     str(payload.get("note") or "").strip(),
                     owner_name,
                     current_user.user_id,
@@ -1090,10 +1327,10 @@ def create_request_group():
                     operator_name,
                     now,
                     build,
-                    priority,
+                    group_priority,
                 ),
             )
-            for assigned_id in operator_ids:
+            for assigned_id in all_operator_ids:
                 connection.execute(
                     """
                     INSERT INTO request_group_operators
@@ -1119,6 +1356,9 @@ def create_request_group():
                         int(process["requires_excel"]),
                     ),
                 )
+                proc_op_ids = process["operator_ids"]
+                proc_primary_op = operators_by_id[proc_op_ids[0]]
+                proc_op_name = ", ".join(operator_names[oid] for oid in proc_op_ids)
                 child_request = request_engine.create({
                     "packageCode": str(payload["packageCode"]).strip(),
                     "productCode": str(payload["productCode"]).strip(),
@@ -1127,17 +1367,17 @@ def create_request_group():
                     "processName": process["name"],
                     "lotId": str(payload.get("lotId") or "").strip(),
                     "quantity": str(payload.get("quantity") or "").strip(),
-                    "dueDate": str(payload.get("dueDate") or "").strip(),
+                    "dueDate": process["due_date"],
                     "note": str(payload.get("note") or "").strip(),
                     "build": build,
-                    "priority": priority,
+                    "priority": process["priority"],
                     "laserscribe": laserscribe,
                     "extraFields": extra_fields,
                     "templateProfile": process.get("template_profile") or None,
                     "createdBy": owner_name,
                     "createdByUserId": current_user.user_id,
-                    "assignedOperatorUserId": primary_operator["user_id"],
-                    "assignedOperatorName": operator_name,
+                    "assignedOperatorUserId": proc_primary_op["user_id"],
+                    "assignedOperatorName": proc_op_name,
                     "items": process["items"],
                 }, connection=connection)
                 child_requests.append(child_request)
@@ -1161,7 +1401,7 @@ def create_request_group():
                     """,
                     (group_id, child_request["request_id"]),
                 )
-            for assigned_id in operator_ids:
+            for assigned_id in all_operator_ids:
                 connection.execute(
                     """
                     INSERT INTO notifications
@@ -1187,7 +1427,7 @@ def create_request_group():
                     "processCount": len(clean_processes),
                     "operators": list(operator_names.values()),
                     "build": build,
-                    "priority": priority,
+                    "priority": group_priority,
                 },
                 now,
             )
@@ -1221,6 +1461,8 @@ def create_request_group():
             template_profile=process.get("template_profile") or "",
             template_ids=process.get("template_ids") or [],
             field_labels=field_labels,
+            process_note=process.get("process_note") or "",
+            assigned_operator_user_ids=process.get("operator_ids") or [],
             database_path=database.database_path,
         )
     return jsonify({
@@ -1364,6 +1606,8 @@ def _update_request_group_review(
             """,
             (group_status, owner_name, now, note, group_id),
         )
+        _sync_group_due_date(connection, group_id)
+        _sync_group_priority(connection, group_id)
         record_audit(
             connection,
             current_user.user_id,
@@ -1606,6 +1850,8 @@ def execute_request_group_review(group_id, decision, note):
                 """,
                 (decision, owner_name, now, note, group_id),
             )
+            _sync_group_due_date(connection, group_id)
+        _sync_group_priority(connection, group_id)
         record_audit(
             connection,
             current_user.user_id,
@@ -1763,14 +2009,6 @@ def execute_request_group_note(group_id, note):
 def add_request_group_note(group_id):
     payload = request.get_json(silent=True) or {}
     return execute_request_group_note(group_id, payload.get("note"))
-
-
-OPEN_REQUEST_STATUSES = {
-    "PENDING_REQUEST",
-    "ASSIGNED",
-    "PENDING_REVIEW",
-    "REJECTED",
-}
 
 
 def _load_group_or_standalone_rows(connection, group_id):
@@ -2460,6 +2698,14 @@ def update_request_group_operators(group_id):
                 created_at=now,
             )
         connection.commit()
+
+    for child in child_rows:
+        if child["request_id"] in open_child_ids:
+            update_request_assigned_operators(
+                child["request_id"],
+                operator_ids,
+                database_path=database.database_path,
+            )
 
     return jsonify({
         "status": "COMPLETED",
@@ -3211,6 +3457,7 @@ def update_request_process_templates(group_id, request_id):
             extra_fields=group_meta.get("extraFields"),
             process_profiles=updated_profiles,
             field_labels=group_meta.get("fieldLabels"),
+            operator_note=group_meta.get("operatorNote") or "",
             database_path=database.database_path,
         )
 
@@ -3219,4 +3466,571 @@ def update_request_process_templates(group_id, request_id):
         "groupId": group_id,
         "requestId": request_id,
         "selectedTemplates": selected_descriptors,
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/note"
+)
+@require_role("OWNER")
+def update_request_process_note_route(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Request payload must be a JSON object.",
+        }), 400
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Process note cannot exceed 1000 characters.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process request was not found in this Request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Process note cannot be changed after a Request is approved or cancelled.",
+            }), 409
+
+        history_note = (
+            f"Process note updated: {note}"
+            if note
+            else "Process note cleared."
+        )
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                history_note,
+            ),
+        )
+        notify_target = (
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            }
+            if group is not None
+            else dict(target_row)
+        )
+        notify_request_participants(
+            connection,
+            notify_target,
+            "REQUEST_PROCESS_NOTE_UPDATED",
+            "Process note updated",
+            f"Process note updated for {target_row['process_name']} in {group_id}.",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_NOTE_UPDATED",
+            "REQUEST",
+            request_id,
+            {"groupId": group_id, "processNote": note},
+            now,
+        )
+        connection.commit()
+
+    update_request_process_note(
+        request_id,
+        note,
+        database_path=database.database_path,
+    )
+
+    return jsonify({
+        "status": "COMPLETED",
+        "groupId": group_id,
+        "requestId": request_id,
+        "processNote": note,
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/due-date"
+)
+@require_role("OWNER")
+def update_request_process_due_date_route(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Request body must be a JSON object.",
+        }), 400
+    try:
+        due_date = _validate_optional_due_date(payload.get("dueDate"))
+    except ValueError:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Enter a valid Due Date (YYYY-MM-DD).",
+        }), 400
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 500:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A reason cannot exceed 500 characters.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Process was not found in this request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Due Date cannot be changed after a Process is approved or cancelled.",
+            }), 409
+
+        old_due = target_row["due_date"] or ""
+        if old_due == due_date:
+            return jsonify({
+                "status": "NO_CHANGE",
+                "message": "The process already has that Due Date.",
+            }), 409
+
+        connection.execute(
+            "UPDATE requests SET due_date=? WHERE request_id=?",
+            (due_date, request_id),
+        )
+        group_due_date = (
+            _sync_group_due_date(connection, group_id)
+            if group is not None
+            else due_date
+        )
+        old_label = old_due or "Not set"
+        new_label = due_date or "Not set"
+        history_note = (
+            f"Due Date for {target_row['process_name']} updated from "
+            f"{old_label} to {new_label}."
+        )
+        if note:
+            history_note += f" Reason: {note}"
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                history_note,
+            ),
+        )
+        notify_target = (
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            }
+            if group is not None
+            else dict(target_row)
+        )
+        message = (
+            f"{group_id} · {target_row['process_name']} Due Date updated to "
+            f"{new_label}."
+        )
+        if note:
+            message += f" Reason: {note}"
+        notify_request_participants(
+            connection,
+            notify_target,
+            "REQUEST_DUE_DATE_UPDATED",
+            "Process Due Date updated",
+            message,
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_DUE_DATE_UPDATED",
+            "REQUEST",
+            request_id,
+            {
+                "groupId": group_id if group is not None else None,
+                "dueDate": due_date,
+                "groupDueDate": group_due_date,
+                "note": note,
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "requestId": request_id,
+        "dueDate": due_date,
+        "groupId": group_id if group is not None else None,
+        "groupDueDate": group_due_date,
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/priority"
+)
+@require_role("OWNER")
+def update_request_process_priority_route(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Request body must be a JSON object.",
+        }), 400
+    priority = str(payload.get("priority") or "").strip().title()
+    if priority not in _PRIORITY_RANK:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Select High, Medium, or Low priority.",
+        }), 400
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 500:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "A reason cannot exceed 500 characters.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Process was not found in this request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Priority cannot be changed after a Process is approved or cancelled.",
+            }), 409
+
+        old_priority = target_row["priority"] or "Not set"
+        if old_priority == priority:
+            return jsonify({
+                "status": "NO_CHANGE",
+                "message": "The process already has that priority.",
+            }), 409
+
+        connection.execute(
+            "UPDATE requests SET priority=? WHERE request_id=?",
+            (priority, request_id),
+        )
+        group_priority = (
+            _sync_group_priority(connection, group_id)
+            if group is not None
+            else priority
+        )
+        history_note = (
+            f"Priority for {target_row['process_name']} changed from "
+            f"{old_priority} to {priority}."
+        )
+        if note:
+            history_note += f" Reason: {note}"
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                history_note,
+            ),
+        )
+        notify_target = (
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            }
+            if group is not None
+            else dict(target_row)
+        )
+        message = f"{group_id} · {target_row['process_name']} Priority updated to {priority}."
+        if note:
+            message += f" Reason: {note}"
+        notify_request_participants(
+            connection,
+            notify_target,
+            "REQUEST_PRIORITY_UPDATED",
+            "Process priority updated",
+            message,
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_PRIORITY_UPDATED",
+            "REQUEST",
+            request_id,
+            {
+                "groupId": group_id if group is not None else None,
+                "priority": priority,
+                "groupPriority": group_priority,
+                "note": note,
+            },
+            now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "COMPLETED",
+        "requestId": request_id,
+        "priority": priority,
+        "groupId": group_id if group is not None else None,
+        "groupPriority": group_priority,
+    }), 200
+
+
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/operators"
+)
+@require_role("OWNER")
+def update_request_process_operators_route(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Request body must be a JSON object.",
+        }), 400
+    raw_operator_ids = payload.get("assignedOperatorUserIds")
+    if not isinstance(raw_operator_ids, list) or not raw_operator_ids or len(raw_operator_ids) > 20:
+        return jsonify({
+            "status": "INVALID_OPERATOR",
+            "message": "Select between one and twenty Operators.",
+        }), 400
+    try:
+        operator_ids = list(dict.fromkeys(
+            int(v) if not isinstance(v, bool) else int("bad")
+            for v in raw_operator_ids
+        ))
+    except (TypeError, ValueError):
+        return jsonify({
+            "status": "INVALID_OPERATOR",
+            "message": "The selected Operator list is invalid.",
+        }), 400
+
+    now = utc_now_text()
+    owner_name = current_user_display_name()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group, rows = _load_group_or_standalone_rows(connection, group_id)
+        if not rows:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        owner_id = (
+            group["created_by_user_id"]
+            if group is not None
+            else rows[0]["created_by_user_id"]
+        )
+        if not owner_can_access(owner_id):
+            return forbidden_other_owner_response()
+        target_row = next(
+            (row for row in rows if row["request_id"] == request_id),
+            None,
+        )
+        if target_row is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Process was not found in this request.",
+            }), 404
+        if target_row["status"] not in OPEN_REQUEST_STATUSES:
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Operators cannot be changed after a Process is approved or cancelled.",
+            }), 409
+
+        operators = connection.execute(
+            """
+            SELECT user_id, username, display_name
+            FROM users
+            WHERE user_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+              AND approved_role = 'OPERATOR'
+              AND account_status = 'ACTIVE'
+              AND is_active = 1
+            ORDER BY user_id
+            """,
+            (json.dumps(operator_ids),),
+        ).fetchall()
+        operators_by_id = {row["user_id"]: row for row in operators}
+        if len(operators_by_id) != len(operator_ids):
+            return jsonify({
+                "status": "INVALID_OPERATOR",
+                "message": "One or more selected Operators are not active.",
+            }), 400
+
+        operator_names = [
+            operators_by_id[oid]["display_name"] or operators_by_id[oid]["username"]
+            for oid in operator_ids
+        ]
+        joined_names = ", ".join(operator_names)
+        connection.execute(
+            """
+            UPDATE requests
+            SET assigned_operator_user_id=?, assigned_operator_name=?
+            WHERE request_id=?
+            """,
+            (operator_ids[0], joined_names, request_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO history
+                (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                target_row["status"],
+                target_row["status"],
+                owner_name,
+                now,
+                f"Assigned Operators for {target_row['process_name']} updated to {joined_names}.",
+            ),
+        )
+        if group is not None:
+            _sync_group_operators(
+                connection,
+                group_id,
+                db_path=database.database_path,
+                override_operators={request_id: operator_ids},
+            )
+            notify_target = {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": operator_ids[0],
+            }
+        else:
+            notify_target = {
+                **dict(target_row),
+                "assigned_operator_user_id": operator_ids[0],
+            }
+        notify_request_participants(
+            connection,
+            notify_target,
+            "REQUEST_OPERATORS_UPDATED",
+            "Process operators updated",
+            f"{group_id} · {target_row['process_name']} assigned to {joined_names}.",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "REQUEST_PROCESS_OPERATORS_UPDATED",
+            "REQUEST",
+            request_id,
+            {
+                "groupId": group_id if group is not None else None,
+                "assignedOperatorUserIds": operator_ids,
+                "assignedOperators": operator_names,
+            },
+            now,
+        )
+        connection.commit()
+
+    update_request_assigned_operators(
+        request_id,
+        operator_ids,
+        database_path=database.database_path,
+    )
+
+    return jsonify({
+        "status": "COMPLETED",
+        "requestId": request_id,
+        "assignedOperatorUserIds": operator_ids,
+        "assignedOperators": joined_names,
     }), 200

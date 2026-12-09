@@ -227,6 +227,37 @@ async function openCombinedRequestBuilder() {
             }</tbody>
           </table></div>
           <button type="button" onclick="addCombinedCustomItem(${processIndex})">Add custom Data</button>
+          <div class="combined-process-meta-fields">
+            <label class="combined-process-due-field">
+              Due Date (optional)
+              <input type="date" class="combined-process-due-date" data-process-index="${processIndex}">
+            </label>
+            <label class="combined-process-priority-field">
+              Priority
+              <select class="combined-process-priority" data-process-index="${processIndex}">
+                <option value="High">High</option>
+                <option value="Medium" selected>Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </label>
+            <label class="combined-process-note-field">
+              Process Note (optional)
+              <textarea class="combined-process-note" data-process-index="${processIndex}" rows="2" maxlength="1000"
+                placeholder="Optional note or instruction for this process"></textarea>
+            </label>
+          </div>
+          <fieldset class="operator-checkbox-field combined-process-operators-field">
+            <legend>Assigned Operators</legend>
+            <div class="operator-checkbox-list">
+              ${activeOperators.map(operator => `
+                <label>
+                  <input type="checkbox" class="combined-operator-check"
+                    data-process-operator="1" data-process-index="${processIndex}" value="${Number(operator.user_id)}">
+                  <span>${E(operator.display_name) || E(operator.username)}</span>
+                </label>
+              `).join("")}
+            </div>
+          </fieldset>
         </div>
       </section>
     `;
@@ -238,18 +269,6 @@ async function openCombinedRequestBuilder() {
     <h3 id="combinedWizardDetailsTitle" tabindex="-1">${E(productData.product.ProductName)} · Request details</h3>
     <div class="form-grid">
       <label>Request Name<input id="combinedGroupName" maxlength="120"></label>
-      <fieldset class="operator-checkbox-field">
-        <legend>Assigned Operators</legend>
-        <div id="combinedOperatorList" class="operator-checkbox-list">
-          ${activeOperators.map(operator => `
-            <label>
-              <input type="checkbox" class="combined-operator-check"
-                value="${Number(operator.user_id)}">
-              <span>${E(operator.display_name) || E(operator.username)}</span>
-            </label>
-          `).join("")}
-        </div>
-      </fieldset>
       <label>Lot ID<input id="combinedLot" maxlength="120"></label>
       <label>Quantity<input id="combinedQty" maxlength="120"></label>
       <label id="combinedLaserscribeLabel" class="hide">Laserscribe<input id="combinedLaserscribe" maxlength="120" placeholder="Enter wafer laserscribe ID"></label>
@@ -260,11 +279,6 @@ async function openCombinedRequestBuilder() {
         <option>Engineering Build</option><option>DOE</option><option>Other</option>
       </select></label>
       <label id="combinedOtherBuildLabel" class="hide">Other Build<input id="combinedOtherBuild" maxlength="80"></label>
-      <label>Priority<select id="combinedPriority">
-        <option value="">Select a Priority</option>
-        <option>High</option><option>Medium</option><option>Low</option>
-      </select></label>
-      <label>Due date<input id="combinedDate" type="date"></label>
       <label>Note<textarea id="combinedNote" maxlength="2000"></textarea></label>
     </div>
     </section>
@@ -357,8 +371,14 @@ async function applyCombinedWizardProcessChange(mode, changedProcess = null, tar
       const itemCode = String(codeField?.value || "").trim().toUpperCase();
       if (itemCode) checkedCodes.add(itemCode);
     });
-    if (code && (processChecked || requiresExcel || selectedTemplateIds.length || checkedCodes.size)) {
-      savedProcesses.set(code, {processChecked, requiresExcel, selectedTemplateIds, checkedCodes});
+    const processDueDate = document.querySelector(`.combined-process-due-date[data-process-index="${idx}"]`)?.value || "";
+    const processPriority = document.querySelector(`.combined-process-priority[data-process-index="${idx}"]`)?.value || "Medium";
+    const processNote = document.querySelector(`.combined-process-note[data-process-index="${idx}"]`)?.value || "";
+    const processOperatorIds = new Set(
+      [...document.querySelectorAll(`.combined-operator-check[data-process-index="${idx}"]:checked`)].map(el => String(el.value))
+    );
+    if (code && (processChecked || requiresExcel || selectedTemplateIds.length || checkedCodes.size || processNote || processDueDate || processPriority !== "Medium" || processOperatorIds.size)) {
+      savedProcesses.set(code, {processChecked, requiresExcel, selectedTemplateIds, checkedCodes, processNote, processDueDate, processPriority, processOperatorIds});
     }
   });
   const step2Snapshot = {
@@ -373,12 +393,7 @@ async function applyCombinedWizardProcessChange(mode, changedProcess = null, tar
     ),
     build: document.getElementById("combinedBuild")?.value || "",
     otherBuild: document.getElementById("combinedOtherBuild")?.value || "",
-    priority: document.getElementById("combinedPriority")?.value || "",
-    dueDate: document.getElementById("combinedDate")?.value || "",
     note: document.getElementById("combinedNote")?.value || "",
-    operatorIds: new Set(
-      [...document.querySelectorAll(".combined-operator-check:checked")].map(el => String(el.value))
-    ),
   };
 
   const nextProcesses = [...(productData.processes || [])];
@@ -435,6 +450,23 @@ async function applyCombinedWizardProcessChange(mode, changedProcess = null, tar
           input.checked = saved.checkedCodes.has(itemCode);
         });
       }
+      if (saved.processDueDate) {
+        const dueField = document.querySelector(`.combined-process-due-date[data-process-index="${idx}"]`);
+        if (dueField) dueField.value = saved.processDueDate;
+      }
+      if (saved.processPriority) {
+        const prioField = document.querySelector(`.combined-process-priority[data-process-index="${idx}"]`);
+        if (prioField) prioField.value = saved.processPriority;
+      }
+      if (saved.processNote) {
+        const noteField = document.querySelector(`.combined-process-note[data-process-index="${idx}"]`);
+        if (noteField) noteField.value = saved.processNote;
+      }
+      if (saved.processOperatorIds?.size) {
+        document.querySelectorAll(`.combined-operator-check[data-process-index="${idx}"]`).forEach(input => {
+          input.checked = saved.processOperatorIds.has(String(input.value));
+        });
+      }
       if (processCheck) processCheck.checked = saved.processChecked;
     } else if (addedCode && code === addedCode) {
       if (processCheck) processCheck.checked = true;
@@ -457,12 +489,7 @@ async function applyCombinedWizardProcessChange(mode, changedProcess = null, tar
   restoreValue("combinedBuild", step2Snapshot.build);
   restoreValue("combinedOtherBuild", step2Snapshot.otherBuild);
   toggleCombinedOtherBuild(step2Snapshot.build);
-  restoreValue("combinedPriority", step2Snapshot.priority);
-  restoreValue("combinedDate", step2Snapshot.dueDate);
   restoreValue("combinedNote", step2Snapshot.note);
-  document.querySelectorAll(".combined-operator-check").forEach(input => {
-    input.checked = step2Snapshot.operatorIds.has(String(input.value));
-  });
   syncCombinedDynamicRequestFields(step2Snapshot.extraFields);
 }
 
@@ -865,15 +892,19 @@ function previewCombinedProcessTemplate(processIndex, explicitProfile = null, ex
 }
 
 function collectCombinedRequestPayload() {
-  const operatorIds = [...document.querySelectorAll(
+  const legacyOperatorIds = [...document.querySelectorAll(
     ".combined-operator-check:checked"
   )]
+    .filter(input => !input.dataset?.processOperator && input.dataset?.processIndex === undefined)
     .map(input => Number(input.value))
     .filter(Number.isInteger);
+  const legacyPriority = document.getElementById("combinedPriority")?.value || "";
   const selectedBuild = document.getElementById("combinedBuild")?.value;
   const build = selectedBuild === "Other"
     ? document.getElementById("combinedOtherBuild")?.value.trim()
     : selectedBuild;
+  const unionOperatorIds = [];
+  const unionOperatorSet = new Set();
   const processes = productData.processes.map((process, processIndex) => {
     const processCheck = document.querySelector(
       `.combined-process-check[data-process-index="${processIndex}"]`
@@ -887,6 +918,33 @@ function collectCombinedRequestPayload() {
     const templateLabels = checkedTemplates.map(el => String(el.dataset.label || el.value || "").trim()).filter(Boolean);
     const firstFixed = checkedTemplates.find(el => el.dataset.kind === "fixed");
     const templateProfile = String(firstFixed?.value || "").trim().toUpperCase();
+    const processDueDate = document.querySelector(
+      `.combined-process-due-date[data-process-index="${processIndex}"]`
+    )?.value?.trim() || "";
+    const processPriorityEl = document.querySelector(
+      `.combined-process-priority[data-process-index="${processIndex}"]`
+    );
+    const processPriority = processPriorityEl?.value || legacyPriority || "Medium";
+    const hasProcessOpDom = Boolean(
+      document.querySelector?.(`.combined-operator-check[data-process-index="${processIndex}"]`)
+    );
+    const processOpInputs = [
+      ...document.querySelectorAll(`.combined-operator-check[data-process-index="${processIndex}"]:checked`),
+    ];
+    const processOperatorIds = hasProcessOpDom
+      ? processOpInputs.map(input => Number(input.value)).filter(Number.isInteger)
+      : (processOpInputs.length
+          ? processOpInputs.map(input => Number(input.value)).filter(Number.isInteger)
+          : legacyOperatorIds);
+    processOperatorIds.forEach(oid => {
+      if (!unionOperatorSet.has(oid)) {
+        unionOperatorSet.add(oid);
+        unionOperatorIds.push(oid);
+      }
+    });
+    const processNote = document.querySelector(
+      `.combined-process-note[data-process-index="${processIndex}"]`
+    )?.value?.trim() || "";
     return {
       processCode: process.ProcessCode,
       processName: process.ProcessName,
@@ -899,9 +957,21 @@ function collectCombinedRequestPayload() {
         `.combined-excel-required[data-process-index="${processIndex}"]`
       )?.checked),
       hasDataRequirements: Boolean(process.DataCollection?.length),
+      hasProcessOperatorControl: hasProcessOpDom,
+      dueDate: processDueDate,
+      priority: processPriority,
+      assignedOperatorUserIds: processOperatorIds,
+      processNote,
       items,
     };
   }).filter(Boolean);
+  const priorityRank = {High: 0, Medium: 1, Low: 2};
+  const derivedPriority = processes.length
+    ? processes.map(p => p.priority).filter(p => p in priorityRank).sort((a, b) => priorityRank[a] - priorityRank[b])[0] || legacyPriority
+    : legacyPriority;
+  const operatorIds = unionOperatorIds.length ? unionOperatorIds : legacyOperatorIds;
+  const processDueDates = processes.map(p => p.dueDate).filter(Boolean).sort();
+  const dueDate = processDueDates[0] || document.getElementById("combinedDate")?.value || "";
   const showLaserscribe = syncCombinedRequiresLaserscribe(processes);
   const laserscribe = showLaserscribe
     ? (document.getElementById("combinedLaserscribe")?.value.trim() || "")
@@ -918,14 +988,14 @@ function collectCombinedRequestPayload() {
     packageCode: productData.package.PackageCode, productCode: productData.product.ProductCode,
     productName: productData.product.ProductName,
     groupName: document.getElementById("combinedGroupName")?.value.trim(),
-    build, priority: document.getElementById("combinedPriority")?.value,
+    build, priority: derivedPriority,
     assignedOperatorUserIds: operatorIds,
     lotId: document.getElementById("combinedLot")?.value.trim(),
     quantity: document.getElementById("combinedQty")?.value.trim(),
     laserscribe,
     extraFields,
     customFieldDefs,
-    dueDate: document.getElementById("combinedDate")?.value,
+    dueDate,
     note: document.getElementById("combinedNote")?.value.trim(), processes,
   };
 }
@@ -949,12 +1019,16 @@ async function submitCombinedRequest() {
   const requestPayload = {
     ...payload,
     extraFields: payload.extraFields || {},
-    processes: payload.processes.map(({processCode, processName, requiresExcel, templateProfile, templateIds, items}) => ({
+    processes: payload.processes.map(({processCode, processName, requiresExcel, templateProfile, templateIds, dueDate, priority, assignedOperatorUserIds, processNote, items}) => ({
       processCode,
       processName,
       requiresExcel,
       templateProfile,
       templateIds: Array.isArray(templateIds) ? templateIds : [],
+      dueDate: dueDate || "",
+      priority: priority || payload.priority || "Medium",
+      assignedOperatorUserIds: Array.isArray(assignedOperatorUserIds) ? assignedOperatorUserIds : (payload.assignedOperatorUserIds || []),
+      processNote: processNote || "",
       items,
     })),
   };
@@ -1294,10 +1368,13 @@ async function openRequestGroup(groupId, targetId = null) {
             const fieldLabel = group.extra_field_labels?.[code] || code.replace(/_/g, " ");
             return `<div>${E(fieldLabel)}: <b>${E(val)}</b></div>`;
           }).join("")}
-        <div>Completed Date: <b>${E(group.due_date || "-")}</b> ${detailOverdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${detailOverdueDays}d</span>` : ""}</div>
+        <div>Next Due Date: <b>${E(group.due_date || "-")}</b> ${detailOverdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${detailOverdueDays}d</span>` : ""}</div>
       </div>
       ${group.note?.trim()
         ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${E(group.note.trim())}</div></section>`
+        : ""}
+      ${group.operator_note?.trim() && !group.processes.some(p => p.operator_note?.trim())
+        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(group.operator_note.trim())}</div></section>`
         : ""}
       ${!isCombinedRequest || role === "owner" ? "" : `
         <div class="combined-progress">
@@ -1325,12 +1402,30 @@ async function openRequestGroup(groupId, targetId = null) {
           ? adminGroupStatusEditor(group)
           : ""
       }
-      ${group.processes.map(process => `
-        <section class="panel">
-          <h3>${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</h3>
+      ${group.processes.map(process => {
+        const procOverdueDays = requestOverdueDays(process.due_date, process.status);
+        const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
+        return `
+        <details class="panel request-process-panel" open>
+          <summary class="request-process-summary">
+            <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
+          </summary>
+          <div class="request-process-body">
           <div class="workflow-next-step">
             <b>Next step:</b> ${E(workflowNextStep(process.status, role, process.requires_excel))}
           </div>
+          ${process.process_note?.trim()
+            ? `<div class="process-note-box"><b>Process Note:</b> ${E(process.process_note.trim())}</div>`
+            : ""}
+          ${process.operator_note?.trim()
+            ? `<div class="process-operator-note-box"><b>Operator Note:</b> ${E(process.operator_note.trim())}</div>`
+            : ""}
+          ${
+            role === "owner"
+            && !["APPROVED", "CANCELLED"].includes(process.status)
+              ? `${renderProcessNoteEditor(group.group_id, process)}${renderProcessDueDateEditor(group.group_id, process)}${renderProcessPriorityEditor(group.group_id, process)}${renderProcessOperatorsEditor(group.group_id, process)}`
+              : ""
+          }
           ${
             role === "owner"
             && isCombinedRequest
@@ -1378,7 +1473,7 @@ async function openRequestGroup(groupId, targetId = null) {
                             process.request_id,
                             `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
                             isCombinedRequest,
-                            role === "operator" && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
+                            canOperatorActOnProcess && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
                           )
                         : submissionActionButtons(process.submission_id, process.submission_original_name))
                     : ""}
@@ -1411,7 +1506,7 @@ async function openRequestGroup(groupId, targetId = null) {
               : ""
           }
           ${
-            role === "operator"
+            canOperatorActOnProcess
             && process.requires_excel
             && (
               process.status === "REJECTED"
@@ -1428,7 +1523,25 @@ async function openRequestGroup(groupId, targetId = null) {
                 )
               : ""
           }
-      `).join("")}
+          ${
+            canOperatorActOnProcess
+            && currentCombinedGroupId
+            && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+              ? `<label class="request-note-label process-operator-note-field" for="operatorProcessNote-${E(process.request_id)}">
+                   Operator Note — ${E(process.process_name)} (optional)
+                   <textarea class="combined-operator-process-note"
+                     id="operatorProcessNote-${E(process.request_id)}"
+                     data-request-id="${E(process.request_id)}"
+                     data-initial-note="${E(process.operator_note || "")}"
+                     maxlength="1000" rows="2"
+                     placeholder="Optional note for the Owner about this process">${E(process.operator_note || "")}</textarea>
+                 </label>`
+              : ""
+          }
+          </div>
+        </details>
+      `;
+      }).join("")}
       ${ownerRequestReviewActions(group)}
       ${ownerGroupNoteForm(group)}
       ${ownerRequestManageActions(group)}
@@ -1437,7 +1550,8 @@ async function openRequestGroup(groupId, targetId = null) {
         role === "operator"
         && currentCombinedGroupId
         && group.processes.some(process =>
-          ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+          isAssignedOperatorForProcess(process)
+          && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
         )
           ? `<section id="combined-submit-panel" class="panel">
                <h3>Submit Request</h3>
@@ -1450,8 +1564,11 @@ async function openRequestGroup(groupId, targetId = null) {
     `;
     checkProcessTemplateAvailability();
     updateCombinedSubmitButton();
-    if (role === "owner" && isCombinedRequest && document.getElementById("groupOperatorEditor")) {
-      void loadGroupOperatorEditor(group);
+    if (role === "owner") {
+      void loadProcessOperatorsEditors(group);
+      if (isCombinedRequest && document.getElementById("groupOperatorEditor")) {
+        void loadGroupOperatorEditor(group);
+      }
     }
   } catch (error) {
     if (detailRequest !== requestDetailSequence) return;
@@ -1581,6 +1698,258 @@ function toggleProcessSpecEditor(panelId, forceOpen = null) {
   if (!panel) return;
   if (forceOpen === null) panel.classList.toggle("hide");
   else panel.classList.toggle("hide", !forceOpen);
+}
+
+function renderProcessNoteEditor(groupId, process) {
+  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const panelId = `processNoteEditor-${safeId}`;
+  const inputId = `processNoteInput-${safeId}`;
+  return `
+    <div class="actions" style="margin-top:8px">
+      <button type="button" onclick="toggleProcessSpecEditor(${J(panelId)})">${process.process_note?.trim() ? "Edit Process Note" : "Add Process Note"}</button>
+    </div>
+    <div id="${E(panelId)}" class="process-note-editor-panel hide">
+      <label class="request-note-label" for="${E(inputId)}">
+        Process Note — ${E(process.process_name)}
+        <textarea id="${E(inputId)}" maxlength="1000" rows="2"
+          placeholder="Add or update note for this process">${E(process.process_note || "")}</textarea>
+      </label>
+      <div class="actions">
+        <button type="button" onclick="toggleProcessSpecEditor(${J(panelId)}, false)">Cancel</button>
+        <button type="button" class="primary" onclick="saveProcessNote(${J(groupId)}, ${J(process.request_id)}, ${J(inputId)})">Save Note</button>
+      </div>
+    </div>
+  `;
+}
+
+async function saveProcessNote(groupId, requestId, inputId) {
+  if (role !== "owner") return;
+  const input = document.getElementById(inputId);
+  const note = input?.value?.trim() || "";
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/note`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({note}),
+      }
+    );
+    alert("Process note updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function renderProcessPriorityEditor(groupId, process) {
+  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const selectId = `processPrioritySelect-${safeId}`;
+  const noteId = `processPriorityNote-${safeId}`;
+  const currentPrio = String(process.priority || "Medium");
+  return `
+    <details class="process-due-editor-panel">
+      <summary>Process Priority: <b>${E(currentPrio)}</b> · Edit</summary>
+      <div class="form-grid" style="margin-top:8px">
+        <label>Priority
+          <select id="${E(selectId)}">
+            ${["High", "Medium", "Low"].map(level => `
+              <option value="${level}"${currentPrio === level ? " selected" : ""}>${level}</option>
+            `).join("")}
+          </select>
+        </label>
+        <label>Reason (optional)
+          <input id="${E(noteId)}" type="text" maxlength="500"
+            placeholder="Optional reason for priority change">
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary"
+          onclick="updateProcessPriority(${J(groupId)}, ${J(process.request_id)}, ${J(selectId)}, ${J(noteId)})">
+          Save Priority
+        </button>
+      </div>
+    </details>
+  `;
+}
+
+async function updateProcessPriority(groupId, requestId, selectId, noteId) {
+  if (role !== "owner") return;
+  const priority = document.getElementById(selectId)?.value?.trim() || "";
+  const note = document.getElementById(noteId)?.value?.trim() || "";
+  if (!["High", "Medium", "Low"].includes(priority)) {
+    alert("Select High, Medium, or Low priority.");
+    return;
+  }
+  if (!confirmWorkflowAction(`Update Priority for this process in ${groupId} to ${priority}?`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/priority`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({priority, note}),
+      }
+    );
+    alert("Process priority updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function renderProcessOperatorsEditor(groupId, process) {
+  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const listId = `processOperatorsList-${safeId}`;
+  return `
+    <details class="process-due-editor-panel">
+      <summary>Assigned Operators: <b>${E(process.assigned_operators || process.assigned_operator_name || "-")}</b> · Edit</summary>
+      <div id="${E(listId)}" class="operator-checkbox-list" style="margin-top:8px"
+        data-request-id="${E(process.request_id)}"
+        data-operator-ids="${E(JSON.stringify(process.assigned_operator_user_ids || []))}">
+        Loading Operators...
+      </div>
+      <div class="actions" style="margin-top:8px">
+        <button type="button" class="primary"
+          onclick="updateProcessOperators(${J(groupId)}, ${J(process.request_id)}, ${J(listId)})">
+          Save Operators
+        </button>
+      </div>
+    </details>
+  `;
+}
+
+function isAssignedOperatorForProcess(process) {
+  if (role !== "operator") return false;
+  const userId = typeof currentUser !== "undefined" ? Number(currentUser?.user_id || 0) : 0;
+  const assigned = Array.isArray(process?.assigned_operator_user_ids)
+    ? process.assigned_operator_user_ids.map(Number).filter(Number.isInteger)
+    : [];
+  if (!userId || !assigned.length) return true;
+  return assigned.includes(userId);
+}
+
+async function loadProcessOperatorsEditors(group) {
+  const containers = [...(document.querySelectorAll?.("[id^='processOperatorsList-']") || [])];
+  if (!containers.length) return;
+  try {
+    const raw = typeof loadActiveOperators === "function"
+      ? await loadActiveOperators()
+      : (await fetchJson("/api/operators", {cache: "no-store"}))?.operators;
+    const activeOps = Array.isArray(raw) ? raw : [];
+    containers.forEach(container => {
+      let selectedIds = [];
+      try {
+        selectedIds = JSON.parse(container.dataset?.operatorIds || "[]").map(Number);
+      } catch (_err) {
+        selectedIds = [];
+      }
+      const selectedSet = new Set(selectedIds);
+      container.innerHTML = activeOps.length
+        ? activeOps.map(op => `
+            <label>
+              <input type="checkbox" class="process-operator-edit-check" value="${Number(op.user_id)}"${selectedSet.has(Number(op.user_id)) ? " checked" : ""}>
+              <span>${E(op.display_name) || E(op.username)}</span>
+            </label>
+          `).join("")
+        : '<span class="muted">No active Operators available.</span>';
+    });
+  } catch (error) {
+    containers.forEach(container => {
+      container.innerHTML = `<span class="system-message">${E(error.message)}</span>`;
+    });
+  }
+}
+
+async function updateProcessOperators(groupId, requestId, listId) {
+  if (role !== "owner") return;
+  const container = document.getElementById(listId);
+  if (!container) return;
+  const operatorIds = [...container.querySelectorAll(".process-operator-edit-check:checked")]
+    .map(el => Number(el.value))
+    .filter(Number.isInteger);
+  if (!operatorIds.length) {
+    alert("Select at least one active Operator.");
+    return;
+  }
+  if (!confirmWorkflowAction(`Update assigned Operators for this process in ${groupId}?`)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/operators`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({assignedOperatorUserIds: operatorIds}),
+      }
+    );
+    alert("Process Operators updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function renderProcessDueDateEditor(groupId, process) {
+  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const dateInputId = `processDueDateInput-${safeId}`;
+  const noteInputId = `processDueDateNote-${safeId}`;
+  return `
+    <details class="process-due-editor-panel">
+      <summary>Process Due Date: <b>${E(process.due_date || "Not set")}</b> · Edit</summary>
+      <div class="form-grid" style="margin-top:8px">
+        <label>Due Date
+          <input id="${E(dateInputId)}" type="date" value="${E(process.due_date || "")}">
+        </label>
+        <label>Reason (optional)
+          <input id="${E(noteInputId)}" type="text" maxlength="500"
+            placeholder="Optional reason for updating due date">
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary"
+          onclick="updateProcessDueDate(${J(groupId)}, ${J(process.request_id)}, ${J(dateInputId)}, ${J(noteInputId)})">
+          Save Due Date
+        </button>
+      </div>
+    </details>
+  `;
+}
+
+async function updateProcessDueDate(groupId, requestId, dateInputId, noteInputId) {
+  if (role !== "owner") return;
+  const dateInput = document.getElementById(dateInputId);
+  const noteInput = document.getElementById(noteInputId);
+  const dueDate = dateInput?.value?.trim() || "";
+  const note = noteInput?.value?.trim() || "";
+  if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    alert("Choose a valid Due Date.");
+    dateInput?.focus();
+    return;
+  }
+  const confirmMsg = dueDate
+    ? `Update Due Date for this process in ${groupId} to ${dueDate}?`
+    : `Clear Due Date for this process in ${groupId}?`;
+  if (!confirmWorkflowAction(confirmMsg)) {
+    return;
+  }
+  try {
+    await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/due-date`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({dueDate, note}),
+      }
+    );
+    alert("Process Due Date updated.");
+    await refreshRequestAfterManage(groupId);
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 async function saveProcessSpecs(groupId, requestId, panelId, noteId) {
@@ -1832,36 +2201,6 @@ function ownerRequestManageActions(group) {
   return `
     <section class="panel">
       <h3>Manage Request Priority / Schedule / Status</h3>
-      <div class="form-grid">
-        <label>Priority
-          <select id="ownerPrioritySelect">
-            ${["High", "Medium", "Low"].map(level => `
-              <option value="${level}"${String(group.priority || "") === level ? " selected" : ""}>${level}</option>
-            `).join("")}
-          </select>
-        </label>
-        <label>Priority Change Reason (optional)
-          <input id="ownerPriorityNote" type="text" maxlength="500"
-            placeholder="Optional reason for priority change">
-        </label>
-      </div>
-      <div class="actions">
-        <button type="button" onclick="updateRequestGroupPriority(${J(group.group_id)}, ${J(group.priority || "")})">Update Priority</button>
-      </div>
-      <hr>
-      <div class="form-grid">
-        <label>New Completed Date
-          <input id="ownerDueDateInput" type="date" value="${E(group.due_date || "")}">
-        </label>
-        <label>Schedule Change Reason (optional)
-          <input id="ownerDueDateNote" type="text" maxlength="500"
-            placeholder="Optional reason for extending due date">
-        </label>
-      </div>
-      <div class="actions">
-        <button type="button" onclick="updateRequestGroupDueDate(${J(group.group_id)})">Update Due Date</button>
-      </div>
-      <hr>
       <label class="request-note-label" for="ownerCancelNote">
         Cancellation Reason
         <input id="ownerCancelNote" type="text" maxlength="1000"
@@ -1870,16 +2209,6 @@ function ownerRequestManageActions(group) {
       <div class="actions">
         <button type="button" onclick="cancelRequestGroup(${J(group.group_id)})">Cancel Request</button>
       </div>
-      ${group.is_single_request ? "" : `
-        <hr>
-        <fieldset class="operator-checkbox-field">
-          <legend>Assigned Operators</legend>
-          <div id="groupOperatorEditor" class="operator-checkbox-list">Loading Operators...</div>
-        </fieldset>
-        <div class="actions">
-          <button type="button" onclick="updateRequestGroupOperators(${J(group.group_id)})">Update Operators</button>
-        </div>
-      `}
     </section>
   `;
 }
@@ -2242,13 +2571,25 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
     return;
   }
 
+  const processNotes = {};
+  (document.querySelectorAll?.(".combined-operator-process-note") || []).forEach(input => {
+    const reqId = String(input.dataset?.requestId || "").trim();
+    const val = String(input.value || "").trim();
+    const initial = String(input.dataset?.initialNote || "").trim();
+    if (reqId && (val || (initial && val !== initial))) {
+      processNotes[reqId] = val;
+    }
+  });
+  const submitPayload = Object.keys(processNotes).length
+    ? {expectedSubmissionIds, processNotes}
+    : {expectedSubmissionIds};
   try {
     await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({expectedSubmissionIds}),
+        body: JSON.stringify(submitPayload),
       }
     );
     alert("Request submitted for review.");

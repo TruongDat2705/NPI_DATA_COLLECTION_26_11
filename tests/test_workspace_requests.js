@@ -75,3 +75,61 @@ test("entire request row opens request details without double-triggering buttons
   assert.deepEqual(openedRequests, []);
   selectedText = "";
 });
+
+test("request drawer fills workspace area below top header and right of sidebar non-modally", () => {
+  const css = fs.readFileSync("static/css/product-refresh.css", "utf8");
+  assert.match(css, /dialog\.request-drawer\{[^}]*top:var\(--request-drawer-top,70px\);right:0;bottom:0;left:var\(--request-drawer-left,208px\);z-index:20;/);
+  assert.doesNotMatch(css, /dialog\.request-drawer\{[^}]*inset:0[^}]*width:100vw/);
+
+  const cssVars = {};
+  let showCalls = 0;
+  let showModalCalls = 0;
+  let focused = 0;
+  let resizeHandler = null;
+  const drawerWithShow = {
+    open: false,
+    style: {setProperty: (k, v) => { cssVars[k] = v; }},
+    show() { showCalls++; this.open = true; },
+    showModal() { showModalCalls++; this.open = true; },
+    querySelector: () => ({focus: () => { focused++; }}),
+  };
+  let topRect = {bottom: 72.4};
+  let navRect = {right: 210.2, bottom: 700};
+  const drawerCtx = {
+    window: {
+      innerWidth: 1280,
+      addEventListener(event, fn) { if (event === "resize") resizeHandler = fn; },
+    },
+    document: {
+      activeElement: null,
+      getElementById: id => (id === "requestDrawer" ? activeDrawer : id === "mainNavigation" ? {getBoundingClientRect: () => navRect} : null),
+      querySelector: sel => (sel === ".top" ? {getBoundingClientRect: () => topRect} : null),
+    },
+  };
+  let activeDrawer = drawerWithShow;
+  vm.createContext(drawerCtx);
+  vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), drawerCtx);
+
+  drawerCtx.showRequestDrawer();
+  assert.equal(showCalls, 1);
+  assert.equal(showModalCalls, 0);
+  assert.equal(focused, 1);
+  assert.equal(cssVars["--request-drawer-top"], "72px");
+  assert.equal(cssVars["--request-drawer-left"], "210px");
+
+  // Verify resize updates bounds while open
+  topRect = {bottom: 84};
+  navRect = {right: 170, bottom: 700};
+  resizeHandler();
+  assert.equal(cssVars["--request-drawer-top"], "84px");
+  assert.equal(cssVars["--request-drawer-left"], "170px");
+
+  // Verify fallback to showModal when drawer.show is unavailable
+  let fallbackModalCalls = 0;
+  activeDrawer = {
+    open: false,
+    showModal() { fallbackModalCalls++; this.open = true; },
+  };
+  drawerCtx.showRequestDrawer();
+  assert.equal(fallbackModalCalls, 1);
+});

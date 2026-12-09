@@ -645,13 +645,13 @@ class RequestGroupCreationTests(unittest.TestCase):
         self.auth_user = UnassignedOperatorUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = UnassignedOperatorUser.id
-        denied_group_response = self.client.get(
+        allowed_group_response = self.client.get(
             f"/api/request-groups/{result['groupId']}"
         )
         denied_request_response = self.client.get(
             f"/api/requests/{result['requestIds'][0]}"
         )
-        self.assertEqual(denied_group_response.status_code, 403)
+        self.assertEqual(allowed_group_response.status_code, 200)
         self.assertEqual(denied_request_response.status_code, 403)
         with self.database.connect() as connection:
             assigned_ids = connection.execute(
@@ -998,12 +998,15 @@ class RequestGroupCreationTests(unittest.TestCase):
         detail = self.client.get(f"/api/request-groups/{group_id}").get_json()
         self.assertEqual(sorted(detail["assigned_operator_user_ids"]), [22, 24])
 
-        # Removed operator (23) loses GET group access; newly added (24) gains it
+        # All Operators can still view GET group details; submission remains 403 when removed (23)
         self.auth_user = GroupOperatorUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupOperatorUser.id
         self.assertEqual(
-            self.client.get(f"/api/request-groups/{group_id}").status_code, 403
+            self.client.get(f"/api/request-groups/{group_id}").status_code, 200
+        )
+        self.assertEqual(
+            self.client.post(f"/api/request-groups/{group_id}/submit", json={}).status_code, 403
         )
         self.auth_user = UnassignedOperatorUser()
         with self.client.session_transaction() as session:

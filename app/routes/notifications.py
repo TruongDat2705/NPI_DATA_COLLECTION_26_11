@@ -4,7 +4,10 @@ import threading
 from flask import Blueprint, jsonify
 from flask_login import current_user, login_required
 
-from src.activity import create_overdue_review_reminders
+from src.activity import (
+    create_overdue_review_reminders,
+    create_process_due_date_reminders,
+)
 from src.database import get_connection
 
 
@@ -27,7 +30,7 @@ def list_notifications():
     with _maintenance_lock:
         last_reminder = _last_reminder_run.get(current_user.user_id)
         should_run_reminders = (
-            current_user.approved_role == "OWNER"
+            current_user.approved_role in ("OWNER", "OPERATOR")
             and (
                 last_reminder is None
                 or (now - last_reminder) >= _MAINTENANCE_INTERVAL
@@ -47,9 +50,15 @@ def list_notifications():
     with get_connection() as connection:
         mutated = False
         if should_run_reminders:
-            create_overdue_review_reminders(
+            if current_user.approved_role == "OWNER":
+                create_overdue_review_reminders(
+                    connection,
+                    current_user.user_id,
+                )
+            create_process_due_date_reminders(
                 connection,
                 current_user.user_id,
+                current_user.approved_role,
             )
             mutated = True
         if should_run_cleanup:

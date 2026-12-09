@@ -1,0 +1,337 @@
+from contextlib import contextmanager
+from io import BytesIO
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from flask import Flask
+from flask_login import LoginManager, UserMixin
+from openpyxl import Workbook
+
+from app.routes import (
+    request_groups,
+    requests as requests_route,
+    submissions as submissions_route,
+)
+from src.activity import ensure_activity_schema
+from src.request_engine import RequestEngine
+from src.submission_engine import SubmissionEngine
+
+
+class _ClosingDatabase:
+    def __init__(self, database_path):
+        self.database_path = Path(database_path)
+
+    @contextmanager
+    def connect(self):
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+class _Actor(UserMixin):
+    account_status = "ACTIVE"
+
+    def __init__(self, user_id, role, name, username):
+        self.id = str(user_id)
+        self.user_id = user_id
+        self.approved_role = role
+        self.display_name = name
+        self.username = username
+
+
+def _xlsx_bytes():
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["WAFER_ID", "VALUE"])
+    ws.append(["W1", 12.5])
+    buf = BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
+
+
+class ProcessAndOperatorNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="npi-notes-")
+        self.root = Path(self.tmp.name)
+        self.db = _ClosingDatabase(self.root / "npi.db")
+        ensure_activity_schema(self.db.database_path)
+        with self.db.connect() as conn:
+            for uid, uname, name, role in (
+                (2, "owner1", "Owner One", "OWNER"),
+                (3, "owner2", "Owner Two", "OWNER"),
+                (4, "op1", "Operator One", "OPERATOR"),
+            ):
+                conn.execute(
+                    """
+                    INSERT INTO users(
+                        user_id, username, email, password_hash, display_name,
+                        requested_role, approved_role, account_status, requested_at_utc, is_active
+                    ) VALUES (?, ?, ?, 'hash', ?, ?, ?, 'ACTIVE', '2026-12-09T00:00:00Z', 1)
+                    """,
+                    (uid, uname, f"{uname}@example.com", name, role, role),
+                )
+
+        self.sub_dir = self.root / "submissions"
+        self.req_engine = RequestEngine(self.db)
+        self.sub_engine = SubmissionEngine(self.db, self.sub_dir)
+        self.actors = {
+            "2": _Actor(2, "OWNER", "Owner One", "owner1"),
+            "3": _Actor(3, "OWNER", "Owner Two", "owner2"),
+            "4": _Actor(4, "OPERATOR", "Operator One", "op1"),
+        }
+        self.app = Flask(__name__)
+        self.app.secret_key = "notes-test"
+        LoginManager(self.app).user_loader(lambda uid: self.actors.get(uid))
+        self.app.register_blueprint(requests_route.request_blueprint)
+        self.app.register_blueprint(submissions_route.submission_blueprint)
+
+        self.patches = [
+            patch.object(requests_route, "database", self.db),
+            patch.object(requests_route, "request_engine", self.req_engine),
+            patch.object(request_groups, "database", self.db),
+            patch.object(request_groups, "request_engine", self.req_engine),
+            patch.object(submissions_route, "database", self.db),
+            patch.object(submissions_route, "submission_engine", self.sub_engine),
+            patch.object(submissions_route, "STORAGE_PATH", self.sub_dir),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def _client_as(self, user_id):
+        client = self.app.test_client()
+        with client.session_transaction() as sess:
+            sess["_user_id"] = str(user_id)
+            sess["_fresh"] = True
+        return client
+
+    def test_per_process_note_create_edit_and_operator_submit_note_on_group(self):
+        owner = self._client_as(2)
+        other_owner = self._client_as(3)
+        operator = self._client_as(4)
+
+        # Reject processNote exceeding 1000 characters
+        r_long = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG-1",
+                "productCode": "PRD-1",
+                "productName": "Product One",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [4],
+                "processes": [{
+                    "processCode": "SAW",
+                    "processName": "Saw",
+                    "requiresExcel": True,
+                    "processNote": "x" * 1001,
+                    "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+                }],
+            },
+        )
+        self.assertEqual(r_long.status_code, 400)
+
+        # Create request with per-process notes
+        r_create = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG-1",
+                "productCode": "PRD-1",
+                "productName": "Product One",
+                "groupName": "Notes Flow",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [4],
+                "note": "Overall request instruction",
+                "processes": [
+                    {
+                        "processCode": "SAW",
+                        "processName": "Saw",
+                        "requiresExcel": True,
+                        "processNote": "Measure 5 wafers edge-to-edge",
+                        "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+                    },
+                    {
+                        "processCode": "AOI",
+                        "processName": "AOI",
+                        "requiresExcel": False,
+                        "processNote": "",
+                        "items": [],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(r_create.status_code, 201)
+        group_id = r_create.get_json()["groupId"]
+
+        detail = operator.get(f"/api/request-groups/{group_id}").get_json()
+        self.assertEqual(detail["processes"][0]["process_note"], "Measure 5 wafers edge-to-edge")
+        self.assertEqual(detail["processes"][1]["process_note"], "")
+        saw_req_id = detail["processes"][0]["request_id"]
+        aoi_req_id = detail["processes"][1]["request_id"]
+
+        # Abuse checks on process note update
+        self.assertEqual(
+            other_owner.post(
+                f"/api/request-groups/{group_id}/processes/{saw_req_id}/note",
+                json={"note": "Tamper"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            operator.post(
+                f"/api/request-groups/{group_id}/processes/{saw_req_id}/note",
+                json={"note": "Operator edit"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            owner.post(
+                f"/api/request-groups/{group_id}/processes/{saw_req_id}/note",
+                json={"note": "y" * 1001},
+            ).status_code,
+            400,
+        )
+
+        # Owner edits existing process note and adds one to second process
+        r_upd_1 = owner.post(
+            f"/api/request-groups/{group_id}/processes/{saw_req_id}/note",
+            json={"note": "Updated: include backside image"},
+        )
+        self.assertEqual(r_upd_1.status_code, 200)
+        self.assertEqual(r_upd_1.get_json()["processNote"], "Updated: include backside image")
+
+        r_upd_2 = owner.post(
+            f"/api/request-groups/{group_id}/processes/{aoi_req_id}/note",
+            json={"note": "Check edge chipping carefully"},
+        )
+        self.assertEqual(r_upd_2.status_code, 200)
+
+        # Operator uploads workbook and submits full group with operator note (>1000 rejected first)
+        r_up = operator.post(
+            f"/api/requests/{saw_req_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "saw_data.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 201)
+
+        # Reject invalid per-process notes payload, >1000 chars, or targeting foreign/non-open request_id
+        self.assertEqual(
+            operator.post(
+                f"/api/request-groups/{group_id}/submit",
+                json={"processNotes": ["not-a-dict"]},
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            operator.post(
+                f"/api/request-groups/{group_id}/submit",
+                json={"processNotes": {saw_req_id: "x" * 1001}},
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            operator.post(
+                f"/api/request-groups/{group_id}/submit",
+                json={"processNotes": {"REQ-FOREIGN": "hack"}},
+            ).status_code,
+            400,
+        )
+
+        # Operator submits per-process notes for Saw and AOI separately
+        r_sub = operator.post(
+            f"/api/request-groups/{group_id}/submit",
+            json={
+                "processNotes": {
+                    saw_req_id: "All 5 wafers measured on station #2",
+                    aoi_req_id: "No defect found in AOI",
+                }
+            },
+        )
+        self.assertEqual(r_sub.status_code, 200)
+
+        after = owner.get(f"/api/request-groups/{group_id}").get_json()
+        self.assertEqual(after["processes"][0]["process_note"], "Updated: include backside image")
+        self.assertEqual(after["processes"][1]["process_note"], "Check edge chipping carefully")
+        self.assertEqual(after["processes"][0]["operator_note"], "All 5 wafers measured on station #2")
+        self.assertEqual(after["processes"][1]["operator_note"], "No defect found in AOI")
+        self.assertTrue(
+            any("Operator note (Saw): All 5 wafers measured on station #2" in (ev.get("note") or "") for ev in after["timeline"])
+        )
+        self.assertTrue(
+            any("Operator note (AOI): No defect found in AOI" in (ev.get("note") or "") for ev in after["timeline"])
+        )
+
+        # Owner cannot edit process note after APPROVED (409)
+        with self.db.connect() as conn:
+            conn.execute("UPDATE requests SET status='APPROVED' WHERE request_id=?", (saw_req_id,))
+        self.assertEqual(
+            owner.post(
+                f"/api/request-groups/{group_id}/processes/{saw_req_id}/note",
+                json={"note": "Late edit"},
+            ).status_code,
+            409,
+        )
+
+    def test_standalone_request_operator_submit_note(self):
+        operator = self._client_as(4)
+        owner = self._client_as(2)
+        created = self.req_engine.create({
+            "packageCode": "PKG-1",
+            "productCode": "PRD-1",
+            "productName": "Product One",
+            "processCode": "SAW",
+            "processName": "Saw",
+            "lotId": "LOT-9",
+            "quantity": "3",
+            "build": "Qual",
+            "priority": "Medium",
+            "createdBy": "Owner One",
+            "createdByUserId": 2,
+            "assignedOperatorUserId": 4,
+            "assignedOperatorName": "Operator One",
+            "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+        })
+        rid = created["request_id"]
+
+        r_up = operator.post(
+            f"/api/requests/{rid}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "single_result.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 201)
+        sid = r_up.get_json()["submissionId"]
+
+        self.assertEqual(
+            operator.post(f"/api/submissions/{sid}/submit", json={"note": "a" * 1001}).status_code,
+            400,
+        )
+        self.assertEqual(
+            operator.post(
+                f"/api/submissions/{sid}/submit",
+                json={"note": "Wafer 3 broke before final check"},
+            ).status_code,
+            200,
+        )
+
+        single_detail = owner.get(f"/api/request-groups/{rid}").get_json()
+        self.assertEqual(single_detail["operator_note"], "Wafer 3 broke before final check")
+
+
+if __name__ == "__main__":
+    unittest.main()

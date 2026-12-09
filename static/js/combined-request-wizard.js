@@ -9,6 +9,9 @@ function combinedWizardError(step, payload) {
     if (payload.processes.some(process => process.items.some(item => !item.DataCode?.trim() || !item.DataName?.trim()))) {
       return "Every selected data item must have a Data Code and Name.";
     }
+    if (payload.processes.some(process => process.hasProcessOperatorControl && !process.assignedOperatorUserIds?.length)) {
+      return "Select at least one active Operator for each selected process.";
+    }
   }
   if (step === 2 || step === 3) {
     if (!payload.assignedOperatorUserIds?.length) return "Select at least one active Operator.";
@@ -59,17 +62,21 @@ function moveCombinedWizard(direction) {
     document.getElementById("combinedWizardReview").innerHTML = `
       <dl class="combined-review-details"><dt>Request</dt><dd>${E(payload.groupName || payload.productName)}</dd>
       <dt>Product</dt><dd>${E(payload.productCode)} · ${E(payload.productName)}</dd>
-      <dt>Build / priority</dt><dd>${E(payload.build)} · ${E(payload.priority)}</dd>
-      <dt>Operators</dt><dd>${operators.map(operator => E(operator.display_name || operator.username)).join(", ")}</dd>
+      <dt>Build</dt><dd>${E(payload.build)}</dd>
       <dt>Lot / quantity</dt><dd>${E(payload.lotId || "-")} · ${E(payload.quantity || "-")}</dd>
       ${showLaserscribe ? `<dt>Laserscribe</dt><dd>${E(payload.laserscribe || "-")}</dd>` : ""}
       ${(payload.customFieldDefs || []).map(cf => `<dt>${E(cf.label)}</dt><dd>${E(payload.extraFields?.[cf.code] || "-")}</dd>`).join("")}
-      <dt>Due date</dt><dd>${E(payload.dueDate || "Not set")}</dd>
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>
       <h4>${payload.processes.length} selected processes</h4>
-      ${payload.processes.map(process => `<div class="combined-review-process"><strong>${E(process.processName)}</strong>
-        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}${process.templateLabels?.length ? ` · Templates: ${E(process.templateLabels.join(", "))}` : (process.templateProfileLabel ? ` · Form: ${E(process.templateProfileLabel)}` : "")}</span>
-        ${process.items.length ? `<ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul>` : ""}</div>`).join("")}`;
+      ${payload.processes.map(process => {
+        const procOps = activeOperators
+          .filter(operator => (process.assignedOperatorUserIds || []).includes(Number(operator.user_id)))
+          .map(operator => operator.display_name || operator.username);
+        return `<div class="combined-review-process"><strong>${E(process.processName)}</strong>
+        <span>${process.items.length ? `${process.items.length} data items` : "No data requirements"} · ${process.requiresExcel ? "Excel workbook required" : "Manual completion"}${process.priority ? ` · Priority: ${E(process.priority)}` : ""}${procOps.length ? ` · Operators: ${E(procOps.join(", "))}` : ""}${process.dueDate ? ` · Due: ${E(process.dueDate)}` : ""}${process.templateLabels?.length ? ` · Templates: ${E(process.templateLabels.join(", "))}` : (process.templateProfileLabel ? ` · Form: ${E(process.templateProfileLabel)}` : "")}</span>
+        ${process.processNote ? `<div class="muted" style="margin-top:4px">Note: ${E(process.processNote)}</div>` : ""}
+        ${process.items.length ? `<ul>${process.items.map(item => `<li>${E(item.DataCode)} · ${E(item.DataName)}</li>`).join("")}</ul>` : ""}</div>`;
+      }).join("")}`;
   }
   const heading = {1: "Process", 2: "Details", 3: "Review"}[combinedWizardStep];
   document.getElementById(`combinedWizard${heading}Title`).focus();

@@ -158,12 +158,10 @@ function submissionTemplateBadge(matchedTemplate, fileName = "") {
   if (!matchedTemplate || typeof matchedTemplate !== "object") return "";
   if (matchedTemplate.matched) {
     const label = matchedTemplate.templateName || matchedTemplate.templateId || "Matched";
-    if (matchedTemplate.method === "stamp") {
-      return `<span class="tag template-match-tag template-match-exact">Template: ${E(label)} (Flag)</span>`;
-    }
-    const rawConf = Number(matchedTemplate.confidence);
-    const pct = Number.isFinite(rawConf) ? Math.round(rawConf * 100) : 0;
-    return `<span class="tag template-match-tag template-match-auto">Template: ${E(label)} (${pct}%)</span>`;
+    const matchClass = matchedTemplate.method === "stamp"
+      ? "template-match-exact"
+      : "template-match-auto";
+    return `<span class="tag template-match-tag ${matchClass}">Template: ${E(label)}</span>`;
   }
   if (fileName && !isExcelFileName(fileName)) return "";
   return '<span class="tag template-match-tag template-match-unmatched">Template: Unmatched</span>';
@@ -262,26 +260,34 @@ async function removePendingSubmission(
   }
 }
 
-function submitSingleRequest(buttonId) {
+function submitSingleRequest(buttonId, noteId = "") {
   const button = document.getElementById(buttonId);
   const submissionId = button?.dataset.submissionId;
   if (!submissionId) {
     alert("Upload an Excel file before submitting this Request.");
     return;
   }
-  return submitExcel(submissionId);
+  const note = noteId ? (document.getElementById(noteId)?.value?.trim() || "") : "";
+  return submitExcel(submissionId, note);
 }
 
 
 async function submitExcel(
-  submissionId
+  submissionId,
+  note = ""
 ) {
   try {
+    const cleanNote = String(note || "").trim();
+    const requestOptions = cleanNote
+      ? {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({note: cleanNote}),
+        }
+      : {method: "POST"};
     await fetchJson(
       `/api/submissions/${encodeURIComponent(submissionId)}/submit`,
-      {
-        method: "POST",
-      }
+      requestOptions
     );
 
     alert("Submitted for review.");

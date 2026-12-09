@@ -42,7 +42,9 @@ from src.chipping_form_parser import (
 from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
 from src.request_metadata_store import (
     load_request_metadata,
+    update_group_operator_note,
     update_request_active_submissions,
+    update_request_operator_note,
     update_submission_template_matches,
 )
 from src.template_matcher import identify_submission_template
@@ -879,6 +881,19 @@ def submit_submission(
             "message": "Submit the full Request instead of an individual process.",
         }), 409
 
+    payload = request.get_json(silent=True)
+    if payload is not None and not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Submission payload must be a JSON object.",
+        }), 400
+    operator_note = str((payload or {}).get("note") or "").strip()
+    if len(operator_note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Operator note cannot exceed 1000 characters.",
+        }), 400
+
     try:
         with database.connect() as connection:
             active_rows = _active_submissions_for_request(
@@ -918,6 +933,7 @@ def submit_submission(
         }), 409
 
     now = utc_now_text()
+    db_path = _db_path_or_none()
     with database.connect() as connection:
         request_row = connection.execute(
             "SELECT * FROM requests WHERE request_id = ?",
@@ -925,13 +941,30 @@ def submit_submission(
         ).fetchone()
         if request_row is not None:
             request_data = dict(request_row)
+            if operator_note:
+                connection.execute(
+                    """
+                    INSERT INTO history
+                        (request_id, old_status, new_status, changed_by, changed_at, note)
+                    VALUES (?, 'PENDING_REVIEW', 'PENDING_REVIEW', ?, ?, ?)
+                    """,
+                    (
+                        submission["request_id"],
+                        current_user.display_name,
+                        now,
+                        f"Operator note: {operator_note}",
+                    ),
+                )
+            audit_details = {"submissionId": submission_id}
+            if operator_note:
+                audit_details["operatorNote"] = operator_note
             record_audit(
                 connection,
                 current_user.user_id,
                 "SUBMISSION_SENT_FOR_REVIEW",
                 "REQUEST",
                 submission["request_id"],
-                {"submissionId": submission_id},
+                audit_details,
                 now,
             )
             notify_request_participants(
@@ -945,6 +978,13 @@ def submit_submission(
             )
             connection.commit()
 
+    if db_path is not None and operator_note:
+        update_request_operator_note(
+            submission["request_id"],
+            operator_note,
+            database_path=db_path,
+        )
+
     return jsonify(result), 200
 
 
@@ -957,7 +997,47 @@ def submit_submission(
     "ADMIN",
 )
 def submit_request_group(group_id):
+    payload = request.get_json(silent=True)
+    if payload is not None and not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Submission payload must be a JSON object.",
+        }), 400
+    operator_note = str((payload or {}).get("note") or "").strip()
+    if len(operator_note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Operator note cannot exceed 1000 characters.",
+        }), 400
+    raw_process_notes = (payload or {}).get("processNotes")
+    clean_process_notes = {}
+    if raw_process_notes is not None:
+        if not isinstance(raw_process_notes, dict):
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "Process notes must be an object.",
+            }), 400
+        for raw_req_id, raw_proc_note in raw_process_notes.items():
+            if not isinstance(raw_req_id, str) or not raw_req_id.strip():
+                return jsonify({
+                    "status": "INVALID_REQUEST",
+                    "message": "Each process note key must be a valid request ID.",
+                }), 400
+            if raw_proc_note is not None and not isinstance(raw_proc_note, str):
+                return jsonify({
+                    "status": "INVALID_REQUEST",
+                    "message": "Each process note must be text.",
+                }), 400
+            cleaned_proc_note = (raw_proc_note or "").strip()
+            if len(cleaned_proc_note) > 1000:
+                return jsonify({
+                    "status": "INVALID_REQUEST",
+                    "message": "Operator note cannot exceed 1000 characters.",
+                }), 400
+            clean_process_notes[raw_req_id.strip()] = cleaned_proc_note
+
     now = utc_now_text()
+    db_path = _db_path_or_none()
     with database.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         group = connection.execute(
@@ -1002,6 +1082,12 @@ def submit_request_group(group_id):
                 "status": "INVALID_REQUEST",
                 "message": "There are no open processes to submit for this Request.",
             }), 400
+        open_by_id = {process["request_id"]: process for process in open_processes}
+        if any(req_id not in open_by_id for req_id in clean_process_notes):
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "Operator notes can only target open processes in this request.",
+            }), 400
         excel_open_processes = [
             process for process in open_processes if process["requires_excel"]
         ]
@@ -1029,7 +1115,6 @@ def submit_request_group(group_id):
                 "status": "FILES_REQUIRED",
                 "message": "Upload a file for at least one process before submitting.",
             }), 400
-        payload = request.get_json(silent=True)
         if isinstance(payload, dict) and "expectedSubmissionIds" in payload:
             raw_expected = payload.get("expectedSubmissionIds")
             if not isinstance(raw_expected, dict):
@@ -1139,6 +1224,37 @@ def submit_request_group(group_id):
             f"({len(submitted)} file(s) uploaded, "
             f"{len(open_processes)} process(es) total)."
         )
+        for proc_req_id, proc_note in clean_process_notes.items():
+            if not proc_note:
+                continue
+            proc_name = open_by_id[proc_req_id]["process_name"]
+            connection.execute(
+                """
+                INSERT INTO history
+                    (request_id, old_status, new_status, changed_by, changed_at, note)
+                VALUES (?, 'PENDING_REVIEW', 'PENDING_REVIEW', ?, ?, ?)
+                """,
+                (
+                    proc_req_id,
+                    current_user.display_name,
+                    now,
+                    f"Operator note ({proc_name}): {proc_note}",
+                ),
+            )
+        if operator_note and open_processes:
+            connection.execute(
+                """
+                INSERT INTO history
+                    (request_id, old_status, new_status, changed_by, changed_at, note)
+                VALUES (?, 'PENDING_REVIEW', 'PENDING_REVIEW', ?, ?, ?)
+                """,
+                (
+                    open_processes[0]["request_id"],
+                    current_user.display_name,
+                    now,
+                    f"Operator note: {operator_note}",
+                ),
+            )
         notify_request_participants(
             connection,
             {
@@ -1153,19 +1269,37 @@ def submit_request_group(group_id):
             exclude_user_id=current_user.user_id,
             created_at=now,
         )
+        audit_details = {
+            "submissionCount": len(submitted),
+            "processCount": len(open_processes),
+        }
+        if operator_note:
+            audit_details["operatorNote"] = operator_note
+        if clean_process_notes:
+            audit_details["processOperatorNotes"] = clean_process_notes
         record_audit(
             connection,
             current_user.user_id,
             "REQUEST_GROUP_SUBMITTED",
             "REQUEST_GROUP",
             group_id,
-            {
-                "submissionCount": len(submitted),
-                "processCount": len(open_processes),
-            },
+            audit_details,
             now,
         )
         connection.commit()
+    if db_path is not None:
+        for proc_req_id, proc_note in clean_process_notes.items():
+            update_request_operator_note(
+                proc_req_id,
+                proc_note,
+                database_path=db_path,
+            )
+        if operator_note:
+            update_group_operator_note(
+                group_id,
+                operator_note,
+                database_path=db_path,
+            )
     return jsonify({
         "status": "PENDING_REVIEW",
         "groupId": group_id,

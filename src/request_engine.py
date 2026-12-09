@@ -281,6 +281,8 @@ class RequestEngine:
             o["extra_fields"] = meta["extraFields"]
             o["extra_field_labels"] = meta["fieldLabels"]
             o["template_profile"] = meta["templateProfile"]
+            o["process_note"] = meta["processNote"]
+            o["operator_note"] = meta["operatorNote"]
             group_id = o.get("request_group_id")
             o["request_group"] = None
             if group_id:
