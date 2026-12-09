@@ -467,6 +467,11 @@ def list_request_groups():
             process_statuses = set(
                 (item.pop("process_statuses") or "").split(",")
             )
+            item["waiting_for_process_submissions"] = _waiting_for_process_submissions(
+                item["status"], process_statuses
+            )
+            if status == "PENDING_REVIEW" and item["waiting_for_process_submissions"]:
+                continue
             if item["pending_review_process_count"]:
                 item["status"] = "PENDING_REVIEW"
             elif (
@@ -577,6 +582,16 @@ def list_request_groups():
             reverse=True,
         )
     return jsonify(result), 200
+
+
+def _waiting_for_process_submissions(group_status, process_statuses):
+    return (
+        group_status != "PENDING_REVIEW"
+        and "PENDING_REVIEW" in process_statuses
+        and bool(process_statuses.intersection({"PENDING_REQUEST", "REJECTED"}))
+    )
+
+
 @request_blueprint.get("/api/request-groups/<string:group_id>")
 @require_role("ADMIN", "OWNER", "OPERATOR")
 def get_request_group(group_id):
@@ -807,11 +822,12 @@ def get_request_group(group_id):
                 (request_row["priority"] or result.get("priority") or "")
                 if request_row else (result.get("priority") or "")
             )
-            process_op_ids = list(proc_meta.get("assignedOperatorUserIds") or [])
+            process_op_ids = list(
+                proc_meta.get("assignedOperatorUserIds")
+                or result["assigned_operator_user_ids"]
+            )
             if not process_op_ids and request_row and request_row["assigned_operator_user_id"]:
                 process_op_ids = [int(request_row["assigned_operator_user_id"])]
-            elif not process_op_ids:
-                process_op_ids = list(result.get("assigned_operator_user_ids") or [])
             process_op_name = (
                 (request_row["assigned_operator_name"] if request_row else "")
                 or result.get("assigned_operators", "")
@@ -890,6 +906,9 @@ def get_request_group(group_id):
         process_statuses = {
             process["status"] for process in result["processes"]
         }
+        result["waiting_for_process_submissions"] = _waiting_for_process_submissions(
+            result["status"], process_statuses
+        )
         if result["pending_review_process_count"]:
             result["status"] = "PENDING_REVIEW"
         elif (
@@ -1732,6 +1751,13 @@ def execute_request_group_review(group_id, decision, note):
         )
         if not owner_can_access(owner_id):
             return forbidden_other_owner_response()
+        if group is not None and _waiting_for_process_submissions(
+            group["status"], {row["status"] for row in requests}
+        ):
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "Wait for the remaining processes to be submitted before reviewing this Request.",
+            }), 409
         allowed_group_statuses = {
             "PENDING_REQUEST",
             "PENDING_REVIEW",

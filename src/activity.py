@@ -417,6 +417,14 @@ def operator_assigned_to_request(connection, request_data, user_id):
     return str(request_data.get("assigned_operator_user_id") or "") == str(user_id)
 
 
+def operator_can_access_request_files(connection, request_data, user_id):
+    group_id = request_data.get("request_group_id")
+    return (
+        bool(group_id and operator_assigned_to_group(connection, group_id, user_id))
+        or operator_assigned_to_request(connection, request_data, user_id)
+    )
+
+
 def record_audit(
     connection,
     actor_user_id,
@@ -580,7 +588,7 @@ def create_overdue_review_reminders(
         (owner_user_id,),
     ).fetchall()
     sent = 0
-    overdue_groups = {}
+    pending_groups = {}
     for request_row in requests:
         try:
             submitted_at = datetime.fromisoformat(
@@ -590,12 +598,11 @@ def create_overdue_review_reminders(
             continue
         if submitted_at.tzinfo is None:
             submitted_at = submitted_at.astimezone(timezone.utc)
-        if submitted_at > cutoff:
-            continue
-
         if request_row["request_group_id"]:
             group_id = request_row["request_group_id"]
-            overdue_groups.setdefault(group_id, []).append(request_row)
+            pending_groups.setdefault(group_id, []).append((request_row, submitted_at))
+            continue
+        if submitted_at > cutoff:
             continue
 
         reminder_key = (
@@ -627,9 +634,17 @@ def create_overdue_review_reminders(
         )
         sent += 1
 
-    for group_id, group_requests in overdue_groups.items():
+    for group_id, group_requests in pending_groups.items():
+        if any(submitted_at > cutoff for _, submitted_at in group_requests):
+            continue
+        group_row = connection.execute(
+            "SELECT group_name, status FROM request_groups WHERE group_id = ?",
+            (group_id,),
+        ).fetchone()
+        if group_row is not None and group_row["status"] != "PENDING_REVIEW":
+            continue
         latest_history_id = max(
-            row["submission_history_id"] for row in group_requests
+            row["submission_history_id"] for row, _ in group_requests
         )
         reminder_key = (
             f"OWNER_REVIEW_OVERDUE:{group_id}:{latest_history_id}"
@@ -644,10 +659,6 @@ def create_overdue_review_reminders(
         )
         if cursor.rowcount == 0:
             continue
-        group_row = connection.execute(
-            "SELECT group_name FROM request_groups WHERE group_id = ?",
-            (group_id,),
-        ).fetchone()
         group_name = group_row["group_name"] if group_row else group_id
         notify_user(
             connection,
@@ -719,7 +730,8 @@ def create_process_due_date_reminders(
         rows = connection.execute(
             """
             SELECT r.request_id, r.process_name, r.due_date, r.status,
-                   r.request_group_id AS group_id, g.group_name
+                   r.request_group_id AS group_id, g.group_name,
+                   r.assigned_operator_user_id
             FROM requests AS r
             LEFT JOIN request_groups AS g ON g.group_id = r.request_group_id
             WHERE r.status IN ('PENDING_REQUEST', 'ASSIGNED', 'REJECTED')
@@ -756,6 +768,14 @@ def create_process_due_date_reminders(
 
     sent = 0
     for row in rows:
+        if (
+            role_code == "OPERATOR"
+            and has_group_operators
+            and not operator_assigned_to_request(
+                connection, {**dict(row), "request_group_id": row["group_id"]}, user_id
+            )
+        ):
+            continue
         due_date = str(row["due_date"] or "").strip()
         try:
             due_date_obj = datetime.strptime(due_date, "%Y-%m-%d").date()

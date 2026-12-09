@@ -5,6 +5,7 @@ from flask import Blueprint, Response, jsonify, request
 from flask_login import current_user
 
 from app.decorators import require_role
+from src.activity import operator_assigned_to_request
 from src.database import DATABASE_PATH, Database
 
 
@@ -94,7 +95,7 @@ _OWNER_ACTION_ITEMS_SQL = """
       ON g.group_id = r.request_group_id
     WHERE r.created_by_user_id = ?
       AND r.status = 'PENDING_REVIEW'
-      AND (g.status IS NULL OR g.status NOT IN ('APPROVED', 'CANCELLED'))
+      AND (g.status IS NULL OR g.status = 'PENDING_REVIEW')
     ORDER BY
         CASE WHEN r.due_date IS NULL OR r.due_date = '' THEN 1 ELSE 0 END,
         r.due_date,
@@ -110,6 +111,8 @@ _OWNER_ACTION_ITEMS_SQL = """
 
 _OPERATOR_ACTION_ITEMS_SQL = """
     SELECT r.request_id,
+           r.request_group_id,
+           r.assigned_operator_user_id,
            COALESCE(r.request_group_id, r.request_id) AS group_id,
            r.process_name,
            COALESCE(g.group_name, r.process_name) AS request_name,
@@ -120,8 +123,7 @@ _OPERATOR_ACTION_ITEMS_SQL = """
            r.priority,
            r.status,
            r.assigned_operator_name,
-           1 AS process_count,
-           COUNT(*) OVER() AS total_count
+           1 AS process_count
     FROM requests AS r
     LEFT JOIN request_groups AS g
       ON g.group_id = r.request_group_id
@@ -177,6 +179,17 @@ def _dashboard_action_items(connection, role, user_id):
         ).fetchall()
     elif role == "OPERATOR":
         rows = connection.execute(_OPERATOR_ACTION_ITEMS_SQL).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            if operator_assigned_to_request(connection, item, user_id):
+                item.pop("request_group_id")
+                item.pop("assigned_operator_user_id")
+                items.append(item)
+        total = len(items)
+        for item in items:
+            item["total_count"] = total
+        return {"items": items, "total": total}
     else:
         return {"items": [], "total": 0}
     return {

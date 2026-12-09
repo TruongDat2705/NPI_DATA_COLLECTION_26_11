@@ -495,15 +495,15 @@ class ProcessTemplateImageTests(unittest.TestCase):
                 finally:
                     img_res.close()
 
-                # Operator request-scoped preview checks assignment
+                # Operator request-scoped preview checks Request access
                 with client.session_transaction() as session:
                     session["_user_id"] = "2"
                     session["_fresh"] = True
                 with patch.object(admin_templates.request_engine, "get", return_value=request_data):
-                    with patch.object(admin_templates, "operator_assigned_to_request", return_value=False):
+                    with patch.object(admin_templates, "operator_can_access_request_files", return_value=False):
                         denied = client.get("/api/process-templates/PRODUCT/PROCESS/preview?requestId=REQ-OPT-A")
                         self.assertEqual(denied.status_code, 403)
-                    with patch.object(admin_templates, "operator_assigned_to_request", return_value=True):
+                    with patch.object(admin_templates, "operator_can_access_request_files", return_value=True):
                         allowed = client.get("/api/process-templates/PRODUCT/PROCESS/preview?requestId=REQ-OPT-A")
                         self.assertEqual(allowed.status_code, 200)
                         self.assertEqual(allowed.get_json()["rows"][0], ["LOT_ID", "KERF", "REMARKS", "CUSTOM_NUM"])

@@ -228,8 +228,9 @@ class DashboardWorkloadTests(unittest.TestCase):
         )
         self.assertEqual(
             {item["request_id"] for item in result["actionItems"]["items"]},
-            {"REQ-1", "REQ-2", "REQ-OTHER"},
+            {"REQ-1", "REQ-2"},
         )
+        self.assertEqual(result["actionItems"]["total"], 2)
 
     def test_partially_submitted_group_remains_in_operator_action_queue(self):
         with dashboard.database.connect() as connection:
@@ -263,6 +264,14 @@ class DashboardWorkloadTests(unittest.TestCase):
         owner_items = self.request_as(1, "/api/owner/dashboard").get_json()["actionItems"]["items"]
         operator_items = self.request_as(2, "/api/operator/dashboard").get_json()["actionItems"]["items"]
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
+        self.assertIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
+
+        with dashboard.database.connect() as connection:
+            connection.execute("UPDATE request_groups SET status='PENDING_REQUEST' WHERE group_id='GRP-PARTIAL'")
+            connection.commit()
+        owner_items = self.request_as(1, "/api/owner/dashboard").get_json()["actionItems"]["items"]
+        operator_items = self.request_as(2, "/api/operator/dashboard").get_json()["actionItems"]["items"]
+        self.assertNotIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
 
     def test_workload_excludes_finished_and_other_role_requests(self):

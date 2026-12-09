@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 import sqlite3
@@ -15,7 +16,7 @@ from app.routes import (
     requests as requests_route,
     submissions as submissions_route,
 )
-from src.activity import ensure_activity_schema
+from src.activity import create_process_due_date_reminders, ensure_activity_schema
 from src.request_engine import RequestEngine
 from src.submission_engine import SubmissionEngine
 
@@ -71,6 +72,8 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
                 (2, "owner1", "Owner One", "OWNER"),
                 (3, "owner2", "Owner Two", "OWNER"),
                 (4, "op1", "Operator One", "OPERATOR"),
+                (5, "op2", "Operator Two", "OPERATOR"),
+                (6, "op3", "Operator Three", "OPERATOR"),
             ):
                 conn.execute(
                     """
@@ -89,6 +92,8 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             "2": _Actor(2, "OWNER", "Owner One", "owner1"),
             "3": _Actor(3, "OWNER", "Owner Two", "owner2"),
             "4": _Actor(4, "OPERATOR", "Operator One", "op1"),
+            "5": _Actor(5, "OPERATOR", "Operator Two", "op2"),
+            "6": _Actor(6, "OPERATOR", "Operator Three", "op3"),
         }
         self.app = Flask(__name__)
         self.app.secret_key = "notes-test"
@@ -287,6 +292,88 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             ).status_code,
             409,
         )
+
+    def test_split_operators_submit_only_their_processes_before_group_review(self):
+        owner = self._client_as(2)
+        workbook_operator = self._client_as(4)
+        visual_operator = self._client_as(5)
+        created = owner.post("/api/request-groups", json={
+            "packageCode": "PKG-1",
+            "productCode": "PROD-1",
+            "build": "Qual",
+            "priority": "Medium",
+            "processes": [
+                {"processCode": "SAW", "processName": "Wafer Saw", "requiresExcel": True,
+                 "dueDate": "2026-12-01",
+                 "assignedOperatorUserIds": [4], "items": []},
+                {"processCode": "VISUAL", "processName": "Visual Inspection", "requiresExcel": False,
+                 "dueDate": "2026-12-05",
+                 "assignedOperatorUserIds": [5], "items": []},
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        group = created.get_json()
+        workbook_id, visual_id = group["requestIds"]
+        group_url = f"/api/request-groups/{group['groupId']}"
+        with self.db.connect() as conn:
+            for actor, process_name in [(4, "Wafer Saw"), (5, "Visual Inspection")]:
+                self.assertEqual(create_process_due_date_reminders(
+                    conn, actor, "OPERATOR", now=datetime(2026, 12, 9, tzinfo=timezone.utc)
+                ), 1)
+                notification = conn.execute(
+                    "SELECT message FROM notifications WHERE user_id=? AND notification_type='PROCESS_DUE_REMINDER'",
+                    (actor,),
+                ).fetchone()
+                self.assertIn(process_name, notification["message"])
+
+        def states():
+            return [p["status"] for p in owner.get(group_url).get_json()["processes"]]
+
+        visual = visual_operator.post(f"{group_url}/submit", json={
+            "expectedSubmissionIds": {},
+            "processNotes": {visual_id: "Inspection complete"},
+        })
+        self.assertEqual(visual.status_code, 200, visual.get_json())
+        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REVIEW"])
+        self.assertTrue(owner.get(group_url).get_json()["waiting_for_process_submissions"])
+        self.assertNotIn(group["groupId"], [
+            item["group_id"] for item in owner.get("/api/request-groups?status=PENDING_REVIEW").get_json()
+        ])
+        review = owner.post(f"{group_url}/review", json={"decision": "APPROVED"})
+        self.assertEqual(review.status_code, 409, review.get_json())
+        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REVIEW"])
+
+        upload = visual_operator.post(
+            f"/api/requests/{workbook_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "measurements.xlsx")},
+        )
+        self.assertEqual(upload.status_code, 201, upload.get_json())
+        uploaded_id = upload.get_json()["submissionId"]
+        self.assertEqual(upload.get_json()["activeSubmissions"][0]["uploaded_by"], "Operator Two")
+        self.assertFalse(upload.get_json()["canRemove"])
+        file_url = f"/api/submissions/{uploaded_id}"
+        self.assertEqual(visual_operator.get(f"{file_url}/preview").status_code, 200)
+        self.assertEqual(workbook_operator.get(f"{file_url}/preview").status_code, 200)
+        self.assertEqual(visual_operator.delete(file_url).status_code, 403)
+        outsider = self._client_as(6)
+        self.assertEqual(outsider.get(f"{file_url}/preview").status_code, 403)
+        self.assertEqual(outsider.post(
+            f"/api/requests/{workbook_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "other.xlsx")},
+        ).status_code, 403)
+        process = visual_operator.get(group_url).get_json()["processes"][0]
+        self.assertEqual(process["assigned_operators"], "Operator One")
+        self.assertEqual(process["submissions"][0]["uploaded_by"], "Operator Two")
+        workbook = workbook_operator.post(f"{group_url}/submit", json={
+            "expectedSubmissionIds": {workbook_id: [uploaded_id]},
+        })
+        self.assertEqual(workbook.status_code, 200, workbook.get_json())
+        self.assertEqual(states(), ["PENDING_REVIEW", "PENDING_REVIEW"])
+        self.assertEqual(owner.get(f"{file_url}/preview").status_code, 200)
+        self.assertFalse(owner.get(group_url).get_json()["waiting_for_process_submissions"])
+        review = owner.post(f"{group_url}/review", json={"decision": "APPROVED"})
+        self.assertEqual(review.status_code, 200, review.get_json())
+        self.assertEqual(states(), ["APPROVED", "APPROVED"])
 
     def test_standalone_request_operator_submit_note(self):
         operator = self._client_as(4)

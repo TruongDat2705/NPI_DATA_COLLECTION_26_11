@@ -34,7 +34,7 @@ def _active_database():
 def _active_request_engine():
     return request_engine if request_engine is not _INITIAL_REQUEST_ENGINE else request_routes.request_engine
 from app.security import get_csrf_token, sanitize_download_name
-from src.activity import operator_assigned_to_request
+from src.activity import operator_can_access_request_files
 from src.chipping_form_parser import (
     get_fixed_template_profile,
     list_fixed_template_profiles,
@@ -81,7 +81,7 @@ def _validated_request_for_template(product_code, process_code, request_id):
                 return None, forbidden_other_owner_response()
     if current_user.approved_role == "OPERATOR":
         with _active_database().connect() as connection:
-            authorized = operator_assigned_to_request(
+            authorized = operator_can_access_request_files(
                 connection,
                 request_data,
                 current_user.user_id,

@@ -172,10 +172,16 @@ class PerProcessOperatorPriorityDashboardTests(unittest.TestCase):
         self.assertEqual(len(low_items), 1)
         self.assertEqual(low_items[0]["processName"], "AOI Post Saw")
         self.assertEqual(low_items[0]["requestName"], "Lot Alpha")
-        self.assertEqual(op_dash["actionItems"]["total"], 2)
+        self.assertEqual(op_dash["actionItems"], {"total": 0, "items": []})
+        assigned_items = op1.get("/api/operator/dashboard").get_json()["actionItems"]
+        self.assertEqual(assigned_items["total"], 1)
         self.assertEqual(
-            {(i["process_name"], i["request_name"]) for i in op_dash["actionItems"]["items"]},
-            {("Wafer Saw", "Lot Alpha"), ("AOI Post Saw", "Lot Alpha")},
+            [(i["process_name"], i["request_name"]) for i in assigned_items["items"]],
+            [("Wafer Saw", "Lot Alpha")],
+        )
+        self.assertEqual(
+            [process["request_id"] for process in op1.get(f"/api/request-groups/{group_id}").get_json()["processes"]],
+            [saw_id, aoi_id],
         )
 
         # RBAC/IDOR checks on per-process Priority & Operators routes
@@ -208,6 +214,9 @@ class PerProcessOperatorPriorityDashboardTests(unittest.TestCase):
         self.assertEqual(after["processes"][1]["priority"], "Medium")
         self.assertEqual(after["processes"][1]["assigned_operators"], "Operator One, Operator Three")
         self.assertEqual(after["processes"][1]["assigned_operator_user_ids"], [4, 6])
+        secondary_items = op3.get("/api/operator/dashboard").get_json()["actionItems"]
+        self.assertEqual(secondary_items["total"], 1)
+        self.assertEqual(secondary_items["items"][0]["request_id"], aoi_id)
 
         # Cannot modify APPROVED process
         with self.db.connect() as conn:

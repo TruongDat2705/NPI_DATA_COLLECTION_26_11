@@ -32,7 +32,8 @@ class NotificationReminderTests(unittest.TestCase):
             );
             CREATE TABLE request_groups (
                 group_id TEXT PRIMARY KEY,
-                group_name TEXT
+                group_name TEXT,
+                status TEXT
             );
             CREATE TABLE notification_reminders (
                 reminder_key TEXT PRIMARY KEY,
@@ -57,7 +58,7 @@ class NotificationReminderTests(unittest.TestCase):
                 ('REQ-OTHER-OWNER', 2, NULL, 'Testing', 'PENDING_REVIEW'),
                 ('REQ-PROCESS-1', 1, 'REQ-GROUP-1', 'Assembly', 'PENDING_REVIEW'),
                 ('REQ-PROCESS-2', 1, 'REQ-GROUP-1', 'Testing', 'PENDING_REVIEW');
-            INSERT INTO request_groups VALUES ('REQ-GROUP-1', 'Combined request');
+            INSERT INTO request_groups VALUES ('REQ-GROUP-1', 'Combined request', 'PENDING_REVIEW');
             """
         )
         self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
@@ -168,6 +169,30 @@ class NotificationReminderTests(unittest.TestCase):
                 now=self.now + timedelta(hours=1),
             ),
             0,
+        )
+
+    def test_group_review_reminder_waits_for_the_latest_process_submission(self):
+        self.connection.execute("UPDATE requests SET status='APPROVED' WHERE request_id='REQ-RECENT'")
+        self.connection.execute(
+            "UPDATE request_groups SET status='PENDING_REQUEST' WHERE group_id='REQ-GROUP-1'"
+        )
+        self.connection.execute(
+            "INSERT INTO history (request_id, new_status, changed_at) VALUES (?, 'PENDING_REVIEW', ?)",
+            ("REQ-PROCESS-1", (self.now - timedelta(hours=25)).isoformat()),
+        )
+        self.assertEqual(create_overdue_review_reminders(self.connection, 1, now=self.now), 1)
+
+        self.connection.execute(
+            "UPDATE request_groups SET status='PENDING_REVIEW' WHERE group_id='REQ-GROUP-1'"
+        )
+        self.connection.execute(
+            "INSERT INTO history (request_id, new_status, changed_at) VALUES (?, 'PENDING_REVIEW', ?)",
+            ("REQ-PROCESS-2", self.now.isoformat()),
+        )
+        self.assertEqual(create_overdue_review_reminders(self.connection, 1, now=self.now), 0)
+        self.assertEqual(
+            create_overdue_review_reminders(self.connection, 1, now=self.now + timedelta(hours=25)),
+            1,
         )
 
     def test_get_notifications_throttles_maintenance_writes(self):
