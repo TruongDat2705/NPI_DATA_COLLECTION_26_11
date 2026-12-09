@@ -290,7 +290,7 @@ function createDomStubs(initialElements = {}) {
   await context.completeRequestWithoutExcel("REQ-FIRST", "REQ-FIRST");
   assert.equal(fetchCalls.length, callsBeforeComplete, "cancelled confirm blocks completeWithoutExcel");
 
-  // 4. Overdue filter, overdue day badges, and Owner due-date / cancel controls
+  // 4. Overdue filter, overdue day badges, and due-date validation
   let overdueChangeListener;
   const overdueCheckbox = {
     checked: false,
@@ -300,11 +300,9 @@ function createDomStubs(initialElements = {}) {
   };
   const ownerDueDateInput = {value: "", focus() { this.focused = true; }};
   const ownerDueDateNote = {value: ""};
-  const ownerCancelNote = {value: "", focus() { this.focused = true; }};
   elements.requestHistoryOverdueOnly = overdueCheckbox;
   elements.ownerDueDateInput = ownerDueDateInput;
   elements.ownerDueDateNote = ownerDueDateNote;
-  elements.ownerCancelNote = ownerCancelNote;
   groups.push({
     group_id: "REQ-OVERDUE",
     group_name: "Very Old Lot",
@@ -318,28 +316,23 @@ function createDomStubs(initialElements = {}) {
   });
   groups.push({group_id: "REQ-NODATE", group_name: "Unscheduled", status: "PENDING_REQUEST", processes: []});
   groupDetail.due_date = "2020-01-01";
+  groupDetail.processes[0].due_date = "2020-01-01";
   await context.listRequestGroups();
   assert.match(workHtml, /id="requestHistoryOverdueOnly"/);
   assert.match(resultsHtml, /Overdue \d+d/);
   await context.openRequestGroup("REQ-FIRST", "requestHistoryDetail");
   assert.match(detailHtml, /Overdue \d+d/);
-  assert.match(detailHtml, /Manage Request (Priority \/ )?Schedule \/ Status/);
+  assert.doesNotMatch(detailHtml, /Next Due Date|<div>Priority: <b>/);
+  assert.doesNotMatch(detailHtml, /Manage Request Priority \/ Schedule \/ Status/);
+  assert.match(detailHtml, /Cancellation Reason/);
+  assert.match(detailHtml, />Cancel Request<\/button>/);
+  assert.equal(context.ownerRequestCancelForm({status: "APPROVED"}), "");
 
   overdueCheckbox.checked = true;
   overdueChangeListener();
   assert.match(resultsHtml, /REQ-OVERDUE/);
   assert.match(resultsHtml, /REQ-FIRST/, "refreshed due date is reflected in the queue");
   assert.doesNotMatch(resultsHtml, /REQ-NODATE/);
-
-  // Closed request hides manage actions; non-owner hides manage actions
-  assert.equal(context.ownerRequestManageActions({
-    group_id: "REQ-DONE",
-    status: "APPROVED",
-    processes: [{status: "APPROVED"}],
-  }), "");
-  context.role = "operator";
-  assert.equal(context.ownerRequestManageActions(groupDetail), "");
-  context.role = "owner";
 
   // Due-date update validation, confirmation, and POST
   const callsBeforeDue = fetchCalls.length;
@@ -356,26 +349,6 @@ function createDomStubs(initialElements = {}) {
   assert.deepEqual(
     JSON.parse(fetchCalls[callsBeforeDue].options.body),
     {dueDate: "2027-02-01", note: "Rescheduled"}
-  );
-
-  // Cancel validation, confirmation, and POST
-  const callsBeforeCancel = fetchCalls.length;
-  ownerCancelNote.value = "";
-  await context.cancelRequestGroup("REQ-FIRST");
-  assert.equal(ownerCancelNote.focused, true);
-  assert.equal(fetchCalls.length, callsBeforeCancel);
-
-  ownerCancelNote.value = "Obsolete build";
-  confirmResult = false;
-  await context.cancelRequestGroup("REQ-FIRST");
-  assert.equal(fetchCalls.length, callsBeforeCancel);
-
-  confirmResult = true;
-  await context.cancelRequestGroup("REQ-FIRST");
-  assert.equal(fetchCalls[callsBeforeCancel].url, "/api/request-groups/REQ-FIRST/cancel");
-  assert.deepEqual(
-    JSON.parse(fetchCalls[callsBeforeCancel].options.body),
-    {note: "Obsolete build"}
   );
 
   // Dashboard overdue day count

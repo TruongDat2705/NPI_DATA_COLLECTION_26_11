@@ -1105,9 +1105,6 @@ async function listRequestGroups(
     work.innerHTML = `
       <div class="request-history-layout" id="requestHistoryLayout">
         <section class="request-history-browser" aria-label="Request history">
-          <div class="workspace-section-heading"><div><h2>Requests</h2><p class="muted">Search, open and update collection work.</p></div>
-            <button type="button" onclick="listRequestGroups(${J(status)}, findRequestListButton(${J(status)}), false, requestHistorySelectedId, true)">Refresh</button></div>
-          <div id="requestHistoryStats">${workspaceSummary(groups, savedFilters.quick, "filterRequestHistoryQuick", true)}</div>
           <div class="request-history-filters">
         <label>
           Search request
@@ -1135,7 +1132,7 @@ async function listRequestGroups(
           <input id="requestHistoryDueTo" type="date"
             value="${E(savedFilters.dueTo || "")}">
         </label>
-        <label>
+        ${role !== "operator" ? `<label>
           Assigned Operator
           <input id="requestHistoryOperator" type="search"
             list="requestHistoryOperatorOptions"
@@ -1144,7 +1141,7 @@ async function listRequestGroups(
           <datalist id="requestHistoryOperatorOptions">
             ${operatorOptions.map(name => `<option value="${E(name)}"></option>`).join("")}
           </datalist>
-        </label>
+        </label>` : ""}
         <label class="request-history-overdue-filter">
           <input id="requestHistoryOverdueOnly" type="checkbox"${savedFilters.overdueOnly ? " checked" : ""}>
           Overdue only
@@ -1155,13 +1152,16 @@ async function listRequestGroups(
             `<option value="${value}"${savedFilters.status === value ? " selected" : ""}>${E(workflowStatusLabel(value))}</option>`).join("")}
         </select></label>
         <label>Sort<select id="requestHistorySort">
-          ${[["due", "Due date · earliest"], ["priority", "Priority · highest"], ["name", "Request name"]].map(([value, label]) =>
+          ${[["due", "Due date · earliest"], ["due-latest", "Due date · latest"], ["priority", "Priority · highest"], ["priority-lowest", "Priority · lowest"], ["name", "Request name"]].map(([value, label]) =>
             `<option value="${value}"${savedFilters.sort === value ? " selected" : ""}>${label}</option>`).join("")}
         </select></label>
           </div>
           <div class="request-history-list-heading">
             <p id="requestHistorySummary" aria-live="polite"></p>
-            <button id="requestHistoryClear" type="button">Clear filters</button>
+            <div class="actions">
+              <button type="button" onclick="listRequestGroups(${J(status)}, findRequestListButton(${J(status)}), false, requestHistorySelectedId, true)">Refresh</button>
+              <button id="requestHistoryClear" type="button">Clear filters</button>
+            </div>
           </div>
           <div id="requestHistoryResults"></div>
         </section>
@@ -1197,12 +1197,12 @@ async function listRequestGroups(
       ] = filterInputs;
       const normalizedSearch = searchInput.value.trim().toLowerCase();
       const normalizedProduct = productInput.value.trim().toLowerCase();
-      const normalizedOperator = operatorInput.value.trim().toLowerCase();
+      const operator = operatorInput?.value || "";
       const dueFrom = dueFromInput.value;
       const dueTo = dueToInput.value;
       const overdueOnly = Boolean(overdueOnlyInput?.checked);
       const filteredGroups = filterWorkspaceRequests(groups, {
-        search: normalizedSearch, product: normalizedProduct, operator: normalizedOperator,
+        search: normalizedSearch, product: normalizedProduct, operator,
         dueFrom, dueTo, overdueOnly, status: statusInput.value, sort: sortInput.value, quick: quickFilter,
       });
       requestHistoryFilters[status || ""] = Object.fromEntries([
@@ -1210,7 +1210,7 @@ async function listRequestGroups(
         ["product", productInput.value],
         ["dueFrom", dueFrom],
         ["dueTo", dueTo],
-        ["operator", operatorInput.value],
+        ["operator", operator],
         ["overdueOnly", overdueOnly],
         ["status", statusInput.value], ["sort", sortInput.value], ["quick", quickFilter],
       ]);
@@ -1218,11 +1218,6 @@ async function listRequestGroups(
       results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role);
       const table = work.querySelector(".request-history-table-wrap");
       if (table && position) { table.scrollTop = position.top; table.scrollLeft = position.left; }
-    };
-    workspaceQuickFilterHandler = filter => {
-      quickFilter = quickFilter === filter ? "" : filter;
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick", true);
-      renderGroups();
     };
     workspaceReplaceRequest = group => {
       if (listRequest !== workspaceListSequence || !work.isConnected) return;
@@ -1243,7 +1238,6 @@ async function listRequestGroups(
           return false;
         });
       }
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, quickFilter, "filterRequestHistoryQuick", true);
       renderGroups();
       if (scroll) {
         const table = work.querySelector(".request-history-table-wrap");
@@ -1251,17 +1245,17 @@ async function listRequestGroups(
       }
     };
     initializeRequestDrawer(document.getElementById("requestDrawer"));
-    filterInputs.forEach(input => input.addEventListener("input", renderGroups));
+    const visibleFilterInputs = filterInputs.filter(Boolean);
+    visibleFilterInputs.forEach(input => input.addEventListener("input", renderGroups));
     statusInput.addEventListener("change", renderGroups);
     sortInput.addEventListener("change", renderGroups);
     overdueOnlyInput?.addEventListener("change", renderGroups);
     clearButton.addEventListener("click", () => {
-      filterInputs.forEach(input => { input.value = ""; });
+      visibleFilterInputs.forEach(input => { input.value = ""; });
       if (overdueOnlyInput) overdueOnlyInput.checked = false;
       statusInput.value = "";
       sortInput.value = "due";
       quickFilter = "";
-      document.getElementById("requestHistoryStats").innerHTML = workspaceSummary(groups, "", "filterRequestHistoryQuick", true);
       renderGroups();
       filterInputs[0].focus();
     });
@@ -1304,24 +1298,22 @@ async function openRequestGroup(groupId, targetId = null) {
         && process.requires_excel !== 0,
     }));
     const isCombinedRequest = !group.is_single_request;
+    const openProcesses = group.processes.filter(process =>
+      ["PENDING_REQUEST", "REJECTED"].includes(process.status)
+    );
+    const assignedOpenProcesses = openProcesses.filter(isAssignedOperatorForProcess);
+    const hasOtherOperatorProcesses = assignedOpenProcesses.length < openProcesses.length;
+    const canContributeRequestFiles = role === "operator" && isCombinedRequest
+      && Array.isArray(group.assigned_operator_user_ids)
+      && group.assigned_operator_user_ids.map(Number).includes(Number(currentUser?.userId));
     currentCombinedGroupId = isCombinedRequest ? group.group_id : null;
     currentCombinedSubmissionIds = {};
-    currentCombinedRequestIds = group.processes
-      .filter(process => process.requires_excel
-        && ["PENDING_REQUEST", "REJECTED"].includes(process.status))
-      .map(process => process.request_id);
+    const assignedExcelProcesses = assignedOpenProcesses.filter(process => process.requires_excel);
+    currentCombinedRequestIds = assignedExcelProcesses.map(process => process.request_id);
     group.processes.forEach(process => {
-      if (
-        role !== "admin"
-        && process.submission_id
-        && (
-          process.submission_status === "UPLOADED"
-          || (
-            process.submission_status === "SUBMITTED"
-            && !["PENDING_REQUEST", "REJECTED"].includes(process.status)
-          )
-        )
-      ) {
+      if (process.requires_excel && process.submission_id
+        && (process.submission_status === "UPLOADED"
+          || (process.submission_status === "SUBMITTED" && !openProcesses.includes(process)))) {
         currentCombinedSubmissionIds[process.request_id] =
           process.submission_id;
       }
@@ -1335,15 +1327,16 @@ async function openRequestGroup(groupId, targetId = null) {
         );
       });
     }
-    const detailOverdueDays = requestOverdueDays(group.due_date, group.status);
     const productDisplay = group.product_name && group.product_code && group.product_name !== group.product_code
       ? `${group.product_name} (${group.product_code})`
       : (group.product_name || group.product_code || "-");
     work.innerHTML = `
       ${splitView ? "" : `<button type="button" onclick="listRequestGroups(${J(navigationState.listStatus)})">Back</button>`}
       <h3>${E(group.group_id)} — ${E(group.group_name)}</h3>
-      <div class="workflow-next-step">
-        <b>Request status:</b> ${E(workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
+      <div class="workflow-next-step" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">
+        <b>Request status:</b> ${E(group.waiting_for_process_submissions
+          ? "Waiting for remaining processes"
+          : workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
         ${isCombinedRequest
           ? ""
           : `<br>${E(workflowNextStep(group.status, role, group.processes[0]?.requires_excel))}`}
@@ -1358,7 +1351,6 @@ async function openRequestGroup(groupId, targetId = null) {
         <div>Product: <b>${E(productDisplay)}</b></div>
         <div>Operators: <b>${E(group.assigned_operators || group.assigned_operator_name || "-")}</b></div>
         <div>Build: <b>${E(group.build || "-")}</b></div>
-        <div>Priority: <b>${E(group.priority || "-")}</b></div>
         <div>Lot ID: <b>${E(group.lot_id || "-")}</b></div>
         <div>Quantity: <b>${E(group.quantity || "-")}</b></div>
         ${group.laserscribe ? `<div>Laserscribe: <b>${E(group.laserscribe)}</b></div>` : ""}
@@ -1368,7 +1360,6 @@ async function openRequestGroup(groupId, targetId = null) {
             const fieldLabel = group.extra_field_labels?.[code] || code.replace(/_/g, " ");
             return `<div>${E(fieldLabel)}: <b>${E(val)}</b></div>`;
           }).join("")}
-        <div>Next Due Date: <b>${E(group.due_date || "-")}</b> ${detailOverdueDays > 0 ? `<span class="tag dashboard-overdue">Overdue ${detailOverdueDays}d</span>` : ""}</div>
       </div>
       ${group.note?.trim()
         ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${E(group.note.trim())}</div></section>`
@@ -1405,14 +1396,21 @@ async function openRequestGroup(groupId, targetId = null) {
       ${group.processes.map(process => {
         const procOverdueDays = requestOverdueDays(process.due_date, process.status);
         const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
+        const canOperatorAccessFiles = canOperatorActOnProcess || canContributeRequestFiles;
         return `
         <details class="panel request-process-panel" open>
           <summary class="request-process-summary">
-            <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
+            <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag" data-workflow-status="${E(process.status)}">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag" data-priority="${E(process.priority)}">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
           </summary>
           <div class="request-process-body">
           <div class="workflow-next-step">
-            <b>Next step:</b> ${E(workflowNextStep(process.status, role, process.requires_excel))}
+            <b>Next step:</b> ${E(
+              role === "operator" && !canOperatorActOnProcess && openProcesses.includes(process)
+                ? canOperatorAccessFiles && process.requires_excel
+                  ? "You can upload files for this process. The assigned Operator sends it for review."
+                  : "Waiting for the Operator assigned to this process."
+                : workflowNextStep(process.status, role, process.requires_excel)
+            )}
           </div>
           ${process.process_note?.trim()
             ? `<div class="process-note-box"><b>Process Note:</b> ${E(process.process_note.trim())}</div>`
@@ -1463,7 +1461,8 @@ async function openRequestGroup(groupId, targetId = null) {
             : '<div class="submission-trace">Excel file not required for this process.</div>'}
           ${
             process.requires_excel
-            && (role === "operator" || role === "admin" || process.submission_status === "SUBMITTED")
+            && (canOperatorAccessFiles || role === "admin"
+              || (role === "owner" && process.submission_status === "SUBMITTED"))
               ? `
                 <div id="${submissionActionsId(process.request_id)}" class="actions">
                   ${(process.submission_id || (Array.isArray(process.submissions) && process.submissions.length))
@@ -1485,6 +1484,7 @@ async function openRequestGroup(groupId, targetId = null) {
             process.requires_excel
             && group.product_code
             && process.process_code
+            && (role !== "operator" || canOperatorAccessFiles)
             && typeof processTemplateDownloadArea === "function"
               ? processTemplateDownloadArea(
                   process.request_id,
@@ -1506,7 +1506,7 @@ async function openRequestGroup(groupId, targetId = null) {
               : ""
           }
           ${
-            canOperatorActOnProcess
+            canOperatorAccessFiles
             && process.requires_excel
             && (
               process.status === "REJECTED"
@@ -1516,7 +1516,7 @@ async function openRequestGroup(groupId, targetId = null) {
                   process.request_id,
                   `group-${process.request_id}`,
                   isCombinedRequest,
-                  Boolean(process.submission_id),
+                  canOperatorActOnProcess && Boolean(process.submission_id),
                   process.submission_status === "UPLOADED"
                     ? process.submission_id
                     : ""
@@ -1544,17 +1544,15 @@ async function openRequestGroup(groupId, targetId = null) {
       }).join("")}
       ${ownerRequestReviewActions(group)}
       ${ownerGroupNoteForm(group)}
-      ${ownerRequestManageActions(group)}
+      ${ownerRequestCancelForm(group)}
       ${groupTimelineSection(group.timeline)}
       ${
         role === "operator"
         && currentCombinedGroupId
-        && group.processes.some(process =>
-          isAssignedOperatorForProcess(process)
-          && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
-        )
+        && assignedOpenProcesses.length
           ? `<section id="combined-submit-panel" class="panel">
                <h3>Submit Request</h3>
+               ${hasOtherOperatorProcesses ? '<p class="muted">This sends your assigned processes. The Owner can review the Request once all Operators have submitted.</p>' : ""}
                <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)}${splitView ? `, ${J(targetId)}` : ""})">
                  Submit Request
                </button>
@@ -1823,12 +1821,9 @@ function renderProcessOperatorsEditor(groupId, process) {
 
 function isAssignedOperatorForProcess(process) {
   if (role !== "operator") return false;
-  const userId = typeof currentUser !== "undefined" ? Number(currentUser?.user_id || 0) : 0;
-  const assigned = Array.isArray(process?.assigned_operator_user_ids)
-    ? process.assigned_operator_user_ids.map(Number).filter(Number.isInteger)
-    : [];
-  if (!userId || !assigned.length) return true;
-  return assigned.includes(userId);
+  if (!Array.isArray(process.assigned_operator_user_ids)) return true;
+  const userId = Number(currentUser?.userId);
+  return process.assigned_operator_user_ids.map(Number).includes(userId);
 }
 
 async function loadProcessOperatorsEditors(group) {
@@ -2191,28 +2186,6 @@ async function updateProcessExcelRequired(groupId, requestId, targetId = "work")
   }
 }
 
-function ownerRequestManageActions(group) {
-  if (role !== "owner") return "";
-  const processes = group.processes || [];
-  const hasOpenWork = processes.length
-    ? processes.some(process => !["APPROVED", "CANCELLED"].includes(process.status))
-    : !["APPROVED", "CANCELLED"].includes(group.status);
-  if (!hasOpenWork) return "";
-  return `
-    <section class="panel">
-      <h3>Manage Request Priority / Schedule / Status</h3>
-      <label class="request-note-label" for="ownerCancelNote">
-        Cancellation Reason
-        <input id="ownerCancelNote" type="text" maxlength="1000"
-          placeholder="Required when cancelling this request">
-      </label>
-      <div class="actions">
-        <button type="button" onclick="cancelRequestGroup(${J(group.group_id)})">Cancel Request</button>
-      </div>
-    </section>
-  `;
-}
-
 let currentGroupOperatorIds = [];
 
 async function loadGroupOperatorEditor(group) {
@@ -2350,27 +2323,44 @@ async function updateRequestGroupDueDate(groupId) {
   }
 }
 
+function ownerRequestCancelForm(group) {
+  if (role !== "owner") return "";
+  const processes = group.processes || [];
+  const hasOpenWork = processes.length
+    ? processes.some(process => !["APPROVED", "CANCELLED"].includes(process.status))
+    : !["APPROVED", "CANCELLED"].includes(group.status);
+  if (!hasOpenWork) return "";
+  return `
+    <section class="panel">
+      <h3>Cancel Request</h3>
+      <label class="request-note-label" for="ownerCancelNote">
+        Cancellation Reason
+        <input id="ownerCancelNote" type="text" maxlength="1000"
+          placeholder="Required when cancelling this request">
+      </label>
+      <div class="actions">
+        <button type="button" class="danger" onclick="cancelRequestGroup(${J(group.group_id)})">Cancel Request</button>
+      </div>
+    </section>
+  `;
+}
+
 async function cancelRequestGroup(groupId) {
   if (role !== "owner") return;
   const noteInput = document.getElementById("ownerCancelNote");
-  const note = noteInput?.value?.trim() || "";
+  const note = noteInput?.value.trim() || "";
   if (!note) {
     alert("A cancellation reason is required.");
     noteInput?.focus();
     return;
   }
-  if (!confirmWorkflowAction(`Cancel request ${groupId}? This marks open work as Cancelled.`)) {
-    return;
-  }
+  if (!confirmWorkflowAction(`Cancel request ${groupId}? This marks open work as Cancelled.`)) return;
   try {
-    await fetchJson(
-      `/api/request-groups/${encodeURIComponent(groupId)}/cancel`,
-      {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({note}),
-      }
-    );
+    await fetchJson(`/api/request-groups/${encodeURIComponent(groupId)}/cancel`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({note}),
+    });
     alert("Request cancelled.");
     await refreshRequestAfterManage(groupId);
   } catch (error) {
@@ -2446,6 +2436,9 @@ async function addOwnerGroupNote(groupId) {
 
 function ownerRequestReviewActions(group) {
   const processes = group.processes || [];
+  if (role === "owner" && group.waiting_for_process_submissions) {
+    return '<section class="panel"><h3>Review Request</h3><p>Waiting for the remaining processes to be submitted.</p></section>';
+  }
   const pendingReviewProcesses = processes.filter(
     process => process.status === "PENDING_REVIEW"
   );
@@ -2475,8 +2468,8 @@ function ownerRequestReviewActions(group) {
           placeholder="Required when rejecting a request"></textarea>
       </label>
       <div class="actions">
-        <button type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'REJECTED')">Reject</button>
-        <button class="primary" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'APPROVED')">Approve</button>
+        <button class="workflow-reject" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'REJECTED')">Reject</button>
+        <button class="primary workflow-approve" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'APPROVED')">Approve</button>
       </div>
     </section>
   `;
@@ -2565,8 +2558,8 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
   );
   const confirmMessage = currentCombinedRequestIds.length > 0
     && readyCount < currentCombinedRequestIds.length
-    ? `Submit entire Request ${groupId}? ${readyCount} of ${currentCombinedRequestIds.length} Excel-required process(es) have files uploaded; all remaining processes will also be sent for Owner review.`
-    : `Submit Request ${groupId} for Owner review?`;
+    ? `Submit your assigned processes for ${groupId}? ${readyCount} of ${currentCombinedRequestIds.length} Excel-required processes have files. The other processes in this submission will be sent without files.`
+    : `Submit your assigned processes for ${groupId}?`;
   if (!confirmWorkflowAction(confirmMessage)) {
     return;
   }
@@ -2584,7 +2577,7 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
     ? {expectedSubmissionIds, processNotes}
     : {expectedSubmissionIds};
   try {
-    await fetchJson(
+    const result = await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
       {
         method: "POST",
@@ -2592,10 +2585,17 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
         body: JSON.stringify(submitPayload),
       }
     );
-    alert("Request submitted for review.");
+    const remaining = Number(result?.remainingProcessCount) || 0;
+    alert(remaining
+      ? "Your processes were submitted. The Request is waiting for the other Operators."
+      : "Request submitted for review.");
     currentCombinedSubmissionIds = {};
     if (typeof refreshWorkflowTabCounts === "function") {
       refreshWorkflowTabCounts();
+    }
+    if (remaining) {
+      await openRequestGroup(groupId, targetId);
+      return;
     }
     await listRequestGroups(
       "PENDING_REVIEW",

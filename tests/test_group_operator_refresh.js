@@ -143,6 +143,20 @@ vm.runInContext(
   assert.equal(fetchCalls[1].url, "/api/request-groups/GRP-1");
   assert.match(drawerHtml, /REQ-1|Refresh/);
 
+  context.currentUser = {userId: 2};
+  group.assigned_operator_user_ids = [1, 2];
+  group.processes[0].assigned_operator_user_ids = [1];
+  group.processes[1].assigned_operator_user_ids = [2];
+  await context.openRequestGroup("GRP-1", "requestHistoryDetail");
+  assert.match(drawerHtml, /Replace and Preview/);
+  assert.match(drawerHtml, /You can upload files for this process/);
+  assert.deepEqual(context.currentCombinedRequestIds, []);
+  assert.equal(submitButton.disabled, false);
+  context.currentUser = {userId: 3};
+  await context.openRequestGroup("GRP-1", "requestHistoryDetail");
+  assert.doesNotMatch(drawerHtml, /Replace and Preview/);
+  assert.doesNotMatch(drawerHtml, /<h3>Submit Request<\/h3>/);
+
   console.log("Operators can refresh shared uploads without duplicating process files.");
 })().catch(error => {
   console.error(error);

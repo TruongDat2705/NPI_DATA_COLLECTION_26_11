@@ -137,7 +137,7 @@ function dashboardActionQueue(actionQueue) {
     <section class="card dashboard-action-queue">
       <div class="dashboard-section-heading">
         <h3>Needs your attention</h3>
-        <span>${totalCount} request(s)</span>
+        <span>${totalCount} ${role === "operator" ? (totalCount === 1 ? "process" : "processes") : "request(s)"}</span>
       </div>
       <div class="dashboard-action-items">
         ${rows.slice(0, 6).map(item => {
@@ -151,7 +151,7 @@ function dashboardActionQueue(actionQueue) {
                 <small>${item.process_name && item.request_name && item.request_name !== item.process_name ? `Request: ${E(item.request_name)} · ` : ""}${E(item.group_id)} · ${E(item.product_name || item.product_code)} · Lot ${E(item.lot_id || "-")}${item.assigned_operator_name ? ` · ${E(item.assigned_operator_name)}` : ""}</small>
               </span>
               <span class="dashboard-action-item-meta">
-                <span class="tag ${overdue ? "dashboard-overdue" : ""}">${Number(item.process_count) > 1 ? `${Number(item.process_count)} processes need action` : E(workflowStatusLabel(item.status))}</span>
+                <span class="tag ${overdue ? "dashboard-overdue" : ""}" data-workflow-status="${E(item.status)}">${Number(item.process_count) > 1 ? `${Number(item.process_count)} processes need action` : E(workflowStatusLabel(item.status))}</span>
                 <small>${overdue ? `Overdue · ${E(item.due_date)} (${overdueDays}d)` : `Due: ${E(item.due_date || "No due date")}`}</small>
               </span>
             </button>

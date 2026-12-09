@@ -65,6 +65,7 @@ async function uploadExcel(
           ? result.uploaded.map(item => ({
               submission_id: item.submissionId,
               original_name: item.fileName,
+              uploaded_by: item.uploadedBy,
               version: item.version,
               status: "UPLOADED",
               matched_template: item.matchedTemplate || null,
@@ -72,6 +73,7 @@ async function uploadExcel(
           : [{
               submission_id: result.submissionId,
               original_name: uploadedName,
+              uploaded_by: result.uploadedBy,
               version: result.version,
               status: "UPLOADED",
               matched_template: result.matchedTemplate || null,
@@ -81,7 +83,7 @@ async function uploadExcel(
       requestId,
       resultId,
       isCombined,
-      true,
+      result.canRemove !== false,
     );
     if (actions) {
       actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId, uploadedName);
@@ -176,7 +178,7 @@ function submissionFileListMarkup(
 ) {
   const items = Array.isArray(submissions) ? submissions : [];
   if (!items.length) return "";
-  if (items.length === 1 && !canRemove && !items[0]?.matched_template) {
+  if (items.length === 1 && !canRemove && !items[0]?.matched_template && !items[0]?.uploaded_by) {
     return submissionActionButtons(
       items[0].submission_id || items[0].submissionId,
       items[0].original_name || items[0].fileName || "",
@@ -195,7 +197,7 @@ function submissionFileListMarkup(
               <b>${E(fname)}</b>
               ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
               ${matchBadge}
-              ${item.uploaded_by ? `<span class="muted">${E(item.uploaded_by)}</span>` : ""}
+              ${item.uploaded_by ? `<span class="muted">Uploaded by ${E(item.uploaded_by)}</span>` : ""}
             </div>
             <div class="submission-file-actions">
               ${submissionActionButtons(sid, fname)}

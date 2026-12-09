@@ -24,6 +24,9 @@ const groups = [
 const ids = filtered => Array.from(filtered, row => row.group_id);
 test("KPI counts distinguish terminal, overdue and process-level review states", () => {
   assert.equal(JSON.stringify(context.workspaceCounts(groups)), JSON.stringify({active: 2, review: 1, overdue: 1, approved: 1}));
+  const partial = {...groups[1], waiting_for_process_submissions: true};
+  assert.equal(context.workspaceCounts([partial]).review, 0);
+  assert.match(context.workspaceRequestTable([partial], "", "owner"), /Waiting for remaining processes/);
 });
 test("search includes lot, operator, product and child ID without losing combined filters", () => {
   for (const [search, expected] of [["lot-9", "A"], ["alex", "B"], ["p2", "B"], ["child", "B"], ["assembly", "B"]]) {
@@ -37,10 +40,24 @@ test("sort and KPI filters preserve deterministic scope without mutating API rec
   assert.deepEqual(ids(context.filterWorkspaceRequests(groups, {quick: "active", sort: "priority"})), ["B", "A"]);
   assert.deepEqual(ids(groups), ["A", "B", "C", "D"]);
 });
+test("latest due date and lowest priority sort keep missing values last and preserve API order", () => {
+  const records = [
+    {group_id: "A", due_date: "2026-12-10", priority: "High"},
+    {group_id: "B", due_date: "2026-12-20", priority: "Low"},
+    {group_id: "C", priority: "Medium"},
+    {group_id: "D", due_date: "2026-12-20"},
+    {group_id: "E", due_date: null, priority: null},
+  ];
+  assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "due"})), ["A", "B", "D", "C", "E"]);
+  assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "due-latest"})), ["B", "D", "A", "C", "E"]);
+  assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "priority"})), ["A", "C", "B", "D", "E"]);
+  assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "priority-lowest"})), ["B", "C", "A", "D", "E"]);
+  assert.deepEqual(ids(records), ["A", "B", "C", "D", "E"]);
+});
 test("request table escapes real data, separates due date and states, and uses actual approved counts", () => {
   const html = context.workspaceRequestTable(groups, "A", "admin");
-  assert.match(html, /<table/);
-  assert.match(html, /<caption>/);
+  assert.match(html, /<table class="request-history-table" aria-label="Collection requests">/);
+  assert.doesNotMatch(html, /Open a request for process-level actions/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /Approved 1\/2/);
@@ -74,6 +91,26 @@ test("entire request row opens request details without double-triggering buttons
   context.openWorkspaceRequestRow({target: {closest: () => null}}, "A");
   assert.deepEqual(openedRequests, []);
   selectedText = "";
+});
+
+test("cancel from a file input keeps the request drawer open", () => {
+  const handlers = {};
+  const drawer = {
+    open: true,
+    addEventListener(event, handler) { handlers[event] = handler; },
+    close() { this.open = false; },
+  };
+  const drawerContext = {document: {getElementById: () => drawer}};
+  vm.createContext(drawerContext);
+  vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), drawerContext);
+  drawerContext.initializeRequestDrawer(drawer);
+
+  const fileInput = {type: "file"};
+  handlers.cancel({target: fileInput, preventDefault: () => assert.fail("File cancel was intercepted")});
+  assert.equal(drawer.open, true);
+
+  handlers.cancel({target: drawer, preventDefault() {}});
+  assert.equal(drawer.open, false);
 });
 
 test("request drawer fills workspace area below top header and right of sidebar non-modally", () => {

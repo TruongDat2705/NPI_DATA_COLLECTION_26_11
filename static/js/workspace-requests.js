@@ -1,6 +1,7 @@
 function workspaceMatchesQuick(group, filter) {
   if (filter === "active") return !["APPROVED", "CANCELLED"].includes(group.status);
-  if (filter === "review") return group.status === "PENDING_REVIEW" || Number(group.pending_review_process_count) > 0;
+  if (filter === "review") return !group.waiting_for_process_submissions
+    && (group.status === "PENDING_REVIEW" || Number(group.pending_review_process_count) > 0);
   if (filter === "overdue") return requestOverdueDays(group.due_date, group.status) > 0;
   if (filter === "approved") return group.status === "APPROVED";
   return true;
@@ -26,25 +27,30 @@ function filterWorkspaceRequests(groups, filters = {}) {
       && (!filters.dueFrom || (due && due >= filters.dueFrom))
       && (!filters.dueTo || (due && due <= filters.dueTo))
       && (!filters.overdueOnly || workspaceMatchesQuick(group, "overdue"))
-      && (!filters.status || group.status === filters.status)
+      && (!filters.status || (filters.status === "PENDING_REVIEW"
+        ? workspaceMatchesQuick(group, "review")
+        : group.status === filters.status))
       && workspaceMatchesQuick(group, filters.quick);
   });
-  const priority = {High: 0, Medium: 1, Low: 2};
+  const priority = filters.sort === "priority-lowest"
+    ? {Low: 0, Medium: 1, High: 2}
+    : {High: 0, Medium: 1, Low: 2};
   return filtered.sort((left, right) => {
     let result = 0;
     if (filters.sort === "name") result = String(left.group_name || left.group_id).localeCompare(String(right.group_name || right.group_id));
-    else if (filters.sort === "priority") result = (priority[left.priority] ?? 3) - (priority[right.priority] ?? 3);
+    else if (["priority", "priority-lowest"].includes(filters.sort)) result = (priority[left.priority] ?? 3) - (priority[right.priority] ?? 3);
+    else if (filters.sort === "due-latest") result = String(right.due_date || "").localeCompare(String(left.due_date || ""));
     else result = String(left.due_date || "9999-12-31").localeCompare(String(right.due_date || "9999-12-31"));
     return result || String(left.group_id).localeCompare(String(right.group_id));
   });
 }
 
-function workspaceSummary(groups, selected = "", handler = "openWorkspaceFilter", compact = false) {
+function workspaceSummary(groups) {
   const counts = workspaceCounts(groups);
   const labels = {active: "Active requests", review: "Awaiting review", overdue: "Overdue", approved: "Approved"};
-  return `<section class="workspace-stats${compact ? " workspace-stats-compact" : ""}" aria-label="${compact ? "Quick filters" : "Visible request summary"}">${Object.entries(counts).map(([filter, count]) =>
-    `<button type="button" class="workspace-stat" data-filter="${filter}" aria-pressed="${selected === filter}"
-      onclick="${handler}(${J(filter)})"><span>${labels[filter]}</span><strong>${count}</strong></button>`
+  return `<section class="workspace-stats" aria-label="Visible request summary">${Object.entries(counts).map(([filter, count]) =>
+    `<button type="button" class="workspace-stat" data-filter="${filter}"
+      onclick="openWorkspaceFilter(${J(filter)})"><span>${labels[filter]}</span><strong>${count}</strong></button>`
   ).join("")}</section>`;
 }
 
@@ -61,8 +67,7 @@ function openWorkspaceRequestRow(event, groupId) {
 
 function workspaceRequestTable(groups, selectedId, viewRole) {
   if (!groups.length) return '<div class="empty" role="status">No requests match these filters.</div>';
-  return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table">
-    <caption>Collection requests. Open a request for process-level actions.</caption>
+  return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table" aria-label="Collection requests">
     <thead><tr><th scope="col">Request / product</th><th scope="col">Status</th><th scope="col">Due date</th>
       <th scope="col">Approved</th><th scope="col">Operators${viewRole === "admin" ? " / Owner" : ""}</th></tr></thead>
     <tbody>${groups.map(group => {
@@ -83,7 +88,9 @@ function workspaceRequestTable(groups, selectedId, viewRole) {
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>
         <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small></td>
-        <td><span class="tag">${E(workflowStatusLabel(group.status))}</span><small>${E(group.priority || "No")} priority</small></td>
+        <td><span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
+          ? "Waiting for remaining processes"
+          : workflowStatusLabel(group.status))}</span><small data-priority="${E(group.priority || "")}">${E(group.priority || "No")} priority</small></td>
         <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}</td>
         <td>${Number.isFinite(approved) ? `<span>Approved ${approved}/${total}</span><progress max="${Math.max(1, total)}" value="${approved}" aria-label="Approved ${approved} of ${total} processes"></progress>` : `<span>${total} processes</span>`}</td>
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;
@@ -95,11 +102,7 @@ let requestDrawerResizeBound = false;
 let requestDetailSequence = 0;
 let workspaceListSequence = 0;
 let workspaceDashboardSequence = 0;
-let workspaceQuickFilterHandler = null;
 let workspaceReplaceRequest = null;
-function filterRequestHistoryQuick(filter) {
-  workspaceQuickFilterHandler?.(filter);
-}
 function syncRequestDrawerBounds(drawer) {
   if (!drawer || !drawer.style?.setProperty || typeof document === "undefined") return;
   const topBar = document.querySelector?.(".top");
@@ -157,6 +160,7 @@ function initializeRequestDrawer(drawer) {
     target?.focus();
   });
   drawer.addEventListener("cancel", event => {
+    if (event.target !== drawer) return;
     event.preventDefault();
     closeRequestDrawer();
   });

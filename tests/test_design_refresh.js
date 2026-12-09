@@ -3,14 +3,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
-const stylesheet = "/static/css/product-refresh.css?v=7";
+const stylesheet = "/static/css/product-refresh.css";
 const pages = ["index.html", "admin.html", "login.html", "register.html"];
 
 for (const page of pages) {
   const html = fs.readFileSync(path.join(root, "static", page), "utf8");
   const stylesheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)]
     .map(match => match[1]);
-  assert.equal(stylesheets.at(-1), stylesheet, `${page} loads the shared refresh layer last`);
+  assert.equal(stylesheets.at(-1)?.split("?")[0], stylesheet, `${page} loads the shared refresh layer last`);
 }
 
 const css = fs.readFileSync(

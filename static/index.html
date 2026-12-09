@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/css/reference-ui.css">
 <link rel="stylesheet" href="/static/css/desktop-workspace.css">
 <link rel="stylesheet" href="/static/css/ticket-attachments.css">
-<link rel="stylesheet" href="/static/css/product-refresh.css?v=7"></head>
+<link rel="stylesheet" href="/static/css/product-refresh.css?v=12"></head>
 <body class="workspace-app"><a class="workspace-skip" href="#workspaceContent">Skip to workspace</a><div class="page"><header class="top"><div class="workspace-brand"><span class="workspace-mark" aria-hidden="true">NPI</span><div><h1>NPI Data Collection</h1><span id="appVersion" class="app-version" role="status">Checking version…</span></div></div><div class="user-area"><button id="profileButton" type="button" onclick="openProfileDialog()">My Profile</button><div id="notificationWidget" class="notification-widget"><button id="notificationButton" type="button" aria-expanded="false" aria-controls="notificationPanel">Notifications</button><section id="notificationPanel" class="notification-panel" hidden><div class="notification-panel-header"><b>Notifications</b><button type="button" onclick="markAllNotificationsRead()">Mark all read</button></div><div id="notificationList"></div></section></div><div class="account-menu"><button id="accountMenuButton" class="account-menu-trigger" type="button" aria-expanded="false" aria-controls="accountMenu"><span class="user-information"><b id="currentUserName">Loading user...</b><span id="currentUserRole" class="user-role"></span></span><span class="account-menu-chevron" aria-hidden="true"></span></button><div id="accountMenu" class="account-menu-panel" hidden><button id="userManagementButton" class="account-menu-action hide" type="button" onclick="location.href='/admin'">Admin Console <span id="userManagementCount" class="count-badge" hidden>0</span></button><button id="logoutButton" class="account-menu-action" type="button" onclick="signOut()">Log Out</button></div></div></div></header>
 <nav class="tabs" id="mainNavigation" aria-label="Main navigation"><span class="workspace-nav-label">Workspace</span><button id="roleDashboardTab" class="on" type="button" aria-current="page" aria-controls="dashboard" onclick="mainTab('dashboard',this);loadRoleDashboard()">Overview</button><button id="workflowTab" type="button" aria-controls="workflow" onclick="mainTab('workflow',this,'history')">Requests</button><button id="requirementTab" type="button" aria-controls="requirement" onclick="mainTab('requirement',this)">Data Requirements</button><button id="workspaceAdminButton" class="hide" type="button" onclick="location.href='/admin'">Administration</button><button id="requestTicketButton" class="hide" type="button" onclick="openRequestTicketDialog()">Request Ticket <span id="myTicketsTabCount" class="count-badge" hidden>0</span></button></nav>
 <dialog id="requestTicketDialog" aria-labelledby="requestTicketDialogTitle" style="width:min(680px,94vw);max-height:85vh;border:1px solid #d7e0ea;border-radius:8px;padding:22px">
@@ -86,13 +86,13 @@
 <script src="/static/js/index-core.js?v=2"></script>
 <script src="/static/js/template-download.js?v=5"></script>
 <script src="/static/js/workflow-status.js"></script>
-<script src="/static/js/workspace-requests.js?v=2"></script>
-<script src="/static/js/dashboard.js"></script>
+<script src="/static/js/workspace-requests.js?v=8"></script>
+<script src="/static/js/dashboard.js?v=2"></script>
 <script src="/static/js/requirements.js?v=12"></script>
 <script src="/static/js/owner-workflow.js?v=6"></script>
-<script src="/static/js/combined-requests.js?v=15"></script>
+<script src="/static/js/combined-requests.js?v=25"></script>
 <script src="/static/js/combined-request-wizard.js?v=3"></script>
 <script src="/static/js/request-details.js?v=7"></script>
 <script src="/static/js/analysis.js?v=3"></script>
-<script src="/static/js/submissions.js?v=3"></script>
+<script src="/static/js/submissions.js?v=4"></script>
 </body></html>
