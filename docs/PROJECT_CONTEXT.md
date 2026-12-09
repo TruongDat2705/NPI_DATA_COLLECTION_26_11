@@ -8,8 +8,50 @@ project root, không phải từ thư mục `docs/`.
 > chỉ mở thêm mã nguồn liên quan trực tiếp đến yêu cầu đang làm. File này là
 > bản tổng quan, không thay thế việc kiểm tra implementation cụ thể trước khi sửa.
 >
-> Người dùng muốn cập nhật tài liệu này theo yêu cầu riêng; **không tự cập nhật
-> sau mỗi prompt hoặc mỗi thay đổi code**.
+> Sau mỗi công việc hoàn tất trong project, cập nhật file này trước khi bàn giao.
+> Ghi ngắn gọn phần đã thay đổi, kết quả kiểm tra và việc còn vướng nếu có.
+> Với phiên bản phát hành, ghi trạng thái và checksum trong VERSION_TRACKING.md.
+
+## Bàn giao ngày 2026-12-09
+
+- **Mã nguồn để tiếp tục:** checkout `NPI_Data_Collection_Request_System`,
+  nhánh `main`. Commit `28cdc1d` cập nhật quyền upload và nộp theo phân công
+  từng process; `bc8e785` cập nhật màu trạng thái, Sort và giao diện Requests.
+  Đọc `git status --short --branch` và diff trước khi sửa. Có chỉnh sửa
+  cục bộ trong `.vscode/settings.json` được giữ riêng trên máy dev.
+- **Local test:** `http://127.0.0.1:9173/login` trả HTTP 200 tại thời điểm
+  bàn giao. Server chạy mã nguồn trong workspace bằng Python 3.11.9. Môi
+  trường `venv311` và runtime `runtime-9j25c756` nằm dưới
+  `%TEMP%\npi-workflow-check-177ea3f1dc73499cb70146a9cde94288`. Runtime này có
+  SQLite, thư viện và workbook thử riêng. Tài khoản mẫu gồm Owner `qa_owner`
+  và Operator `qa_alex`, `qa_linh`. Request `REQ-20261209-77221B8EFF` đã
+  được dùng để kiểm tra hàng chờ theo phân công và xem đủ process trong drawer.
+- **Luồng cần giữ:** hàng chờ Operator chỉ hiện process được giao. Operator
+  tham gia Request có thể xem template, xem file và upload cho các process
+  cùng Request. Tên ở **Assigned** lấy từ phân công, tên ở **Uploaded by**
+  lấy từ tài khoản upload. Gửi duyệt vẫn theo process được giao. Owner có
+  thể hủy Request còn công việc mở sau khi nhập lý do và xác nhận.
+- **Phát hành:** gói local `release/candidate-1.1.22-collaboration` được dựng
+  trước các sửa đổi mới hơn về hàng chờ và UI, nên source trong worktree là
+  bản để phát triển tiếp. Theo nhật ký, cặp `1.1.21` đã publish lên SMB,
+  còn phiên bản host xác nhận gần nhất là `1.1.13`. Cặp `1.1.22` chưa
+  publish hoặc cài; máy dev chưa truy cập được host và SMB để xác minh lại.
+  Xem [Version Tracking](VERSION_TRACKING.md).
+- **Kiểm tra trước commit/push:** 79 test JavaScript qua
+  `node --test 'tests/*.js'` và 95 test Python liên quan đến dashboard,
+  quyền, Request, submission, template, thông báo và bảo mật đã pass.
+  Python tests dùng runtime riêng đã khởi tạo. Một test kiểm tra URL của
+  launcher dừng vì checkout thiếu `NPI Data Collection.exe`. Chưa chạy lại
+  toàn bộ suite Python trong lần bàn giao này.
+
+Khi sửa **Requests** hoặc **Request details**, bắt đầu từ
+[`combined-requests.js`](../static/js/combined-requests.js),
+[`workspace-requests.js`](../static/js/workspace-requests.js) và
+[`product-refresh.css`](../static/css/product-refresh.css). Hàng chờ theo phân
+công lấy từ [`dashboard.py`](../app/routes/dashboard.py). Quyền xem và upload
+file đi qua [`submissions.py`](../app/routes/submissions.py) và
+[`activity.py`](../src/activity.py). Xem [mục 11](#11-nộp-request-theo-phân-công-từng-process-2026-12-09)
+để biết chi tiết UI đã chốt.
 
 ## 1. Sản phẩm
 
@@ -225,10 +267,10 @@ Các thay đổi gần đây gồm:
   account cho mọi role; Admin Console chỉ dành cho Admin. UI desktop/theme,
   notification, process document owner upload/operator download cũng có thay đổi
   cục bộ cần giữ nguyên khi làm task khác.
-- Bảo mật: `E` escape HTML và `J` serialize JavaScript literal; workbook preview
-  escape filename/sheet/header/cell và dùng listener cho chọn sheet; endpoint
-  submission kiểm tra Operator được phân công cho analysis/submit/preview/image/
-  download. OWNER/ADMIN giữ quyền truy cập theo role hiện có.
+- Bảo mật: `E` escape HTML và `J` serialize JavaScript literal. Workbook
+  preview escape filename/sheet/header/cell. API kiểm tra Operator tham gia
+  Request khi xem, phân tích, tải hoặc upload file, và kiểm tra phân công
+  từng process khi nộp.
 - Mạng: mặc định Waitress loopback-only và cookie Secure. LAN HTTP chỉ bật có
   chủ đích qua `run_lan_http.bat`; cảnh báo bảo mật nằm trong README.
 - Regression checks gần nhất: `python -m unittest tests.test_submission_access
@@ -282,3 +324,66 @@ trước khi commit.
   request đơn hoặc dropdown Operator. Regression tests liên quan:
   `python -m unittest tests.test_request_group_creation`; kiểm tra cú pháp
   `node --check static\js\combined-requests.js`.
+
+## 11. Nộp Request theo phân công từng process (2026-12-09)
+
+- Operator được giao ít nhất một process trong Request có thể xem template,
+  xem file và upload cho các process trong cùng Request. Mục **Assigned**
+  hiển thị người được giao process. Mỗi file ghi **Uploaded by** theo tài
+  khoản thực sự upload.
+- Thao tác nộp để Owner duyệt vẫn theo phân công từng process. Process
+  không yêu cầu Excel có thể nộp trước khi Operator khác tải file.
+- Owner duyệt cả Request sau khi các Operator nộp đủ. Workspace hiển thị
+  trạng thái đang chờ các process còn lại. Nhắc hạn gửi theo phân công từng
+  process, và nhắc Owner duyệt sau 24 giờ tính từ lượt nộp cuối cùng.
+- Sau khi khôi phục quyền upload chéo, 41 test Python liên quan và 77 test
+  JavaScript pass. Trên Edge, Operator xem template và upload cho process của
+  đồng nghiệp, file hiện đúng người upload, rồi người được giao nộp để Owner
+  duyệt. Kiểm thử dùng gói giải nén. Supervisor thử nghiệm xác nhận
+  UI/Backend 1.1.22, schema SQLite khớp commit gốc.
+- Cặp 1.1.22 là bản dự kiến, đóng gói cục bộ tại
+  `release/candidate-1.1.22-collaboration` từ `e0a2e52` cùng các thay đổi local. Chưa xác
+  minh lại phiên bản đang chạy vì máy kiểm thử chưa truy cập được host và
+  SMB. Chưa publish hoặc cài trên host. Xem [nhật ký phiên bản](VERSION_TRACKING.md#bản-kiểm-thử-local).
+
+### Giao diện hiện tại
+
+- Bản thử màu local dùng navy cho điều hướng, xanh dương cho thao tác chính
+  và công việc đang mở, vàng hổ phách cho chờ duyệt, xanh lá cho đã duyệt,
+  đỏ cho quá hạn/trả lại và xám cho đã hủy. Overview, bảng Requests, chi tiết
+  process và nhãn nhận diện template dùng chung màu trạng thái. CSS chung
+  áp dụng cho Login/Register/Admin. Edge đã kiểm tra ở 1440/390 px trên
+  runtime thử, Admin dùng shell/renderer với tài khoản giả lập. Các cặp
+  chữ/nền được đo đạt 4,5:1, focus trên sidebar đạt 3:1. 79 test JavaScript
+  pass. Chưa đóng gói hoặc phát hành bản thử màu.
+- Màn **Requests** bắt đầu bằng bộ lọc và bảng. Bảng có tên cho trình đọc
+  màn hình. **Refresh** nằm cạnh **Clear filters**. Trong **More filters**,
+  ô **Assigned Operator** chỉ hiện cho Owner và Admin.
+- Bộ chọn Sort thêm **Due date · latest** và **Priority · lowest**.
+  Request chưa có hạn hoặc mức ưu tiên được xếp cuối. Đã kiểm tra thứ tự
+  và giữ lựa chọn sau Refresh trên Edge với dữ liệu giả lập. 11 kiểm thử
+  JavaScript liên quan pass, kiểm tra cú pháp và `git diff --check` đạt.
+- **Needs your attention** ở Overview của Operator chỉ đếm và hiện các
+  process được giao cho tài khoản đang đăng nhập, kể cả khi cùng được giao
+  với Operator khác. Mở Request vẫn xem được các process trong Request và
+  dùng quyền upload chéo theo quy tắc trên. Đã khởi động lại local trên 9173,
+  kiểm tra bằng hai tài khoản trên Edge, 14 test Python liên quan và 77 test
+  JavaScript pass.
+- Đóng hộp chọn file bằng X hoặc Cancel giữ lại Request details. Drawer chỉ
+  xử lý sự kiện cancel phát sinh từ chính drawer. Đã mô phỏng sự kiện từ ô
+  chọn file trên Edge và xác nhận nút Back to queue vẫn đóng drawer.
+  78 test JavaScript pass.
+- Thông tin chung trong **Request details** bỏ **Next Due Date** và
+  **Priority**. Hạn và mức ưu tiên hiển thị ở từng process.
+- Ô Process Template trong Request details dùng toàn bộ chiều rộng. Đã
+  giảm cỡ chữ, chiều cao nút và khoảng đệm. Edge đo chiều cao khoảng 50 px
+  ở viewport 1440 px, và xác nhận ô không tràn ở 390 px.
+  78 test JavaScript pass.
+- Danh sách Process Templates có file được chọn giãn hết chiều ngang của
+  khung, với nút Preview/Download ở bên phải khi đủ chỗ. Đã kiểm tra renderer
+  và CSS thực trên Edge ở 1440/390 px với một, nhiều template và tên dài,
+  không tràn ngang. Các test design refresh, template availability và
+  request templates/product đều pass.
+- **Cancel Request** có khối riêng trong Request details của Owner. Hủy
+  yêu cầu nhập lý do và xác nhận. Đã hủy một Request mẫu trên Edge và
+  kiểm tra trạng thái **Cancelled**.

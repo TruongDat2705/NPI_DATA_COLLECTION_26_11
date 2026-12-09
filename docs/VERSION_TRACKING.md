@@ -70,6 +70,28 @@ Cập nhật gần nhất: **2026-12-09**. Tài liệu này theo dõi phiên b�
 | Host | Operator xác nhận cập nhật lên `1.1.13` ngày 2026-12-04; `/health/ready` tại `http://vnbh01ws0004:9172` trả `200 OK` (`ui: "1.1.13"`, `backend: "1.1.13"`, `schemaDigest: 5f5f75ed...`). Bản `1.1.21` **chưa cài lên host** |
 | Cài đặt và rollback | [Supervisor web release 1.1.4](SUPERVISOR_WEB_RELEASE_114.md) |
 
+## Bản kiểm thử local
+
+Ngày 2026-12-09, cặp UI/Backend dự kiến `1.1.22` được đóng gói bằng Python
+3.11.9 từ `e0a2e52` cùng các thay đổi local. Gói tại
+`release/candidate-1.1.22-collaboration` thay cho bản thử trước đó. Operator
+tham gia Request có thể xem template, xem file và upload cho process của
+đồng nghiệp. **Assigned** và **Uploaded by** hiển thị riêng.
+Đã kiểm tra quyền upload chéo, thông báo và luồng duyệt trên Edge từ gói
+giải nén. Supervisor thử nghiệm báo UI/Backend `1.1.22` tại
+`/health/ready`. Schema SQLite khớp commit gốc. Có 41 test Python liên quan
+và 77 test JavaScript pass.
+
+| Artifact local | SHA-256 |
+|---|---|
+| `NPI-ui-v1.1.22.zip` | `79ae809a71414a231e496a73b26739b0925df2243da742c8ba23eb5b4ee00d1a` |
+| `NPI-backend-v1.1.22.zip` | `013e976e14b668f87b5fd918260e619ca99e965e82224b04ed534c20a3ab7edc` |
+| `NPI-pair-v1.1.22.json` | `05804369c3379c56bf8694e59eabe7e7bb90090be9a9963d18a99c5713059d82` |
+
+Cặp này chưa publish hoặc cài trên host. Máy kiểm thử chưa truy cập được
+host và SMB. Cần đối chiếu version đang chạy và version mới nhất trên share
+trước khi chốt số phát hành.
+
 ## Trạng thái host
 
 Operator cung cấp ảnh Host Manager báo **Running, UI 1.1.2 / Backend 1.1.2**

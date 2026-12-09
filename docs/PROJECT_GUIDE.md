@@ -148,17 +148,23 @@ Review the [backup policy](#submission-retention-and-backups) before recovery.
 
 ## Combined process requests
 
-Owners can create a Combined Request from a product's process view. The request
-stores shared lot, quantity, due-date, note, and Operator information while
-keeping an ordered list of processes and the selected DataCollection items for
-each process. Owners can independently require an Excel workbook for each
-process; this is enabled by default. When disabled, the Operator can mark that
-process complete without uploading a file, and it remains part of the Owner's
-Combined Request review. The Combined Requests action is available as a small
-utility button rather than a main workflow tab. Existing single-process request cards continue to
-use `/api/requests`; for a grouped request, each process is listed as a normal
-request card and the combined process details appear after opening any one of
-those cards.
+Owners create a Request from a product's process view. The wizard goes through
+**Processes & data**, **Request details**, then **Review & create**. Each
+process has its own data items, assigned Operators, priority, optional due
+date, note and Excel requirement. Adding a template in the wizard selects it
+and enables **Excel file required** for that process.
+
+An Operator assigned to any process in a Request can view templates, preview
+files and upload files for other processes in the same Request. **Assigned**
+shows the process assignee. **Uploaded by** identifies the account that
+uploaded each file.
+
+Operators use **Submit Request** to send their assigned processes. An Operator
+assigned only to processes that do not require Excel can submit before colleagues
+upload their files. The drawer shows which processes are still waiting. The
+Owner gets a review notification when the final Operator submits and can then
+approve or reject the Request as a whole. The 24-hour review reminder starts
+after the latest process submission.
 
 ## Functions
 - Data Requirement is retained.
@@ -208,15 +214,15 @@ those cards.
 4. On the host, open `http://127.0.0.1:9172` for local use. For direct LAN use without a reverse proxy, follow the HTTP setup below and run `run_lan_http.bat`.
 
 ## Account registration
-- Users register with a username, email address, password, and requested role.
-  Email verification is not required. New accounts remain pending until an
-  Administrator approves them; sign-in is enabled after approval.
+- Users register with a display name, username, password, and requested role.
+  New accounts remain pending until an Administrator approves them; sign-in is
+  enabled after approval.
 - To add another Administrator, an existing Administrator opens **User
   Management**, finds an active approved Owner or Operator, and selects
   **Promote to Admin**. The action requires confirmation and is recorded in
   Audit History; Administrator is not available through public registration.
 - Users can open **My Profile** in the application to request changes to their
-  display name, username, or email, or request account deletion. Changes remain
+  display name or username, or request account deletion. Changes remain
   pending until an Administrator reviews them in **Account Change Requests**.
   Approved deletion anonymizes the account and disables sign-in; users can
   cancel a pending request.
@@ -225,7 +231,7 @@ those cards.
   The change is recorded in Audit History and signs out other active sessions.
 - Active sign-in sessions are managed internally to maintain authentication,
   but are not listed or managed from **My Profile**.
-- Administrators can update their own display name, username, and email
+- Administrators can update their own display name and username
   immediately in **My Profile** without approval. These changes are recorded in
   Audit History; profile changes requested by other roles still require Admin
   review.
