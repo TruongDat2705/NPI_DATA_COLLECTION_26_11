@@ -24,62 +24,85 @@ function adminStatusEditor(requestData) {
   return `<div class="admin-status-panel"><h3>Administrator Status Override</h3><div class="form-grid"><label>Current Status<input value="${escapeHtml(workflowStatusLabel(requestData.status))}" disabled></label><label>New Status<select id="adminNewStatus">${statuses.map(status => `<option value="${status}" ${requestData.status === status ? "selected" : ""}>${escapeHtml(workflowStatusLabel(status))}</option>`).join("")}</select></label></div><div class="muted">This override changes the request status; it does not replace Owner review or the submission approval process.</div><div class="actions"><button class="primary" onclick="adminUpdateRequestStatus()">Update Status</button></div></div>`;
 }
 
-function ownerRequestNoteForm() {
-  if (role !== "owner") return "";
+const OWNER_REQUEST_NOTE_PREFIX = "Owner note: ";
+
+function requestNoteForm(requestId, isGroup = false, targetId = null) {
+  if (role !== "owner" || !requestId) return "";
   return `
-    <section class="panel">
-      <h3>Add Note</h3>
-      <label class="request-note-label" for="ownerRequestNote">
-        Note for this request
-        <textarea id="ownerRequestNote" maxlength="1000" rows="3"
-          placeholder="Add context or an update for the request team"></textarea>
-      </label>
-      <div id="ownerRequestNoteMessage" class="hide"></div>
-      <div class="actions">
-        <button type="button" class="primary" onclick="addOwnerRequestNote()">
-          Add Note
-        </button>
-      </div>
+    <form class="request-note-form" id="requestNoteComposer" data-request-id="${escapeHtml(requestId)}"
+      onsubmit="event.preventDefault(); addRequestNote(this, ${isGroup}, ${serializeJsAttr(targetId)})">
+      <textarea name="note" aria-label="Note for this request" maxlength="1000" rows="2"
+        placeholder="Write a note" required></textarea>
+      <button type="submit" class="primary">Add Note</button>
+      <div class="request-note-feedback" role="status"></div>
+    </form>
+  `;
+}
+
+function requestNoteSection(note, events = [], form = "") {
+  const content = String(note || "").trim();
+  const addedNotes = (events || [])
+    .filter(event => String(event.note || "").startsWith(OWNER_REQUEST_NOTE_PREFIX))
+    .sort((a, b) => new Date(a.changed_at) - new Date(b.changed_at) || a.id - b.id);
+  if (!content && !addedNotes.length && !form) return "";
+  return `
+    <section class="panel request-note-panel request-notes" aria-label="Request notes">
+      <h3>Notes</h3>
+      ${content ? `<div class="request-note-content">${escapeHtml(content)}</div>` : ""}
+      ${addedNotes.length ? `<ol class="request-note-list" role="list">
+        ${addedNotes.map(event => `
+          <li>
+            <time datetime="${escapeHtml(event.changed_at)}">${escapeHtml(formatSubmissionTimestamp(event.changed_at))}</time>
+            <div class="request-note-content">${escapeHtml(event.note.slice(OWNER_REQUEST_NOTE_PREFIX.length))}</div>
+          </li>
+        `).join("")}
+      </ol>` : ""}
+      ${form}
     </section>
   `;
 }
 
-function requestNoteSection(note) {
-  const content = String(note || "").trim();
-  return content
-    ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${escapeHtml(content)}</div></section>`
-    : "";
-}
-
-async function addOwnerRequestNote() {
-  if (role !== "owner" || !currentRequest) return;
-  const input = document.getElementById("ownerRequestNote");
-  const feedback = document.getElementById("ownerRequestNoteMessage");
-  const note = input?.value.trim() || "";
+async function addRequestNote(form, isGroup, targetId) {
+  if (role !== "owner") return;
+  const requestId = form.dataset.requestId;
+  const input = form.elements.note;
+  const button = form.querySelector('button[type="submit"]');
+  const feedback = form.querySelector('[role="status"]');
+  if (button.disabled) return;
+  const note = input.value.trim();
   if (!note) {
     feedback.textContent = "Enter a note before adding it.";
-    feedback.className = "system-message";
-    input?.focus();
+    input.focus();
     return;
   }
+  button.disabled = true;
+  feedback.textContent = "";
   try {
+    const resource = isGroup ? "request-groups" : "requests";
     const result = await fetchJson(
-      `/api/requests/${encodeURIComponent(currentRequest.request_id)}/notes`,
+      `/api/${resource}/${encodeURIComponent(requestId)}/notes`,
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({note}),
       }
     );
-    await openRequest(currentRequest.request_id);
-    const updatedFeedback = document.getElementById("ownerRequestNoteMessage");
-    if (updatedFeedback) {
-      updatedFeedback.textContent = result.message || "Note added to the request.";
-      updatedFeedback.className = "system-message";
+    const drawer = form.closest("dialog");
+    if (!form.isConnected || (drawer && !drawer.open)) return;
+    if (isGroup) {
+      await openRequestGroup(requestId, targetId);
+    } else {
+      await openRequest(requestId);
+    }
+    const currentForm = document.getElementById("requestNoteComposer");
+    if (currentForm?.dataset.requestId === requestId) {
+      currentForm.elements.note.focus();
+      currentForm.querySelector('[role="status"]').textContent = result.message || "Note added to the request.";
     }
   } catch (error) {
     feedback.textContent = error.message;
-    feedback.className = "system-message";
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -93,15 +116,14 @@ function requestTimelineSection(events) {
       <ol>
         ${events.map(event => {
           const statusChanged = event.old_status !== event.new_status;
-          const notePrefix = "Owner note: ";
-          const isOwnerNote = String(event.note || "").startsWith(notePrefix);
+          const isOwnerNote = String(event.note || "").startsWith(OWNER_REQUEST_NOTE_PREFIX);
           const title = isOwnerNote
             ? "Owner note"
             : statusChanged
               ? `${event.old_status || "Created"} → ${event.new_status}`
               : "Request updated";
           const note = isOwnerNote
-            ? String(event.note).slice(notePrefix.length)
+            ? event.note.slice(OWNER_REQUEST_NOTE_PREFIX.length)
             : event.note;
           return `
             <li style="margin:10px 0">
@@ -296,24 +318,6 @@ async function openRequest(
         : ""
     );
 
-    const operatorUploadArea = (
-      role === "operator"
-      && excelRequired
-      && (
-        requestData.status
-          === "PENDING_REQUEST"
-        || requestData.status
-          === "REJECTED"
-      )
-        ? uploadArea(
-            requestData.request_id,
-            "",
-            false,
-            Boolean(latestSubmission),
-            readySubmissionId
-          )
-        : ""
-    );
     const activeSubmissionsList = Array.isArray(requestData.submissions) && requestData.submissions.length
       ? requestData.submissions
       : (latestSubmission ? [latestSubmission] : []);
@@ -348,12 +352,12 @@ async function openRequest(
             ${showStoredSubmissionActions
               ? (typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || activeSubmissionsList[0]?.matched_template)
                   ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
-                  : submissionActionButtons(latestSubmission.submission_id, latestSubmission.original_name))
+                  : submissionActionButtons(latestSubmission.submission_id))
               : ""}
           </div>
         `
         : ""}
-      ${latestSubmission
+      ${latestSubmission && !canRemoveSingleSub
         && (role !== "owner" || latestSubmission.status === "SUBMITTED") ? `
         <div class="submission-trace">
           ${activeSubmissionsList.length > 1
@@ -362,6 +366,9 @@ async function openRequest(
         </div>
       ` : ""}
     `;
+    const operatorUploadArea = canRemoveSingleSub && excelRequired
+      ? uploadArea(requestData.request_id, "", false, Boolean(latestSubmission), readySubmissionId, submissionActions)
+      : "";
 
     const rejectNoteSection = (
       requestData.status === "REJECTED"
@@ -422,17 +429,17 @@ async function openRequest(
             <div class="actions">
               <button
                 type="button"
-                onclick="review('reject')"
+                onclick="review('reject', this)"
               >
                 Reject
               </button>
 
               <button
                 type="button"
-                class="primary"
-                onclick="review('approve')"
+                class="primary workflow-approve"
+                onclick="review('approve', this)"
               >
-                Approve
+                Approve Request
               </button>
             </div>
           </section>
@@ -508,20 +515,13 @@ async function openRequest(
         }
       </div>
 
-      <div class="workflow-next-step">
-        <b>Next step:</b>
-        ${escapeHtml(workflowNextStep(requestData.status, role))}
-      </div>
-
-      ${requestNoteSection(requestData.note)}
+      ${requestNoteSection(requestData.note, requestData.timeline, requestNoteForm(requestData.request_id))}
       ${requestData.process_note?.trim()
         ? `<div class="process-note-box"><b>Process Note:</b> ${E(requestData.process_note.trim())}</div>`
         : ""}
-      ${requestData.operator_note?.trim()
-        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(requestData.operator_note.trim())}</div></section>`
-        : ""}
 
       <div class="request-meta">
+        <div>Created at: <b>${escapeHtml(formatSubmissionTimestamp(requestData.created_at))}</b></div>
         <div>
           Lot ID:
           <b>${E(requestData.lot_id)}</b>
@@ -557,12 +557,13 @@ async function openRequest(
       }
 
       ${processTemplateArea}
-      ${operatorUploadArea}
+      ${operatorUploadArea || submissionActions}
+      ${requestData.operator_note?.trim()
+        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(requestData.operator_note.trim())}</div></section>`
+        : ""}
       ${completeWithoutExcelArea}
-      ${submissionActions}
       ${submissionRequiredNotice}
       ${adminStatusSection}
-      ${ownerRequestNoteForm()}
       ${requestTimelineSection(requestData.timeline)}
       ${ownerReviewActions}
     `;
@@ -596,7 +597,8 @@ function uploadArea(
   controlKey = "",
   isCombined = false,
   hasExistingSubmission = false,
-  existingSubmissionId = ""
+  existingSubmissionId = "",
+  submissionActions = ""
 ) {
   const suffix = controlKey
     ? `-${controlKey.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`
@@ -606,7 +608,6 @@ function uploadArea(
   const canSubmitExisting = Boolean(!isCombined && existingSubmissionId);
   return `
     <h3>Import File</h3>
-    ${hasExistingSubmission ? '<p class="muted">You can upload a replacement file until this request is submitted. The new upload becomes the active version.</p>' : ""}
 
     <div class="upload-box">
       <input
@@ -630,8 +631,7 @@ function uploadArea(
         ${hasExistingSubmission ? "Add / Replace File" : "Upload File(s)"}
       </button>
     </div>
-    <small class="muted">You can select one or more files. Supported: Excel (.xlsx/.xlsm for Data Analysis), PDF, images, CSV, TXT, and Office files.</small>
-
+    ${submissionActions}
     <div id="${resultId}"></div>
     ${
       isCombined
@@ -678,11 +678,8 @@ function processTemplateDownloadArea(
           <h3>Process Templates (${selectedTemplates.length})</h3>
           <div class="process-template-multi-list">
             ${selectedTemplates.map(tpl => {
-              const isReceived = matchedIds.has(String(tpl.id || ""));
-              const statusTag = subs.length
-                ? (isReceived
-                    ? ' <span class="tag template-received-tag">Received</span>'
-                    : ' <span class="tag template-pending-tag">Pending</span>')
+              const statusTag = subs.length && !matchedIds.has(String(tpl.id || ""))
+                ? ' <span class="tag template-pending-tag">Pending</span>'
                 : "";
               return `
               <div class="process-template-multi-item">

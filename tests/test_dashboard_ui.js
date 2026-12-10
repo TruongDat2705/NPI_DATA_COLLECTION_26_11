@@ -19,6 +19,7 @@ const context = {
   workflowStatusLabel(status) {
     return status.replaceAll("_", " ");
   },
+  requestOverdueDays() { return 0; },
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
@@ -154,7 +155,7 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
       return id === "roleDashboard" ? dashboardOutput : null;
     },
   };
-  context.fetchJson = async url => url === "/api/request-groups" ? [] : ({
+  context.fetchJson = async url => url === "/api/request-groups" ? [{status: "APPROVED"}] : ({
     actionItems: {total: 0, items: []},
     roles: {},
     tickets: {},
@@ -168,6 +169,8 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
     context.currentUser = {role};
     context.role = role.toLowerCase();
     await context.loadRoleDashboard();
+    assert.equal((dashboardOutput.innerHTML.match(/class="workspace-stat"/g) || []).length, 3);
+    assert.doesNotMatch(dashboardOutput.innerHTML, /data-filter="approved"/);
     assert.ok(
       dashboardOutput.innerHTML.indexOf("dashboard-welcome") >= 0
         && dashboardOutput.innerHTML.indexOf("dashboard-welcome")
@@ -178,6 +181,8 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
   context.currentUser = {role: "ADMIN"};
   context.role = "admin";
   await context.loadRoleDashboard();
+  assert.equal((dashboardOutput.innerHTML.match(/class="workspace-stat"/g) || []).length, 3);
+  assert.doesNotMatch(dashboardOutput.innerHTML, /data-filter="approved"/);
   assert.doesNotMatch(dashboardOutput.innerHTML, /Needs your attention/);
   assert.match(dashboardOutput.innerHTML, /Manage the request queue/);
   let rejectOldDashboard;
@@ -214,6 +219,14 @@ assert.match(allTasks, /Open request list · 25 needing attention/);
     assert.equal(section, "workflow");
     context.renderRoleNav(action);
   };
+  const operatorQueue = context.dashboardActionQueue({
+    total: 1,
+    items: [{group_id: "GRP-1", status: "PENDING_REQUEST"}],
+  });
+  const action = operatorQueue.match(/class="workspace-queue-more" onclick="openDashboardAction\("([^"]+)"\)"/)[1];
+  context.openDashboardAction(action);
+  assert.equal(requestLoads.pop()[0], "PENDING_REQUEST");
+
   context.dashboardOpenRequest("GRP-1", "PENDING_REQUEST");
   assert.equal(openedFullscreen, false);
   assert.equal(requestLoads[0][0], "PENDING_REQUEST");

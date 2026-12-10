@@ -259,6 +259,7 @@ def save_request_metadata(
     operator_note="",
     assigned_operator_user_ids=None,
     database_path=None,
+    operator_notes=None,
 ):
     """Persist request-level optional metadata atomically when non-empty."""
     target = _resolve_metadata_path("requests", request_id, database_path=database_path)
@@ -289,6 +290,7 @@ def save_request_metadata(
             and not clean_proc_note
             and not clean_op_note
             and not clean_op_ids
+            and not operator_notes
         ):
             if target.exists():
                 target.unlink(missing_ok=True)
@@ -304,6 +306,7 @@ def save_request_metadata(
             "processNote": clean_proc_note,
             "operatorNote": clean_op_note,
             "assignedOperatorUserIds": clean_op_ids,
+            "operatorNotes": operator_notes or {},
         }
         _write_json_atomic(target, payload)
         return target
@@ -325,9 +328,11 @@ def load_request_metadata(request_id, database_path=None):
             "fieldLabels": {},
             "processNote": "",
             "operatorNote": "",
+            "operatorNotes": {},
             "assignedOperatorUserIds": [],
         }
     raw_active = data.get("activeSubmissionIds")
+    raw_operator_notes = data.get("operatorNotes")
     return {
         "laserscribe": str(data.get("laserscribe") or "").strip(),
         "extraFields": _clean_extra_fields(data.get("extraFields")),
@@ -342,6 +347,7 @@ def load_request_metadata(request_id, database_path=None):
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
         "processNote": _clean_note_text(data.get("processNote")),
         "operatorNote": _clean_note_text(data.get("operatorNote")),
+        "operatorNotes": raw_operator_notes if isinstance(raw_operator_notes, dict) else {},
         "assignedOperatorUserIds": _clean_int_id_list(
             data.get("assignedOperatorUserIds"), max_len=50
         ),
@@ -363,6 +369,7 @@ def _resave_request_metadata(request_id, database_path=None, **overrides):
             field_labels=overrides.get("field_labels", existing["fieldLabels"]),
             process_note=overrides.get("process_note", existing["processNote"]),
             operator_note=overrides.get("operator_note", existing["operatorNote"]),
+            operator_notes=overrides.get("operator_notes", existing["operatorNotes"]),
             assigned_operator_user_ids=overrides.get(
                 "assigned_operator_user_ids", existing["assignedOperatorUserIds"]
             ),
@@ -436,6 +443,21 @@ def update_request_operator_note(request_id, operator_note, database_path=None):
         database_path=database_path,
         operator_note=operator_note,
     )
+
+
+def save_process_operator_note(request_id, user_id, note, expected_updated_at, database_path):
+    with _METADATA_LOCK:
+        metadata = load_request_metadata(request_id, database_path=database_path)
+        notes = metadata["operatorNotes"]
+        key = str(user_id)
+        existing = notes.get(key, {})
+        if existing.get("text") == note["text"]:
+            return notes
+        if existing.get("updatedAt") != expected_updated_at:
+            return None
+        notes[key] = note
+        _resave_request_metadata(request_id, database_path=database_path, operator_notes=notes)
+        return notes
 
 
 def update_request_assigned_operators(request_id, operator_ids, database_path=None):

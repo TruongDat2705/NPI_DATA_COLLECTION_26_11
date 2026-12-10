@@ -103,7 +103,7 @@ function createDomStubs(initialElements = {}) {
   assert.equal(openPreviewCalls, 0, "uploadExcel should not auto-open preview");
   assert.equal(submitButton.disabled, false);
   assert.equal(submitButton.dataset.submissionId, "SUB-NEW");
-  assert.match(resultContainer.innerHTML, /Preview Excel/);
+  assert.match(resultContainer.innerHTML, />Preview<\/button>/);
 
   await context.openPreview("SUB-NEW", "Sheet1");
   assert.equal(openPreviewCalls, 1);
@@ -169,6 +169,8 @@ function createDomStubs(initialElements = {}) {
   const groupDetail = {
     group_id: "REQ-FIRST",
     group_name: "First Lot",
+    created_by: "Owner One",
+    can_edit_request: true,
     product_code: "PROD-A",
     status: "REJECTED",
     review_note: "Missing unit IDs on Sheet 1.",
@@ -230,13 +232,14 @@ function createDomStubs(initialElements = {}) {
     },
     async fetchJson(url, options) {
       fetchCalls.push({url, options});
-      if (url === "/api/request-groups") return groups;
+      if (url === "/api/request-groups?scope=history") return groups;
       if (url === "/api/request-groups/REQ-FIRST") return groupDetail;
       return {status: "OK"};
     },
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
+  vm.runInContext(fs.readFileSync("static/js/request-details.js", "utf8"), context);
   vm.runInContext(fs.readFileSync("static/js/combined-requests.js", "utf8"), context);
 
   await context.listRequestGroups();
@@ -251,6 +254,15 @@ function createDomStubs(initialElements = {}) {
   assert.match(detailHtml, /Rejection Reason/);
   assert.match(detailHtml, /Missing unit IDs on Sheet 1\./);
   assert.match(detailHtml, /Request Timeline/);
+  assert.match(detailHtml, /Add Note/);
+
+  groupDetail.can_edit_request = false;
+  await context.openRequestGroup("REQ-FIRST", "requestHistoryDetail");
+  assert.match(detailHtml, /Owner: <b>Owner One<\/b>/);
+  assert.match(detailHtml, /Read only/);
+  assert.match(detailHtml, /Request Timeline/);
+  assert.doesNotMatch(detailHtml, /Add Note|Cancel Request|Edit Process Note|Review Request|Manage Templates/);
+  groupDetail.can_edit_request = true;
 
   // Test inline textarea validation on Reject
   const reviewMarkup = context.ownerRequestReviewActions({
@@ -283,6 +295,25 @@ function createDomStubs(initialElements = {}) {
     JSON.parse(fetchCalls[callsBeforeReview].options.body),
     {decision: "REJECTED", note: "Need clearer measurements"}
   );
+
+  // Approval sends one request without a confirmation or success dialog.
+  confirmPrompt = "";
+  confirmResult = false;
+  noteInput.value = "";
+  const approval = {disabled: false, isConnected: true, closest() { return null; }};
+  const rejectButton = {disabled: false};
+  approval.parentElement = {querySelectorAll: () => [approval, rejectButton]};
+  const callsBeforeApproval = fetchCalls.length;
+  const alertsBeforeApproval = alerts.length;
+  const approvalResult = context.reviewRequestGroup("REQ-FIRST", "APPROVED", approval);
+  assert.equal(approval.disabled, true);
+  assert.equal(rejectButton.disabled, true);
+  await context.reviewRequestGroup("REQ-FIRST", "APPROVED", approval);
+  await approvalResult;
+  assert.equal(confirmPrompt, "");
+  assert.equal(alerts.length, alertsBeforeApproval);
+  assert.equal(fetchCalls.length, callsBeforeApproval + 2); // POST + refresh GET
+  assert.deepEqual(JSON.parse(fetchCalls[callsBeforeApproval].options.body), {decision: "APPROVED", note: ""});
 
   // Complete without Excel respects confirmation
   const callsBeforeComplete = fetchCalls.length;

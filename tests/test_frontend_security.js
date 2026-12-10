@@ -251,6 +251,7 @@ async function runTests() {
       },
     };
     vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, "static/js/request-details.js"), "utf8"), ctx);
     vm.runInContext(fs.readFileSync(path.join(root, "static/js/combined-requests.js"), "utf8"), ctx);
 
     await ctx.openRequestGroup("GRP-1");

@@ -3,12 +3,11 @@ function workspaceMatchesQuick(group, filter) {
   if (filter === "review") return !group.waiting_for_process_submissions
     && (group.status === "PENDING_REVIEW" || Number(group.pending_review_process_count) > 0);
   if (filter === "overdue") return requestOverdueDays(group.due_date, group.status) > 0;
-  if (filter === "approved") return group.status === "APPROVED";
   return true;
 }
 
 function workspaceCounts(groups) {
-  return Object.fromEntries(["active", "review", "overdue", "approved"].map(filter =>
+  return Object.fromEntries(["active", "review", "overdue"].map(filter =>
     [filter, groups.filter(group => workspaceMatchesQuick(group, filter)).length]
   ));
 }
@@ -47,7 +46,7 @@ function filterWorkspaceRequests(groups, filters = {}) {
 
 function workspaceSummary(groups) {
   const counts = workspaceCounts(groups);
-  const labels = {active: "Active requests", review: "Awaiting review", overdue: "Overdue", approved: "Approved"};
+  const labels = {active: "Active requests", review: "Awaiting review", overdue: "Overdue"};
   return `<section class="workspace-stats" aria-label="Visible request summary">${Object.entries(counts).map(([filter, count]) =>
     `<button type="button" class="workspace-stat" data-filter="${filter}"
       onclick="openWorkspaceFilter(${J(filter)})"><span>${labels[filter]}</span><strong>${count}</strong></button>`
@@ -65,14 +64,12 @@ function openWorkspaceRequestRow(event, groupId) {
   openRequestGroup(groupId, "requestHistoryDetail");
 }
 
-function workspaceRequestTable(groups, selectedId, viewRole) {
+function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false) {
   if (!groups.length) return '<div class="empty" role="status">No requests match these filters.</div>';
   return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table" aria-label="Collection requests">
     <thead><tr><th scope="col">Request / product</th><th scope="col">Status</th><th scope="col">Due date</th>
-      <th scope="col">Approved</th><th scope="col">Operators${viewRole === "admin" ? " / Owner" : ""}</th></tr></thead>
+      ${showOwner ? '<th scope="col">Owner</th>' : ""}<th scope="col">Operators${viewRole === "admin" ? " / Owner" : ""}</th></tr></thead>
     <tbody>${groups.map(group => {
-      const total = Number(group.process_count || 0);
-      const approved = Number(group.approved_process_count);
       const overdue = requestOverdueDays(group.due_date, group.status);
       const overdueNames = Array.isArray(group.processes)
         ? group.processes
@@ -87,12 +84,13 @@ function workspaceRequestTable(groups, selectedId, viewRole) {
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>
-        <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small></td>
+        <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small>
+        ${group.created_at ? `<small>Created: <time datetime="${E(group.created_at)}">${E(formatSubmissionTimestamp(group.created_at))}</time></small>` : ""}</td>
         <td><span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
           ? "Waiting for remaining processes"
           : workflowStatusLabel(group.status))}</span><small data-priority="${E(group.priority || "")}">${E(group.priority || "No")} priority</small></td>
         <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}</td>
-        <td>${Number.isFinite(approved) ? `<span>Approved ${approved}/${total}</span><progress max="${Math.max(1, total)}" value="${approved}" aria-label="Approved ${approved} of ${total} processes"></progress>` : `<span>${total} processes</span>`}</td>
+        ${showOwner ? `<td>${E(group.created_by || "-")}</td>` : ""}
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }

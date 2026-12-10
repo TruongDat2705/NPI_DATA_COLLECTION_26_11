@@ -159,12 +159,11 @@ files and upload files for other processes in the same Request. **Assigned**
 shows the process assignee. **Uploaded by** identifies the account that
 uploaded each file.
 
-Operators use **Submit Request** to send their assigned processes. An Operator
-assigned only to processes that do not require Excel can submit before colleagues
-upload their files. The drawer shows which processes are still waiting. The
-Owner gets a review notification when the final Operator submits and can then
-approve or reject the Request as a whole. The 24-hour review reminder starts
-after the latest process submission.
+Any Operator assigned to the Request can use **Submit Request** to send all
+open processes for review. If a process requires Excel, the Request needs at
+least one file. The confirmation identifies when some open processes will be
+submitted without files. The Owner receives one notification and can approve
+or reject the full Request. The review reminder starts 24 hours after submission.
 
 ## Functions
 - Data Requirement is retained.

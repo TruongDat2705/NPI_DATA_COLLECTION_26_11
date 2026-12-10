@@ -56,11 +56,12 @@ function makeHarness(previewResponses) {
 }
 
 (async () => {
-  // 1. Button labels distinguish Excel vs non-Excel filenames
+  // 1. Submission actions use the same short labels for every file type.
   {
     const {context} = makeHarness(() => ({}));
-    assert.match(context.submissionActionButtons("SUB-1", "data.xlsx"), /Preview Excel/);
-    assert.match(context.submissionActionButtons("SUB-2", "scope.pdf"), /Preview File/);
+    const actions = context.submissionActionButtons("SUB-1");
+    assert.match(actions, />Preview<\/button>/);
+    assert.match(actions, />Download<\/button>/);
   }
 
   // 2. Image preview renders inline image without Show Data Analysis
@@ -75,7 +76,7 @@ function makeHarness(previewResponses) {
     assert.match(work.innerHTML, /File Preview: photo\.png/);
     assert.match(work.innerHTML, /<img class="file-preview-image" src="\/api\/submissions\/SUB-IMG\/preview\/file"/);
     assert.doesNotMatch(work.innerHTML, /Show Data Analysis/);
-    assert.match(work.innerHTML, /Download Original/);
+    assert.match(work.innerHTML, /id="previewDownloadButton">Download<\/button>/);
     assert.ok(isDownloadBound());
   }
 
@@ -130,7 +131,7 @@ function makeHarness(previewResponses) {
     }));
     await context.openPreview("SUB-DOCX");
     assert.match(work.innerHTML, /Preview is not supported for this file format/);
-    assert.match(work.innerHTML, /Download Original/);
+    assert.match(work.innerHTML, /id="previewDownloadButton">Download<\/button>/);
     assert.doesNotMatch(work.innerHTML, /Show Data Analysis/);
   }
 

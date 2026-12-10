@@ -216,6 +216,13 @@ class RequestGroupCreationTests(unittest.TestCase):
                     changed_at TEXT,
                     note TEXT
                 );
+                CREATE TABLE request_tab_reads (
+                    user_id INTEGER,
+                    tab_key TEXT,
+                    request_id TEXT,
+                    read_at_utc TEXT,
+                    PRIMARY KEY (user_id, tab_key, request_id)
+                );
                 CREATE TABLE audit_logs (
                     audit_log_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id INTEGER,
@@ -810,7 +817,7 @@ class RequestGroupCreationTests(unittest.TestCase):
         )
         self.assertEqual(ne_review.status_code, 200, ne_review.get_json())
 
-    def test_other_owner_cannot_view_or_mutate_another_owners_group(self):
+    def test_owner_history_shares_read_access_without_edits_or_other_owners_badges(self):
         with self.database.connect() as connection:
             connection.execute("DROP TRIGGER fail_second_child")
         created = self.client.post(
@@ -837,14 +844,22 @@ class RequestGroupCreationTests(unittest.TestCase):
         )
         submissions_route.submission_engine.submit(uploaded["submissionId"], "Test Operator")
 
-        # Owner B cannot see or mutate Owner A's group or preview its submission
+        # Owner B sees the group in shared history only and cannot edit it.
         self.auth_user = SecondOwnerUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = SecondOwnerUser.id
         self.assertEqual(self.client.get("/api/request-groups").get_json(), [])
-        self.assertEqual(
-            self.client.get(f"/api/request-groups/{group_id}").status_code, 403
-        )
+        history = self.client.get("/api/request-groups?scope=history").get_json()
+        self.assertEqual([(g["group_id"], g["created_by"]) for g in history], [(group_id, "Test Owner")])
+        self.assertEqual(history, self.client.get("/api/request-groups?scope=history&product=PRODUCT").get_json())
+        self.assertEqual(self.client.get("/api/request-groups?scope=history&status=PENDING_REVIEW").get_json(), [])
+        detail = self.client.get(f"/api/request-groups/{group_id}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertFalse(detail.get_json()["can_edit_request"])
+        self.assertEqual(self.client.get("/api/request-counts").get_json()["total"], 0)
+        self.assertEqual(self.client.post("/api/request-tabs/TOTAL/read").status_code, 200)
+        with self.database.connect() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM request_tab_reads").fetchone()[0], 0)
         self.assertEqual(
             self.client.post(
                 f"/api/request-groups/{group_id}/review",
@@ -870,8 +885,14 @@ class RequestGroupCreationTests(unittest.TestCase):
             self.client.get(
                 f"/api/submissions/{uploaded['submissionId']}/preview"
             ).status_code,
-            403,
+            200,
         )
+        self.assertEqual(self.client.post(
+            f"/api/request-groups/{group_id}/notes", json={"note": "Not mine"}
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            f"/api/request-groups/{group_id}/processes/{req_id}/note", json={"note": "Not mine"}
+        ).status_code, 403)
 
         # Admin can list, view detail, and preview submission
         self.auth_user = GroupAdminUser()
@@ -895,6 +916,8 @@ class RequestGroupCreationTests(unittest.TestCase):
         self.auth_user = GroupCreationUser()
         with self.client.session_transaction() as session:
             session["_user_id"] = GroupCreationUser.id
+        self.assertTrue(self.client.get(f"/api/request-groups/{group_id}").get_json()["can_edit_request"])
+        self.assertEqual(self.client.get("/api/request-counts").get_json()["total"], 1)
         self.assertEqual(
             [g["group_id"] for g in self.client.get("/api/request-groups").get_json()],
             [group_id],
@@ -912,6 +935,26 @@ class RequestGroupCreationTests(unittest.TestCase):
             ).status_code,
             200,
         )
+
+        standalone = request_records.request_engine.create({
+            "packageCode": "PKG",
+            "productCode": "PRODUCT",
+            "processCode": "P1",
+            "createdBy": "Test Owner",
+            "createdByUserId": GroupCreationUser.user_id,
+        })
+        self.auth_user = SecondOwnerUser()
+        with self.client.session_transaction() as session:
+            session["_user_id"] = SecondOwnerUser.id
+        self.assertEqual(
+            {group["group_id"] for group in self.client.get("/api/request-groups?scope=history").get_json()},
+            {group_id, standalone["request_id"]},
+        )
+        detail = self.client.get(f"/api/request-groups/{standalone['request_id']}").get_json()
+        self.assertTrue(detail["is_single_request"])
+        self.assertEqual(detail["created_at"], standalone["created_at"])
+        self.assertFalse(detail["can_edit_request"])
+        self.assertEqual(self.client.get("/api/request-counts").get_json()["total"], 0)
 
     def test_owner_can_reassign_multiple_operators_at_group_level(self):
         with self.database.connect() as connection:

@@ -293,7 +293,7 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             409,
         )
 
-    def test_split_operators_submit_only_their_processes_before_group_review(self):
+    def test_one_assigned_operator_submits_the_full_request(self):
         owner = self._client_as(2)
         workbook_operator = self._client_as(4)
         visual_operator = self._client_as(5)
@@ -315,6 +315,28 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
         group = created.get_json()
         workbook_id, visual_id = group["requestIds"]
         group_url = f"/api/request-groups/{group['groupId']}"
+        note_url = f"{group_url}/processes/{workbook_id}/operator-note"
+        outsider = self._client_as(6)
+        self.assertEqual(outsider.put(note_url, json={"note": "Outside Request"}).status_code, 403)
+        self.assertEqual(owner.put(note_url, json={"note": "Not an Operator"}).status_code, 403)
+        self.assertEqual(visual_operator.put(
+            f"{group_url}/processes/REQ-MISSING/operator-note", json={"note": "Invalid process"},
+        ).status_code, 404)
+        self.assertEqual(visual_operator.put(note_url, json={"note": " "}).status_code, 400)
+        added = visual_operator.put(note_url, json={"note": "Measured on station 2"})
+        self.assertEqual(added.status_code, 200, added.get_json())
+        original_note = added.get_json()["operatorNotes"][0]
+        self.assertEqual(original_note["authorUserId"], 5)
+        self.assertEqual(workbook_operator.put(
+            note_url, json={"note": "Workbook checked"}
+        ).status_code, 200)
+        self.assertEqual(workbook_operator.put(note_url, json={
+            "note": "Try editing another Operator's note",
+            "expectedUpdatedAt": original_note["updatedAt"],
+        }).status_code, 409)
+        outsider_detail = outsider.get(group_url).get_json()
+        self.assertFalse(outsider_detail["can_edit_operator_note"])
+        self.assertNotIn("operator_notes", outsider_detail["processes"][0])
         with self.db.connect() as conn:
             for actor, process_name in [(4, "Wafer Saw"), (5, "Visual Inspection")]:
                 self.assertEqual(create_process_due_date_reminders(
@@ -333,15 +355,28 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             "expectedSubmissionIds": {},
             "processNotes": {visual_id: "Inspection complete"},
         })
-        self.assertEqual(visual.status_code, 200, visual.get_json())
-        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REVIEW"])
-        self.assertTrue(owner.get(group_url).get_json()["waiting_for_process_submissions"])
+        self.assertEqual(visual.status_code, 400, visual.get_json())
+        self.assertEqual(visual.get_json()["status"], "FILES_REQUIRED")
+        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REQUEST"])
         self.assertNotIn(group["groupId"], [
             item["group_id"] for item in owner.get("/api/request-groups?status=PENDING_REVIEW").get_json()
         ])
         review = owner.post(f"{group_url}/review", json={"decision": "APPROVED"})
         self.assertEqual(review.status_code, 409, review.get_json())
-        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REVIEW"])
+        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REQUEST"])
+
+        draft = workbook_operator.post(
+            f"/api/requests/{workbook_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "draft.xlsx")},
+        )
+        self.assertEqual(draft.status_code, 201, draft.get_json())
+        draft_url = f"/api/submissions/{draft.get_json()['submissionId']}"
+        self.assertEqual(outsider.delete(draft_url).status_code, 403)
+        self.assertEqual(owner.delete(draft_url).status_code, 403)
+        deleted = visual_operator.delete(draft_url)
+        self.assertEqual(deleted.status_code, 200, deleted.get_json())
+        self.assertEqual(deleted.get_json()["activeSubmissions"], [])
+        self.assertEqual(workbook_operator.get(f"{draft_url}/preview").status_code, 404)
 
         upload = visual_operator.post(
             f"/api/requests/{workbook_id}/upload",
@@ -350,12 +385,10 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
         self.assertEqual(upload.status_code, 201, upload.get_json())
         uploaded_id = upload.get_json()["submissionId"]
         self.assertEqual(upload.get_json()["activeSubmissions"][0]["uploaded_by"], "Operator Two")
-        self.assertFalse(upload.get_json()["canRemove"])
+        self.assertTrue(upload.get_json()["canRemove"])
         file_url = f"/api/submissions/{uploaded_id}"
         self.assertEqual(visual_operator.get(f"{file_url}/preview").status_code, 200)
         self.assertEqual(workbook_operator.get(f"{file_url}/preview").status_code, 200)
-        self.assertEqual(visual_operator.delete(file_url).status_code, 403)
-        outsider = self._client_as(6)
         self.assertEqual(outsider.get(f"{file_url}/preview").status_code, 403)
         self.assertEqual(outsider.post(
             f"/api/requests/{workbook_id}/upload",
@@ -364,16 +397,81 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
         process = visual_operator.get(group_url).get_json()["processes"][0]
         self.assertEqual(process["assigned_operators"], "Operator One")
         self.assertEqual(process["submissions"][0]["uploaded_by"], "Operator Two")
-        workbook = workbook_operator.post(f"{group_url}/submit", json={
+        self.assertEqual(outsider.post(f"{group_url}/submit").status_code, 403)
+        stale = visual_operator.post(f"{group_url}/submit", json={"expectedSubmissionIds": {}})
+        self.assertEqual(stale.status_code, 409, stale.get_json())
+        self.assertEqual(states(), ["PENDING_REQUEST", "PENDING_REQUEST"])
+        submitted = visual_operator.post(f"{group_url}/submit", json={
             "expectedSubmissionIds": {workbook_id: [uploaded_id]},
+            "processNotes": {visual_id: "Inspection complete"},
         })
-        self.assertEqual(workbook.status_code, 200, workbook.get_json())
+        self.assertEqual(submitted.status_code, 200, submitted.get_json())
+        self.assertEqual(submitted.get_json()["processCount"], 2)
+        self.assertEqual(submitted.get_json()["remainingProcessCount"], 0)
         self.assertEqual(states(), ["PENDING_REVIEW", "PENDING_REVIEW"])
+        self.assertEqual(visual_operator.delete(file_url).status_code, 409)
+        self.assertEqual(workbook_operator.post(f"{group_url}/submit").status_code, 400)
+        with self.db.connect() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE request_id=? AND user_id=2 "
+                "AND notification_type='REQUEST_GROUP_PENDING_REVIEW'",
+                (group["groupId"],),
+            ).fetchone()[0]
+            self.assertEqual(count, 1)
+        updated = visual_operator.put(note_url, json={
+            "note": "Measured on station 3",
+            "expectedUpdatedAt": original_note["updatedAt"],
+        })
+        self.assertEqual(updated.status_code, 200, updated.get_json())
+        self.assertEqual(visual_operator.put(note_url, json={
+            "note": "Stale editor",
+            "expectedUpdatedAt": original_note["updatedAt"],
+        }).status_code, 409)
+        detail = owner.get(group_url).get_json()
+        self.assertEqual(detail["processes"][0]["status"], "PENDING_REVIEW")
+        self.assertEqual(
+            {note["authorUserId"]: note["text"] for note in detail["processes"][0]["operator_notes"]},
+            {4: "Workbook checked", 5: "Measured on station 3"},
+        )
+        self.assertEqual(detail["processes"][1]["operator_note"], "Inspection complete")
         self.assertEqual(owner.get(f"{file_url}/preview").status_code, 200)
         self.assertFalse(owner.get(group_url).get_json()["waiting_for_process_submissions"])
         review = owner.post(f"{group_url}/review", json={"decision": "APPROVED"})
         self.assertEqual(review.status_code, 200, review.get_json())
         self.assertEqual(states(), ["APPROVED", "APPROVED"])
+
+    def test_group_submit_completes_a_legacy_partially_submitted_request(self):
+        owner = self._client_as(2)
+        first_operator = self._client_as(4)
+        created = owner.post("/api/request-groups", json={
+            "packageCode": "PKG-1",
+            "productCode": "PROD-1",
+            "build": "Qual",
+            "priority": "Medium",
+            "processes": [
+                {"processCode": "SAW", "processName": "Saw", "requiresExcel": True,
+                 "assignedOperatorUserIds": [4], "items": []},
+                {"processCode": "AOI", "processName": "AOI", "requiresExcel": True,
+                 "assignedOperatorUserIds": [5], "items": []},
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        group = created.get_json()
+        group_url = f"/api/request-groups/{group['groupId']}"
+        first_request_id = group["requestIds"][0]
+        uploaded = first_operator.post(
+            f"/api/requests/{first_request_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "measurements.xlsx")},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.get_json())
+        self.sub_engine.submit(uploaded.get_json()["submissionId"], "Operator One")
+        self.assertTrue(owner.get(group_url).get_json()["waiting_for_process_submissions"])
+
+        submitted = first_operator.post(f"{group_url}/submit", json={"expectedSubmissionIds": {}})
+        self.assertEqual(submitted.status_code, 200, submitted.get_json())
+        detail = owner.get(group_url).get_json()
+        self.assertEqual([process["status"] for process in detail["processes"]], ["PENDING_REVIEW"] * 2)
+        self.assertFalse(detail["waiting_for_process_submissions"])
 
     def test_standalone_request_operator_submit_note(self):
         operator = self._client_as(4)

@@ -19,6 +19,7 @@ from src.request_metadata_store import (
     load_group_metadata,
     load_request_metadata,
     save_group_metadata,
+    save_process_operator_note,
     save_request_metadata,
     update_request_assigned_operators,
     update_request_process_note,
@@ -293,8 +294,6 @@ _LIST_GROUPS_SQL = """
            COUNT(p.id) AS process_count,
            SUM(CASE WHEN r.status = 'PENDING_REVIEW' THEN 1 ELSE 0 END)
                AS pending_review_process_count,
-           SUM(CASE WHEN r.status = 'APPROVED' THEN 1 ELSE 0 END)
-               AS approved_process_count,
            GROUP_CONCAT(DISTINCT r.status) AS process_statuses,
            (
                SELECT GROUP_CONCAT(operator_name, ', ')
@@ -327,7 +326,7 @@ _LIST_GROUPS_SQL = """
         OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
-        ? != 'OWNER'
+        ?
         OR g.created_by_user_id = ?
     )
     GROUP BY g.group_id
@@ -338,8 +337,6 @@ _LIST_GROUPS_BY_PRODUCT_SQL = """
            COUNT(p.id) AS process_count,
            SUM(CASE WHEN r.status = 'PENDING_REVIEW' THEN 1 ELSE 0 END)
                AS pending_review_process_count,
-           SUM(CASE WHEN r.status = 'APPROVED' THEN 1 ELSE 0 END)
-               AS approved_process_count,
            GROUP_CONCAT(DISTINCT r.status) AS process_statuses,
            (
                SELECT GROUP_CONCAT(operator_name, ', ')
@@ -373,7 +370,7 @@ _LIST_GROUPS_BY_PRODUCT_SQL = """
         OR (? NOT IN ('PENDING_REVIEW', 'PENDING_REQUEST', 'REJECTED') AND g.status = ?)
     )
       AND (
-        ? != 'OWNER'
+        ?
         OR g.created_by_user_id = ?
     )
     GROUP BY g.group_id
@@ -385,7 +382,7 @@ _LIST_STANDALONE_SQL = """
     WHERE r.request_group_id IS NULL
       AND (? = '' OR r.status = ?)
       AND (
-        ? != 'OWNER'
+        ?
         OR r.created_by_user_id = ?
     )
 """
@@ -397,7 +394,7 @@ _LIST_STANDALONE_BY_PRODUCT_SQL = """
       AND r.product_code = ?
       AND (? = '' OR r.status = ?)
       AND (
-        ? != 'OWNER'
+        ?
         OR r.created_by_user_id = ?
     )
 """
@@ -408,7 +405,9 @@ _LIST_STANDALONE_BY_PRODUCT_SQL = """
 def list_request_groups():
     status = request.args.get("status", "").strip().upper()
     product = request.args.get("product", "").strip()
-    role = current_user.approved_role
+    include_other_owners = current_user.approved_role != "OWNER" or (
+        not status and request.args.get("scope") == "history"
+    )
     user_id = current_user.user_id
     with database.connect() as connection:
         if product:
@@ -422,7 +421,7 @@ def list_request_groups():
                     status,
                     status,
                     status,
-                    role,
+                    include_other_owners,
                     user_id,
                 ),
             ).fetchall()
@@ -436,7 +435,7 @@ def list_request_groups():
                     status,
                     status,
                     status,
-                    role,
+                    include_other_owners,
                     user_id,
                 ),
             ).fetchall()
@@ -507,12 +506,12 @@ def list_request_groups():
         if product:
             standalone_rows = connection.execute(
                 _LIST_STANDALONE_BY_PRODUCT_SQL,
-                (product, status, status, role, user_id),
+                (product, status, status, include_other_owners, user_id),
             ).fetchall()
         else:
             standalone_rows = connection.execute(
                 _LIST_STANDALONE_SQL,
-                (status, status, role, user_id),
+                (status, status, include_other_owners, user_id),
             ).fetchall()
         for row in standalone_rows:
             request_data = dict(row)
@@ -541,9 +540,6 @@ def list_request_groups():
                 "assigned_operators": request_data["assigned_operator_name"],
                 "created_at": request_data["created_at"],
                 "process_count": 1,
-                "approved_process_count": int(
-                    request_data["status"] == "APPROVED"
-                ),
                 "pending_review_process_count": int(
                     request_data["status"] == "PENDING_REVIEW"
                 ),
@@ -595,6 +591,7 @@ def _waiting_for_process_submissions(group_status, process_statuses):
 @request_blueprint.get("/api/request-groups/<string:group_id>")
 @require_role("ADMIN", "OWNER", "OPERATOR")
 def get_request_group(group_id):
+    is_owner = current_user.approved_role == "OWNER"
     with database.connect() as connection:
         group = connection.execute(
             "SELECT * FROM request_groups WHERE group_id = ?",
@@ -610,8 +607,6 @@ def get_request_group(group_id):
                     "status": "NOT_FOUND",
                     "message": "Request was not found.",
                 }), 404
-            if not owner_can_access(request_row["created_by_user_id"]):
-                return forbidden_other_owner_response()
             request_data = dict(request_row)
             req_meta = load_request_metadata(
                 request_data["request_id"],
@@ -648,6 +643,8 @@ def get_request_group(group_id):
                 "extra_field_labels": req_meta["fieldLabels"],
                 "status": request_data["status"],
                 "created_by": request_data["created_by"],
+                "created_at": request_data["created_at"],
+                "can_edit_request": is_owner and owner_can_access(request_data["created_by_user_id"]),
                 "assigned_operator_name": request_data["assigned_operator_name"],
                 "reviewed_by": request_data.get("reviewed_by"),
                 "reviewed_at": request_data.get("reviewed_at"),
@@ -739,9 +736,8 @@ def get_request_group(group_id):
                 }],
             }
             return jsonify(result), 200
-        if not owner_can_access(group["created_by_user_id"]):
-            return forbidden_other_owner_response()
         result = dict(group)
+        result["can_edit_request"] = is_owner and owner_can_access(group["created_by_user_id"])
         group_meta = load_group_metadata(
             group_id,
             database_path=database.database_path,
@@ -765,6 +761,10 @@ def get_request_group(group_id):
         result["assigned_operator_user_ids"] = [
             int(row["operator_user_id"]) for row in operator_rows
         ]
+        is_operator = current_user.approved_role == "OPERATOR"
+        result["can_edit_operator_note"] = (
+            is_operator and current_user.user_id in result["assigned_operator_user_ids"]
+        )
         result["processes"] = []
         group_config = load_process_groups()
         for row in connection.execute(
@@ -798,6 +798,8 @@ def get_request_group(group_id):
             process["template_profile_label"] = profile_meta["label"] if profile_meta else ""
             process["process_note"] = proc_meta.get("processNote") or ""
             process["operator_note"] = proc_meta.get("operatorNote") or ""
+            if not is_operator or result["can_edit_operator_note"]:
+                process["operator_notes"] = list((proc_meta.get("operatorNotes") or {}).values())
             proc_group = resolve_group_for_process(process.get("process_code"), config=group_config)
             process["process_group_code"] = proc_group["groupCode"]
             process["process_group_name"] = proc_group["groupName"]
@@ -897,10 +899,6 @@ def get_request_group(group_id):
             result["processes"].append(process)
         result["pending_review_process_count"] = sum(
             process["status"] == "PENDING_REVIEW"
-            for process in result["processes"]
-        )
-        result["approved_process_count"] = sum(
-            process["status"] == "APPROVED"
             for process in result["processes"]
         )
         process_statuses = {
@@ -3493,6 +3491,59 @@ def update_request_process_templates(group_id, request_id):
         "requestId": request_id,
         "selectedTemplates": selected_descriptors,
     }), 200
+
+
+@request_blueprint.put(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/operator-note"
+)
+@require_role("OPERATOR")
+def save_request_group_operator_note(group_id, request_id):
+    payload = request.get_json(silent=True)
+    note = payload.get("note") if isinstance(payload, dict) else None
+    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Enter an Operator note of 1 to 1000 characters.",
+        }), 400
+    expected_updated_at = payload.get("expectedUpdatedAt")
+    if expected_updated_at is not None and not isinstance(expected_updated_at, str):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Invalid note version.",
+        }), 400
+
+    user_id = current_user.user_id
+    saved_note = {
+        "authorUserId": user_id,
+        "author": current_user_display_name(),
+        "text": note.strip(),
+        "updatedAt": utc_now_text(),
+    }
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not operator_assigned_to_group(connection, group_id, user_id):
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "Only Operators assigned to this Request can add or edit process notes.",
+            }), 403
+        process = connection.execute(
+            "SELECT 1 FROM request_group_processes WHERE group_id=? AND request_id=?",
+            (group_id, request_id),
+        ).fetchone()
+        if process is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process was not found in this Request.",
+            }), 404
+        notes = save_process_operator_note(
+            request_id, user_id, saved_note, expected_updated_at, database.database_path,
+        )
+    if notes is None:
+        return jsonify({
+            "status": "CONFLICT",
+            "message": "Your note changed. Reopen the Request to see the latest version.",
+        }), 409
+    return jsonify({"operatorNotes": list(notes.values())}), 200
 
 
 @request_blueprint.post(

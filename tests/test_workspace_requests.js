@@ -9,6 +9,7 @@ const context = {
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"),
   J: value => context.E(JSON.stringify(value ?? "")),
   workflowStatusLabel: value => value,
+  formatSubmissionTimestamp: value => new Date(value).toISOString(),
   requestOverdueDays: (due, status) => due === "2000-01-01" && !["APPROVED", "CANCELLED"].includes(status) ? 1 : 0,
   openRequestGroup: (id, target) => openedRequests.push([id, target]),
   window: {getSelection: () => ({toString: () => selectedText})},
@@ -16,14 +17,14 @@ const context = {
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
 const groups = [
-  {group_id: "A", group_name: "Alpha", lot_id: "LOT-9", status: "PENDING_REQUEST", due_date: "2000-01-01", priority: "Low", process_count: 2, approved_process_count: 1},
+  {group_id: "A", group_name: "Alpha", lot_id: "LOT-9", status: "PENDING_REQUEST", created_at: "2026-12-09T08:30:00+00:00", due_date: "2000-01-01", priority: "Low", process_count: 2},
   {group_id: "B", group_name: "Beta", status: "PENDING_REQUEST", pending_review_process_count: 1, priority: "High", product_code: "P2", assigned_operators: "Alex", processes: [{request_id: "CHILD", process_name: "Assembly"}]},
-  {group_id: "C", group_name: "<script>", status: "APPROVED", due_date: "2000-01-01", process_count: 1, approved_process_count: 1},
+  {group_id: "C", group_name: "<script>", status: "APPROVED", due_date: "2000-01-01", process_count: 1},
   {group_id: "D", status: "CANCELLED", due_date: "2000-01-01"},
 ];
 const ids = filtered => Array.from(filtered, row => row.group_id);
 test("KPI counts distinguish terminal, overdue and process-level review states", () => {
-  assert.equal(JSON.stringify(context.workspaceCounts(groups)), JSON.stringify({active: 2, review: 1, overdue: 1, approved: 1}));
+  assert.equal(JSON.stringify(context.workspaceCounts(groups)), JSON.stringify({active: 2, review: 1, overdue: 1}));
   const partial = {...groups[1], waiting_for_process_submissions: true};
   assert.equal(context.workspaceCounts([partial]).review, 0);
   assert.match(context.workspaceRequestTable([partial], "", "owner"), /Waiting for remaining processes/);
@@ -54,15 +55,21 @@ test("latest due date and lowest priority sort keep missing values last and pres
   assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "priority-lowest"})), ["B", "C", "A", "D", "E"]);
   assert.deepEqual(ids(records), ["A", "B", "C", "D", "E"]);
 });
-test("request table escapes real data, separates due date and states, and uses actual approved counts", () => {
-  const html = context.workspaceRequestTable(groups, "A", "admin");
-  assert.match(html, /<table class="request-history-table" aria-label="Collection requests">/);
-  assert.doesNotMatch(html, /Open a request for process-level actions/);
-  assert.match(html, /&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
-  assert.match(html, /Approved 1\/2/);
-  assert.match(html, /aria-pressed="true"/);
-  assert.match(html, /requestHistoryDetail/);
+test("request tables keep status without an approval progress column", () => {
+  for (const role of ["admin", "owner", "operator"]) {
+    const html = context.workspaceRequestTable(groups, "A", role);
+    assert.match(html, /<table class="request-history-table" aria-label="Collection requests">/);
+    assert.match(html, /&lt;script&gt;/);
+    assert.doesNotMatch(html, /<script>|<th scope="col">Approved<\/th>|<progress/);
+    assert.match(html, /data-workflow-status="APPROVED"/);
+    assert.match(html, /Created: <time datetime="2026-12-09T08:30:00\+00:00">2026-12-09T08:30:00\.000Z<\/time>/);
+    assert.match(html, /aria-pressed="true"/);
+    assert.match(html, /requestHistoryDetail/);
+  }
+  const ownerHistory = context.workspaceRequestTable([{...groups[0], created_by: "Owner <One>"}], "A", "owner", true);
+  assert.match(ownerHistory, /<th scope="col">Owner<\/th>/);
+  assert.match(ownerHistory, /<td>Owner &lt;One&gt;<\/td>/);
+  assert.doesNotMatch(ownerHistory, /<th scope="col">Approved<\/th>|<progress/);
 });
 test("production shell wires real wizard and keeps one main landmark with role-protected Admin entry", () => {
   const html = fs.readFileSync("static/index.html", "utf8");

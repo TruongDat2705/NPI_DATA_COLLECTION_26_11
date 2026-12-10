@@ -73,6 +73,36 @@ Cập nhật gần nhất: **2026-12-10**. Tài liệu này theo dõi phiên b�
 | Host | Operator xác nhận cập nhật lên `1.1.13` ngày 2026-12-04; `/health/ready` tại `http://vnbh01ws0004:9172` trả `200 OK` (`ui: "1.1.13"`, `backend: "1.1.13"`, `schemaDigest: 5f5f75ed...`). Bản `1.1.22` **đã publish, chưa cài lên host** |
 | Cài đặt và rollback | [Supervisor web release 1.1.4](SUPERVISOR_WEB_RELEASE_114.md) |
 
+## Chuẩn bị phát hành 1.1.23
+
+Cặp UI/Backend `1.1.23` đã sẵn sàng trong Git, nhưng chưa build hoặc publish
+lên SMB vì máy phát triển không có quyền truy cập share. Cặp này giữ schema
+`npi-fresh-baseline-1`, không đổi dependency và tương thích với cặp `1.1.22`
+theo khai báo của builder. Chưa cài phiên bản này lên host.
+
+Thay đổi gồm gửi toàn bộ Request để Owner duyệt một lần; Operator Notes lưu
+riêng theo tài khoản; xóa file đang chờ duyệt trong Request; và cập nhật
+Request History, Request details, Overview, trạng thái cùng điều hướng.
+
+Kiểm tra local bằng Python 3.11.9: JavaScript `79/79` pass; 64 test Python
+nghiệp vụ liên quan pass; bộ `test_typed_releases`, `test_release_app`,
+`test_runtime_root` và `test_backup_data` đạt `42` test, có `1` skip có điều
+kiện; `git diff --check` sạch. `test_backend_security` còn một lỗi fixture
+`/api/operators` và một test cần file `NPI Data Collection.exe` không có
+trong checkout. Bandit không cài trong môi trường.
+
+Trên máy có quyền SMB, sau khi lấy commit mới nhất từ `main`, chạy từ project
+root bằng môi trường Python 3.11:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\publish_release.py --version 1.1.23 --skip-tests --notes "Request workflow, history, operator notes, and file management updates."
+```
+
+Publisher đọc cặp hiện hành trên share, từ chối version đã tồn tại, tạo ZIP,
+checksum và pair descriptor rồi đọc lại dữ liệu sau khi copy. Lệnh trên chỉ
+publish, không cài lên host. Ghi các SHA-256 mà lệnh tạo ra vào mục phát hành
+này sau khi xác minh trên SMB.
+
 ## Phát hành 1.1.22
 
 Ngày 2026-12-10, cặp UI/Backend `1.1.22` được build bằng Python 3.11.9 từ

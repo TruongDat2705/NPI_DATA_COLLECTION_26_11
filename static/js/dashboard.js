@@ -158,7 +158,7 @@ function dashboardActionQueue(actionQueue) {
           `;
         }).join("")}
       </div>
-      <button type="button" class="workspace-queue-more" onclick="openDashboardAction(${J(role === "owner" ? "review" : "history")})">Open request list · ${totalCount} needing attention</button>
+      <button type="button" class="workspace-queue-more" onclick="openDashboardAction(${J(role === "operator" ? "pending" : "review")})">Open request list · ${totalCount} needing attention</button>
     </section>
   `;
 }

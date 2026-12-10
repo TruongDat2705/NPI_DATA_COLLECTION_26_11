@@ -63,7 +63,8 @@ function moveCombinedWizard(direction) {
       <dl class="combined-review-details"><dt>Request</dt><dd>${E(payload.groupName || payload.productName)}</dd>
       <dt>Product</dt><dd>${E(payload.productCode)} · ${E(payload.productName)}</dd>
       <dt>Build</dt><dd>${E(payload.build)}</dd>
-      <dt>Lot / quantity</dt><dd>${E(payload.lotId || "-")} · ${E(payload.quantity || "-")}</dd>
+      <dt>Lot ID</dt><dd>${E(payload.lotId || "-")}</dd>
+      <dt>Quantity</dt><dd>${E(payload.quantity || "-")}</dd>
       ${showLaserscribe ? `<dt>Laserscribe</dt><dd>${E(payload.laserscribe || "-")}</dd>` : ""}
       ${(payload.customFieldDefs || []).map(cf => `<dt>${E(cf.label)}</dt><dd>${E(payload.extraFields?.[cf.code] || "-")}</dd>`).join("")}
       <dt>Note</dt><dd>${E(payload.note || "-")}</dd></dl>

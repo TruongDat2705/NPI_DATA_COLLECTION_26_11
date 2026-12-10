@@ -38,8 +38,8 @@ function escapeHtml(value) {
   );
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /form_&lt;script&gt;\.xlsx/);
-  assert.match(html, /Preview Excel/);
-  assert.match(html, /Preview File/);
+  assert.equal((html.match(/>Preview<\/button>/g) || []).length, 2);
+  assert.equal((html.match(/>Download<\/button>/g) || []).length, 2);
   assert.match(html, /removePendingSubmission/);
 }
 

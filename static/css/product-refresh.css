@@ -342,6 +342,68 @@ body:has(#mainNavigation) #dashboard .card {
   box-shadow: none;
 }
 
+.panel.request-notes { padding: 12px 16px; }
+.request-notes > h3 { margin: 0 0 8px; font-size: 1rem; }
+.request-note-list { margin: 0; padding: 0; list-style: none; }
+.request-notes > .request-note-content + .request-note-list > li:first-child,
+.request-note-list > li + li {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--npi-line);
+}
+.request-note-list time { display: block; margin-bottom: 2px; color: var(--npi-muted); font-size: .75rem; }
+.request-note-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 8px;
+}
+.request-note-content + .request-note-form,
+.request-note-list + .request-note-form { margin-top: 12px; }
+.request-note-form textarea { padding: 6px 8px; }
+.request-note-form button { white-space: nowrap; }
+.request-note-feedback {
+  grid-column: 1 / -1;
+  color: var(--npi-muted);
+  font-size: .875rem;
+}
+.request-note-feedback:not(:empty) { margin-top: 6px; }
+
+#work,
+#requestHistoryDetail {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+:is(#work, #requestHistoryDetail) :is(
+  .request-meta > div,
+  .request-process-title,
+  .form-grid > label,
+  .process-template-multi-item > span,
+  .submission-file-meta,
+  input,
+  select,
+  textarea
+) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+:is(#work, #requestHistoryDetail) :is(.wrap td, .tag) {
+  white-space: normal;
+}
+:is(#work, #requestHistoryDetail) textarea:not(.combined-data-field) {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
+@supports (field-sizing: content) {
+  :is(#work, #requestHistoryDetail) textarea:not(.combined-data-field) {
+    field-sizing: content;
+    min-block-size: 34px;
+    max-block-size: 16rem;
+    overflow-y: auto;
+  }
+}
+
 body:has(#mainNavigation) .dashboard-welcome { padding: 22px 24px; }
 body:has(#mainNavigation) .dashboard-action-queue { margin: 16px 0; }
 body:has(#mainNavigation) .dashboard-action-items {
@@ -1492,12 +1554,11 @@ body.workspace-app:has(#mainNavigation) #workspaceContent>section>.panel{margin:
 body.workspace-app:has(#mainNavigation) #dashboard .dashboard-welcome{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;max-width:none;margin:0 0 16px;padding:0;border:0;border-radius:0;box-shadow:none;background:none;gap:12px}
 body.workspace-app:has(#mainNavigation) .dashboard-welcome h2{font-size:23px;margin:0 0 4px}
 body.workspace-app:has(#mainNavigation) .dashboard-welcome p{margin:0;max-width:60ch;font-size:13px}
-body.workspace-app:has(#mainNavigation) .workspace-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+body.workspace-app:has(#mainNavigation) .workspace-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 16px}
 body.workspace-app:has(#mainNavigation) .workspace-stat{--stat-ink:var(--npi-info);--stat-soft:var(--npi-info-soft);--stat-line:var(--npi-info-line);display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;background:var(--stat-soft);border:1px solid var(--stat-line);border-radius:10px;text-align:left;color:var(--stat-ink)}
 body.workspace-app:has(#mainNavigation) .workspace-stat strong{font-size:28px;line-height:1;color:var(--stat-ink)}
 body.workspace-app:has(#mainNavigation) .workspace-stat[data-filter="review"]{--stat-ink:var(--npi-warning);--stat-soft:var(--npi-warning-soft);--stat-line:var(--npi-warning-line)}
 body.workspace-app:has(#mainNavigation) .workspace-stat[data-filter="overdue"]{--stat-ink:var(--npi-danger);--stat-soft:var(--npi-danger-soft);--stat-line:var(--npi-danger-line)}
-body.workspace-app:has(#mainNavigation) .workspace-stat[data-filter="approved"]{--stat-ink:var(--npi-success);--stat-soft:var(--npi-success-soft);--stat-line:var(--npi-success-line)}
 body.workspace-app:has(#mainNavigation) .workspace-stat:hover{border-color:var(--stat-ink)}
 body.workspace-app:has(#mainNavigation) .workspace-stat[aria-pressed="true"]{border-color:var(--npi-chart-blue);box-shadow:inset 0 0 0 1px var(--npi-chart-blue);background:var(--npi-brand-soft)}
 body.workspace-app:has(#mainNavigation) .dashboard-action-queue{margin:0 0 16px;padding:16px;border:1px solid var(--npi-line);border-radius:10px;background:var(--npi-surface)}
@@ -1525,12 +1586,11 @@ body.workspace-app:has(#mainNavigation) .request-extra-filters .form-grid{margin
 body.workspace-app:has(#mainNavigation) .request-history-table{width:100%;border-collapse:collapse;font-size:12px}
 body.workspace-app:has(#mainNavigation) .request-history-table caption{text-align:left;padding:0 0 10px;font-size:12px;color:var(--npi-muted)}
 body.workspace-app:has(#mainNavigation) .request-history-table th{padding:10px;text-align:left;background:var(--npi-brand-soft);color:var(--npi-brand);white-space:nowrap}
-body.workspace-app:has(#mainNavigation) .request-history-table td{padding:12px 10px;vertical-align:top;border-bottom:1px solid var(--npi-line)}
+body.workspace-app:has(#mainNavigation) .request-history-table td{padding:12px 10px;vertical-align:top;border-bottom:1px solid var(--npi-line);white-space:normal}
 body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr{cursor:pointer}
 body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr:hover td{background:var(--npi-surface-hover)}
 body.workspace-app:has(#mainNavigation) .request-history-table td small{display:block;font-size:11px;color:var(--npi-muted);margin-top:4px}
-body.workspace-app:has(#mainNavigation) .request-history-table td progress{display:block;width:100%;height:5px;margin-top:7px}
-body.workspace-app:has(#mainNavigation) .request-history-row{border:0;box-shadow:none;background:none;padding:0;border-radius:3px;width:auto;text-align:left;color:var(--npi-brand);min-height:30px}
+body.workspace-app:has(#mainNavigation) .request-history-row{border:0;box-shadow:none;background:none;padding:0;border-radius:3px;width:auto;max-width:100%;white-space:normal;text-align:left;color:var(--npi-brand);min-height:30px}
 body.workspace-app:has(#mainNavigation) .request-history-row[aria-pressed="true"]{background:var(--npi-brand-soft);outline:2px solid var(--npi-brand-line)}
 body.workspace-app:has(#mainNavigation) .request-history-table-wrap{overflow:auto;min-height:0}
 body.workspace-app:has(#mainNavigation) dialog.request-drawer{position:fixed;top:var(--request-drawer-top,70px);right:0;bottom:0;left:var(--request-drawer-left,208px);z-index:20;margin:0;width:auto;max-width:none;height:auto;max-height:none;border:0;border-left:1px solid var(--npi-line);border-radius:0;padding:0;background:var(--npi-canvas);box-shadow:none;overflow:auto}
@@ -1922,8 +1982,7 @@ body.workspace-app:has(#mainNavigation) .chipping-photo-card img {
   min-width: 180px;
   flex: 1 1 180px;
 }
-body:has(#mainNavigation) .template-match-exact,
-body:has(#mainNavigation) .template-received-tag {
+body:has(#mainNavigation) .template-match-exact {
   background: var(--npi-success-soft);
   color: var(--npi-success);
   border-color: var(--npi-success-line);
@@ -2064,7 +2123,7 @@ body:has(#mainNavigation) .template-pending-tag {
   border-radius: 6px;
   background: #f0f6fc;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .process-note-editor-panel {
   margin-top: 8px;
@@ -2077,14 +2136,27 @@ body:has(#mainNavigation) .template-pending-tag {
   border-left: 4px solid #137333;
 }
 .process-operator-note-box {
-  margin: 8px 0;
-  padding: 10px 12px;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  margin: 6px 0;
+  padding: 6px 10px;
   border-left: 3px solid #137333;
   border-radius: 6px;
   background: #f0faf4;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
-.process-operator-note-field {
-  margin-top: 10px;
+.process-operator-notes {
+  margin: 10px 0;
 }
+.process-operator-notes > h4 { margin: 0 0 6px; }
+.process-operator-note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 2px;
+}
+.process-operator-note-meta > * { min-inline-size: 0; }
+.process-operator-note-meta time { font-size: .75rem; }
+.process-operator-note-editor > summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.process-operator-note-editor > form { margin-top: 6px; }
+.process-operator-note-message:not(:empty) { margin-top: 6px; }

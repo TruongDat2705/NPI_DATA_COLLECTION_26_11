@@ -280,6 +280,10 @@ class TemplateMatcherAndRequestTemplatesTests(unittest.TestCase):
         detail = owner.get(f"/api/request-groups/{group_id}").get_json()
         proc_req_id = detail["processes"][0]["request_id"]
         self.assertEqual([t["id"] for t in detail["processes"][0]["selected_templates"]], [tid1])
+        template = detail["processes"][0]["selected_templates"][0]
+        self.assertEqual(other_owner.get(template["previewUrl"]).status_code, 200)
+        with other_owner.get(template["downloadUrl"]) as download:
+            self.assertEqual(download.status_code, 200)
 
         # Abuse checks before authorized update
         self.assertEqual(

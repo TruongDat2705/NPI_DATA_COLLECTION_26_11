@@ -13,10 +13,6 @@ from flask_login import (
 )
 
 from app.decorators import require_role
-from app.routes.requests import (
-    forbidden_other_owner_response,
-    owner_owns_request_in_connection,
-)
 from app.security import resolve_path_within, sanitize_download_name
 from src.database import DATABASE_PATH, Database, get_application_root
 from src.activity import (
@@ -131,13 +127,19 @@ submission_blueprint = Blueprint(
 )
 
 
-def get_authorized_submission_request(submission, *, require_assignment=False):
+def get_authorized_submission_request(submission):
     role = getattr(current_user, "approved_role", None)
     if role not in ("ADMIN", "OWNER", "OPERATOR"):
         return None, (jsonify({
             "status": "FORBIDDEN",
             "message": "Permission denied.",
         }), 403)
+
+    if submission.get("status") == "REMOVED":
+        return None, (jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404)
 
     if (
         role == "OWNER"
@@ -156,19 +158,13 @@ def get_authorized_submission_request(submission, *, require_assignment=False):
             "SELECT * FROM requests WHERE request_id = ?",
             (submission["request_id"],),
         ).fetchone()
-        if request_row is not None and role == "OWNER":
-            if not owner_owns_request_in_connection(connection, dict(request_row)):
-                return None, forbidden_other_owner_response()
-        operator_access = (
-            operator_assigned_to_request if require_assignment else operator_can_access_request_files
-        )
         authorized = (
             request_row is not None
             and (
                 role in ("ADMIN", "OWNER")
                 or (
                     role == "OPERATOR"
-                    and operator_access(
+                    and operator_can_access_request_files(
                         connection,
                         dict(request_row),
                         current_user.user_id,
@@ -543,7 +539,7 @@ def upload_submission(request_id):
                 )
             )
         )
-        can_remove = authorized and (
+        can_replace = authorized and (
             not is_operator
             or operator_assigned_to_request(connection, dict(request_row), current_user.user_id)
         )
@@ -625,7 +621,7 @@ def upload_submission(request_id):
         prepared_uploads.append((original_file_name, file_bytes))
 
     replace_submission_id = request.form.get("replaceSubmissionId", "").strip()
-    if replace_submission_id and not can_remove:
+    if replace_submission_id and not can_replace:
         return jsonify({
             "status": "FORBIDDEN",
             "message": "Only an Operator assigned to this process can replace an existing file.",
@@ -790,7 +786,7 @@ def upload_submission(request_id):
 
     result["uploaded"] = uploaded_results
     result["activeSubmissions"] = active_submissions
-    result["canRemove"] = can_remove
+    result["canRemove"] = authorized
     return jsonify(result), 201
 
 
@@ -804,7 +800,7 @@ def delete_uploaded_submission(submission_id):
             "status": "NOT_FOUND",
             "message": "Submission was not found.",
         }), 404
-    _, access_error = get_authorized_submission_request(submission, require_assignment=True)
+    _, access_error = get_authorized_submission_request(submission)
     if access_error:
         return access_error
     try:
@@ -1100,23 +1096,18 @@ def submit_request_group(group_id):
                 "status": "INVALID_REQUEST",
                 "message": "There are no open processes to submit for this Request.",
             }), 400
-        open_count = len(open_processes)
-        if current_user.approved_role == "OPERATOR":
-            open_processes = [
-                process for process in open_processes
-                if operator_assigned_to_request(connection, dict(process), current_user.user_id)
-            ]
-            if not open_processes:
-                return jsonify({
-                    "status": "FORBIDDEN",
-                    "message": "You have no assigned processes ready to submit in this request.",
-                }), 403
-        remaining_count = open_count - len(open_processes)
         open_by_id = {process["request_id"]: process for process in open_processes}
-        if any(req_id not in open_by_id for req_id in clean_process_notes):
+        if any(
+            req_id not in open_by_id
+            or (
+                current_user.approved_role == "OPERATOR"
+                and not operator_assigned_to_request(connection, dict(open_by_id[req_id]), current_user.user_id)
+            )
+            for req_id in clean_process_notes
+        ):
             return jsonify({
                 "status": "INVALID_REQUEST",
-                "message": "Operator notes can only target open processes in this request.",
+                "message": "Submission notes can only target your assigned open processes.",
             }), 400
         excel_open_processes = [
             process for process in open_processes if process["requires_excel"]
@@ -1140,7 +1131,14 @@ def submit_request_group(group_id):
                 allowed_map[req_id] = {row["submission_id"] for row in uploaded_active}
                 latest_by_request[req_id] = uploaded_active[0]["submission_id"]
                 active_by_request[req_id] = sorted(row["submission_id"] for row in uploaded_active)
-        if excel_open_processes and not submission_rows:
+        previously_submitted_files = sum(
+            row["status"] == "SUBMITTED"
+            for process in processes if process["status"] == "PENDING_REVIEW"
+            for row in _active_submissions_for_request(
+                connection, process["request_id"], role=current_user.approved_role
+            )
+        )
+        if excel_open_processes and not submission_rows and not previously_submitted_files:
             return jsonify({
                 "status": "FILES_REQUIRED",
                 "message": "Upload a file for at least one process before submitting.",
@@ -1241,12 +1239,9 @@ def submit_request_group(group_id):
                 ),
             )
 
-        group_status = group["status"] if remaining_count else "PENDING_REVIEW"
-        if remaining_count and group_status == "PENDING_REVIEW":
-            group_status = "PENDING_REQUEST"
         connection.execute(
-            "UPDATE request_groups SET status=? WHERE group_id=?",
-            (group_status, group_id),
+            "UPDATE request_groups SET status='PENDING_REVIEW' WHERE group_id=?",
+            (group_id,),
         )
         for proc_req_id, proc_note in clean_process_notes.items():
             if not proc_note:
@@ -1279,31 +1274,22 @@ def submit_request_group(group_id):
                     f"Operator note: {operator_note}",
                 ),
             )
-        if not remaining_count:
-            file_count = len(submitted)
-            for process in processes:
-                if process["status"] == "PENDING_REVIEW":
-                    file_count += sum(
-                        row["status"] == "SUBMITTED"
-                        for row in _active_submissions_for_request(
-                            connection, process["request_id"], role=current_user.approved_role
-                        )
-                    )
-            notify_request_participants(
-                connection,
-                {
-                    "request_id": group_id,
-                    "request_group_id": group_id,
-                    "created_by_user_id": group["created_by_user_id"],
-                    "assigned_operator_user_id": group["assigned_operator_user_id"],
-                },
-                "REQUEST_GROUP_PENDING_REVIEW",
-                "Request ready for review",
-                f"Request {group_id} was submitted for review "
-                f"({file_count} file(s) uploaded, {len(processes)} process(es) total).",
-                exclude_user_id=current_user.user_id,
-                created_at=now,
-            )
+        file_count = len(submission_rows) + previously_submitted_files
+        notify_request_participants(
+            connection,
+            {
+                "request_id": group_id,
+                "request_group_id": group_id,
+                "created_by_user_id": group["created_by_user_id"],
+                "assigned_operator_user_id": group["assigned_operator_user_id"],
+            },
+            "REQUEST_GROUP_PENDING_REVIEW",
+            "Request ready for review",
+            f"Request {group_id} was submitted for review "
+            f"({file_count} file(s) uploaded, {len(processes)} process(es) total).",
+            exclude_user_id=current_user.user_id,
+            created_at=now,
+        )
         audit_details = {
             "submissionCount": len(submitted),
             "processCount": len(open_processes),
@@ -1336,10 +1322,10 @@ def submit_request_group(group_id):
                 database_path=db_path,
             )
     return jsonify({
-        "status": group_status,
+        "status": "PENDING_REVIEW",
         "groupId": group_id,
         "submissionCount": len(submitted),
-        "remainingProcessCount": remaining_count,
+        "remainingProcessCount": 0,
         "processCount": len(open_processes),
         "submissions": submitted,
     }), 200

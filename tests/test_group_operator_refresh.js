@@ -12,12 +12,14 @@ const group = {
   status: "PENDING_REQUEST",
   product_code: "PROD-1",
   assigned_operators: "Operator One, Operator Two",
+  assigned_operator_user_ids: [1, 2],
   processes: [{
     request_id: "REQ-1",
     process_order: 1,
     process_name: "Process One",
     process_code: "P1",
     status: "PENDING_REQUEST",
+    assigned_operator_user_ids: [1],
     submission_id: "SUB-1",
     submission_status: "UPLOADED",
     submission_original_name: "process-one.xlsx",
@@ -32,12 +34,14 @@ const group = {
     process_code: "P2",
     requires_excel: 0,
     status: "PENDING_REQUEST",
+    assigned_operator_user_ids: [2],
     items: [],
   }],
 };
 const submitButton = {disabled: true, textContent: ""};
 const context = {
   role: "operator",
+  currentUser: {userId: 1},
   navigationState: {listStatus: ""},
   currentCombinedGroupId: null,
   currentCombinedSubmissionIds: {},
@@ -57,7 +61,6 @@ const context = {
   dataTable() { return ""; },
   submissionActionsId(id) { return `submission-actions-${id}`; },
   submissionActionButtons() { return ""; },
-  uploadArea() { return '<button>Replace and Preview</button>'; },
   processTemplateDownloadArea() { return '<section>Process Template</section>'; },
   checkProcessTemplateAvailability() {},
   formatSubmissionTimestamp(value) { return value; },
@@ -82,6 +85,8 @@ const context = {
 
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), context);
+vm.runInContext(fs.readFileSync("static/js/request-details.js", "utf8"), context);
+context.uploadArea = () => '<button>Replace and Preview</button>';
 vm.runInContext(
   fs.readFileSync("static/js/combined-requests.js", "utf8"),
   context,
@@ -92,6 +97,8 @@ vm.runInContext(
 
   assert.match(renderedHtml, />\s*Refresh\s*</);
   assert.match(renderedHtml, /Replace and Preview/);
+  assert.match(renderedHtml, /Request status:/);
+  assert.doesNotMatch(renderedHtml, /Next step:/);
   assert.doesNotMatch(renderedHtml, /Any assigned Operator can upload or replace a file/);
   assert.match(renderedHtml, /<h3>Submit Request<\/h3>/);
   assert.doesNotMatch(renderedHtml, /Submit Combined Request/);
@@ -144,14 +151,14 @@ vm.runInContext(
   assert.match(drawerHtml, /REQ-1|Refresh/);
 
   context.currentUser = {userId: 2};
-  group.assigned_operator_user_ids = [1, 2];
-  group.processes[0].assigned_operator_user_ids = [1];
-  group.processes[1].assigned_operator_user_ids = [2];
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
   assert.match(drawerHtml, /Replace and Preview/);
-  assert.match(drawerHtml, /You can upload files for this process/);
-  assert.deepEqual(context.currentCombinedRequestIds, []);
+  assert.match(drawerHtml, /<h3>Submit Request<\/h3>/);
+  assert.deepEqual(context.currentCombinedRequestIds, ["REQ-1"]);
   assert.equal(submitButton.disabled, false);
+  group.processes[1].status = "PENDING_REVIEW";
+  await context.openRequestGroup("GRP-1", "requestHistoryDetail");
+  assert.match(drawerHtml, /<h3>Submit Request<\/h3>/);
   context.currentUser = {userId: 3};
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
   assert.doesNotMatch(drawerHtml, /Replace and Preview/);

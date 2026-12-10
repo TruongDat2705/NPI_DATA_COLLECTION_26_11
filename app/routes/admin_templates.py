@@ -17,10 +17,6 @@ from flask_login import current_user
 from app.decorators import require_role
 from app.routes.admin import STATIC_DIRECTORY, admin_blueprint, current_admin_name
 from app.routes import requests as request_routes
-from app.routes.requests import (
-    forbidden_other_owner_response,
-    owner_owns_request_in_connection,
-)
 _INITIAL_DATABASE = request_routes.database
 _INITIAL_REQUEST_ENGINE = request_routes.request_engine
 database = _INITIAL_DATABASE
@@ -75,10 +71,6 @@ def _validated_request_for_template(product_code, process_code, request_id):
             "status": "INVALID_REQUEST",
             "message": "The request does not match this product and process.",
         }), 400)
-    if current_user.approved_role == "OWNER":
-        with _active_database().connect() as connection:
-            if not owner_owns_request_in_connection(connection, request_data):
-                return None, forbidden_other_owner_response()
     if current_user.approved_role == "OPERATOR":
         with _active_database().connect() as connection:
             authorized = operator_can_access_request_files(

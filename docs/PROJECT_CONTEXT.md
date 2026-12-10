@@ -12,7 +12,7 @@ project root, không phải từ thư mục `docs/`.
 > Ghi ngắn gọn phần đã thay đổi, kết quả kiểm tra và việc còn vướng nếu có.
 > Với phiên bản phát hành, ghi trạng thái và checksum trong VERSION_TRACKING.md.
 
-## Bàn giao ngày 2026-12-09
+## Bàn giao ngày 2026-12-10
 
 - **Mã nguồn để tiếp tục:** checkout `NPI_Data_Collection_Request_System`,
   nhánh `main`. Commit `28cdc1d` cập nhật quyền upload và nộp theo phân công
@@ -29,20 +29,20 @@ project root, không phải từ thư mục `docs/`.
 - **Luồng cần giữ:** hàng chờ Operator chỉ hiện process được giao. Operator
   tham gia Request có thể xem template, xem file và upload cho các process
   cùng Request. Tên ở **Assigned** lấy từ phân công, tên ở **Uploaded by**
-  lấy từ tài khoản upload. Gửi duyệt vẫn theo process được giao. Owner có
+  lấy từ tài khoản upload. Một Operator tham gia có thể gửi cả Request
+  cho Owner duyệt. Owner có
   thể hủy Request còn công việc mở sau khi nhập lý do và xác nhận.
 - **Phát hành:** gói local `release/candidate-1.1.22-collaboration` được dựng
   trước các sửa đổi mới hơn về hàng chờ và UI, nên source trong worktree là
-  bản để phát triển tiếp. Theo nhật ký, cặp `1.1.21` đã publish lên SMB,
-  còn phiên bản host xác nhận gần nhất là `1.1.13`. Cặp `1.1.22` chưa
-  publish hoặc cài; máy dev chưa truy cập được host và SMB để xác minh lại.
-  Xem [Version Tracking](VERSION_TRACKING.md).
-- **Kiểm tra trước commit/push:** 79 test JavaScript qua
-  `node --test 'tests/*.js'` và 95 test Python liên quan đến dashboard,
-  quyền, Request, submission, template, thông báo và bảo mật đã pass.
-  Python tests dùng runtime riêng đã khởi tạo. Một test kiểm tra URL của
-  launcher dừng vì checkout thiếu `NPI Data Collection.exe`. Chưa chạy lại
-  toàn bộ suite Python trong lần bàn giao này.
+  bản để phát triển tiếp. Cặp `1.1.22` đã publish lên SMB, chưa cài lên host;
+  phiên bản host được xác nhận gần nhất là `1.1.13`. Các thay đổi hiện tại
+  được chuẩn bị cho cặp `1.1.23`; máy dev không có quyền truy cập SMB nên
+  cần publish từ máy có quyền. Xem [Version Tracking](VERSION_TRACKING.md).
+- **Kiểm tra trước commit/push:** 79 test JavaScript, 64 test Python nghiệp vụ
+  và 42 test build/runtime/backup pass (1 skip có điều kiện). `git diff --check`
+  sạch. `test_backend_security` chưa xanh: fixture `/api/operators` đọc nhầm
+  database và test launcher cần `NPI Data Collection.exe` không có trong
+  checkout. Bandit chưa có trong môi trường.
 
 Khi sửa **Requests** hoặc **Request details**, bắt đầu từ
 [`combined-requests.js`](../static/js/combined-requests.js),
@@ -270,7 +270,7 @@ Các thay đổi gần đây gồm:
 - Bảo mật: `E` escape HTML và `J` serialize JavaScript literal. Workbook
   preview escape filename/sheet/header/cell. API kiểm tra Operator tham gia
   Request khi xem, phân tích, tải hoặc upload file, và kiểm tra phân công
-  từng process khi nộp.
+  cấp Request khi gửi duyệt.
 - Mạng: mặc định Waitress loopback-only và cookie Secure. LAN HTTP chỉ bật có
   chủ đích qua `run_lan_http.bat`; cảnh báo bảo mật nằm trong README.
 - Regression checks gần nhất: `python -m unittest tests.test_submission_access
@@ -325,17 +325,22 @@ trước khi commit.
   `python -m unittest tests.test_request_group_creation`; kiểm tra cú pháp
   `node --check static\js\combined-requests.js`.
 
-## 11. Nộp Request theo phân công từng process (2026-12-09)
+## 11. Nộp toàn bộ Request (2026-12-10)
 
 - Operator được giao ít nhất một process trong Request có thể xem template,
   xem file và upload cho các process trong cùng Request. Mục **Assigned**
   hiển thị người được giao process. Mỗi file ghi **Uploaded by** theo tài
   khoản thực sự upload.
-- Thao tác nộp để Owner duyệt vẫn theo phân công từng process. Process
-  không yêu cầu Excel có thể nộp trước khi Operator khác tải file.
-- Owner duyệt cả Request sau khi các Operator nộp đủ. Workspace hiển thị
-  trạng thái đang chờ các process còn lại. Nhắc hạn gửi theo phân công từng
-  process, và nhắc Owner duyệt sau 24 giờ tính từ lượt nộp cuối cùng.
+- Một Operator tham gia bấm **Submit Request** để gửi tất cả process còn
+  mở và file đang hoạt động của các process yêu cầu Excel. Nếu cần Excel,
+  Request cần ít nhất một file. Khi còn process thiếu file, hộp xác nhận
+  báo rõ trước khi gửi. Owner nhận một thông báo và có thể duyệt cả Request.
+- Request đã nộp một phần từ phiên bản cũ có thể hoàn tất bằng cùng nút.
+  Hàng chờ và nhắc hạn Operator vẫn dựa trên phân công từng process.
+- Đã kiểm tra trên Edge với hai Operator. Một người upload, người còn lại
+  gửi toàn bộ Request và Owner có thể duyệt ngay. 79 test JavaScript và
+  55 test Python liên quan pass. Đã xóa Request mẫu `REQ-20261210-7404380305`
+  khỏi runtime test sau khi tạo và kiểm tra bản sao lưu.
 - Sau khi khôi phục quyền upload chéo, 41 test Python liên quan và 77 test
   JavaScript pass. Trên Edge, Operator xem template và upload cho process của
   đồng nghiệp, file hiện đúng người upload, rồi người được giao nộp để Owner
@@ -369,6 +374,18 @@ trước khi commit.
   dùng quyền upload chéo theo quy tắc trên. Đã khởi động lại local trên 9173,
   kiểm tra bằng hai tài khoản trên Edge, 14 test Python liên quan và 77 test
   JavaScript pass.
+- Nút **Open request list** trong **Needs your attention** của Operator mở
+  thẳng **Requests → New Assignments**. Đã kiểm tra trên Edge và 79 test
+  JavaScript pass.
+- **Request details** đã bỏ dòng **Next step** ở cấp Request và process.
+  Trạng thái vẫn hiển thị ở tiêu đề. Đã kiểm tra trên Edge.
+- **Request History** của Owner hiển thị Request của mọi Owner và dùng
+  cột **Owner** thay cho **Approved**. Request của người khác mở ở chế độ
+  chỉ xem, gồm template và file Operator đã nộp duyệt. Badge đỏ và
+  **Awaiting Review** vẫn theo Request của tài khoản đang đăng nhập.
+  Edge đã kiểm tra hai tài khoản Owner. 79 test JavaScript pass. Bộ
+  kiểm thử Python mở rộng đạt 69/70, còn test launcher báo thiếu file
+  `NPI Data Collection.exe` trong checkout.
 - Đóng hộp chọn file bằng X hoặc Cancel giữ lại Request details. Drawer chỉ
   xử lý sự kiện cancel phát sinh từ chính drawer. Đã mô phỏng sự kiện từ ô
   chọn file trên Edge và xác nhận nút Back to queue vẫn đóng drawer.
@@ -387,3 +404,45 @@ trước khi commit.
 - **Cancel Request** có khối riêng trong Request details của Owner. Hủy
   yêu cầu nhập lý do và xác nhận. Đã hủy một Request mẫu trên Edge và
   kiểm tra trạng thái **Cancelled**.
+- **Notes** trong Request details hiển thị ghi chú lúc tạo Request trước,
+  sau đó là các ghi chú bổ sung theo thứ tự thêm, kèm ngày giờ theo múi giờ
+  của trình duyệt. Ô nhập hai dòng và nút **Add Note** ở cuối khối, chỉ
+  hiện với Owner. Dữ liệu lấy từ lịch sử Request. Đã kiểm tra trên Edge
+  với dữ liệu test riêng ở 320, 768, 1024 và 1440 px, gồm thêm hai ghi chú,
+  mở lại Request và xem bằng tài khoản Operator. 79 test JavaScript và
+  18 test Python liên quan pass.
+- Bước **Review & create** hiển thị **Lot ID** và **Quantity** trên hai dòng
+  riêng. 79 test JavaScript pass và server local đã phục vụ script mới.
+- **Overview** của Owner và Operator chỉ hiện ba thẻ **Active requests**,
+  **Awaiting review** và **Overdue**. Đã kiểm tra hai vai trò trên Edge ở
+  1440 và 390 px. 79 test JavaScript pass.
+- **Operator Notes** trong mỗi process cho phép Operator được giao bất kỳ
+  process nào của Request thêm và sửa ghi chú của mình. Ghi chú lưu riêng
+  theo tài khoản, hiển thị người ghi và thời gian cập nhật. **Save Note**
+  lưu ngay, kể cả sau khi đã nộp duyệt. Ghi chú từ luồng nộp cũ vẫn đọc
+  được. Edge đã kiểm tra thao tác ghi chéo giữa hai Operator và Owner xem
+  lại. 79 test JavaScript và 27 test Python liên quan pass.
+- **Import File** đã bỏ phần hướng dẫn phụ. Các nút thao tác với file dùng
+  nhãn **Preview** và **Download**, còn **Process Template** bỏ nhãn
+  **Received**. Edge đã kiểm tra upload, xem và tải workbook. 79 test
+  JavaScript pass.
+- **Requests** và **Overview** của cả ba vai trò đã bỏ cột đếm tiến độ và
+  thẻ **Approved**. Trạng thái **Approved** vẫn hiển thị ở cột **Status**.
+  Owner bấm **Approve Request** một lần ở cuối chi tiết để duyệt toàn bộ
+  Request. Edge đã xác nhận một lần bấm gửi một lượt duyệt cho hai process.
+  79 test JavaScript và 38 test Python liên quan pass.
+- Owner, Operator và Admin thấy ngày giờ tạo Request dưới thông tin lô
+  trong danh sách và ở mục **Created at** trong chi tiết. Edge kiểm tra
+  cùng một Request ở cả ba vai trò. 79 test JavaScript và 25 test Python
+  liên quan pass.
+- **Operator Notes** co theo nội dung và giữ xuống dòng trong phần ghi
+  chú. Trong Requests, nội dung dài tự ngắt dòng, còn ô nhập nhiều dòng
+  tự tăng chiều cao và cuộn bên trong khi đạt giới hạn. Edge đã kiểm tra
+  ở 320, 390, 768 và 1440 px với ghi chú nhiều dòng và chuỗi dài liền
+  mạch. Ghi chú ngắn đo được khoảng 50 px. 79 test JavaScript pass.
+- **Operator Notes** nằm ngay dưới **Import File** trong từng process.
+  Đã kiểm tra vị trí trên Edge và 79 test JavaScript pass.
+- Danh sách file nằm giữa **Import File** và **Operator Notes**. Mọi
+  Operator tham gia Request có thể bấm **Delete** để xóa file chưa nộp
+  duyệt, kể cả file do đồng nghiệp upload. Đã kiểm tra trên Edge với hai
+  Operator. 79 test JavaScript và 30 test Python liên quan pass.

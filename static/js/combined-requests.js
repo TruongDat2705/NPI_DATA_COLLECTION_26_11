@@ -14,6 +14,7 @@ const FIXED_TEMPLATE_PROFILE_LABELS = {
 let combinedFixedTemplateCatalog = [...Object.entries(FIXED_TEMPLATE_PROFILE_LABELS)].map(
   ([code, label]) => ({code, label})
 );
+let currentCombinedHasSubmittedWorkbook = false;
 
 function getCombinedTemplateLabel(profileCode) {
   const code = String(profileCode || "").trim().toUpperCase();
@@ -1073,10 +1074,11 @@ async function listRequestGroups(
   const scroll = previousTable ? {top: previousTable.scrollTop, left: previousTable.scrollLeft} : null;
   closeRequestDrawer();
   work.innerHTML = '<div class="empty">Loading requests...</div>';
+  const sharedHistory = role === "owner" && !status;
   try {
     const query = status
       ? `?status=${encodeURIComponent(status)}`
-      : "";
+      : sharedHistory ? "?scope=history" : "";
     let groups = await fetchJson(
       `/api/request-groups${query}`,
       {cache: "no-store"}
@@ -1215,7 +1217,7 @@ async function listRequestGroups(
         ["status", statusInput.value], ["sort", sortInput.value], ["quick", quickFilter],
       ]);
       summary.textContent = `Showing ${filteredGroups.length} of ${groups.length} requests`;
-      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role);
+      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role, sharedHistory);
       const table = work.querySelector(".request-history-table-wrap");
       if (table && position) { table.scrollTop = position.top; table.scrollLeft = position.left; }
     };
@@ -1224,7 +1226,6 @@ async function listRequestGroups(
       const processes = group.processes || [];
       const updated = {
         ...group,
-        approved_process_count: processes.filter(process => process.status === "APPROVED").length,
         pending_review_process_count: processes.filter(process => process.status === "PENDING_REVIEW").length,
       };
       groups = groups.map(item => String(item.group_id) === String(group.group_id) ? {...item, ...updated} : item);
@@ -1292,6 +1293,8 @@ async function openRequestGroup(groupId, targetId = null) {
     const group = await fetchJson(`/api/request-groups/${encodeURIComponent(groupId)}`, {cache: "no-store"});
     if (detailRequest !== requestDetailSequence || !work.isConnected) return;
     if (splitView) workspaceReplaceRequest?.(group);
+    const canEditRequest = role === "owner" && group.can_edit_request === true;
+    const readOnly = role === "owner" && !canEditRequest;
     group.processes = group.processes.map(process => ({
       ...process,
       requires_excel: process.requires_excel !== false
@@ -1301,15 +1304,17 @@ async function openRequestGroup(groupId, targetId = null) {
     const openProcesses = group.processes.filter(process =>
       ["PENDING_REQUEST", "REJECTED"].includes(process.status)
     );
-    const assignedOpenProcesses = openProcesses.filter(isAssignedOperatorForProcess);
-    const hasOtherOperatorProcesses = assignedOpenProcesses.length < openProcesses.length;
     const canContributeRequestFiles = role === "operator" && isCombinedRequest
       && Array.isArray(group.assigned_operator_user_ids)
       && group.assigned_operator_user_ids.map(Number).includes(Number(currentUser?.userId));
     currentCombinedGroupId = isCombinedRequest ? group.group_id : null;
     currentCombinedSubmissionIds = {};
-    const assignedExcelProcesses = assignedOpenProcesses.filter(process => process.requires_excel);
-    currentCombinedRequestIds = assignedExcelProcesses.map(process => process.request_id);
+    currentCombinedRequestIds = openProcesses.filter(process => process.requires_excel)
+      .map(process => process.request_id);
+    currentCombinedHasSubmittedWorkbook = group.processes.some(process =>
+      process.status === "PENDING_REVIEW"
+      && process.submission_id && process.submission_status === "SUBMITTED"
+    );
     group.processes.forEach(process => {
       if (process.requires_excel && process.submission_id
         && (process.submission_status === "UPLOADED"
@@ -1337,22 +1342,17 @@ async function openRequestGroup(groupId, targetId = null) {
         <b>Request status:</b> ${E(group.waiting_for_process_submissions
           ? "Waiting for remaining processes"
           : workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
-        ${isCombinedRequest
-          ? ""
-          : `<br>${E(workflowNextStep(group.status, role, group.processes[0]?.requires_excel))}`}
       </div>
       ${groupRejectionNotice(group)}
-      ${role === "admin" ? `
-        <div class="request-meta">
-          <div>Owner: <b>${E(group.created_by || "-")}</b></div>
-        </div>
-      ` : ""}
       <div class="request-meta">
+        ${role === "admin" || role === "owner" ? `<div>Owner: <b>${E(group.created_by || "-")}</b></div>` : ""}
+        ${readOnly ? "<div>Access: <b>Read only</b></div>" : ""}
         <div>Product: <b>${E(productDisplay)}</b></div>
         <div>Operators: <b>${E(group.assigned_operators || group.assigned_operator_name || "-")}</b></div>
         <div>Build: <b>${E(group.build || "-")}</b></div>
         <div>Lot ID: <b>${E(group.lot_id || "-")}</b></div>
         <div>Quantity: <b>${E(group.quantity || "-")}</b></div>
+        <div>Created at: <b>${group.created_at ? E(formatSubmissionTimestamp(group.created_at)) : "-"}</b></div>
         ${group.laserscribe ? `<div>Laserscribe: <b>${E(group.laserscribe)}</b></div>` : ""}
         ${Object.entries(group.extra_fields || {})
           .filter(([code, val]) => code !== "laserscribe" && String(val || "").trim())
@@ -1361,12 +1361,11 @@ async function openRequestGroup(groupId, targetId = null) {
             return `<div>${E(fieldLabel)}: <b>${E(val)}</b></div>`;
           }).join("")}
       </div>
-      ${group.note?.trim()
-        ? `<section class="panel request-note-panel"><h3>Note</h3><div class="request-note-content">${E(group.note.trim())}</div></section>`
-        : ""}
-      ${group.operator_note?.trim() && !group.processes.some(p => p.operator_note?.trim())
-        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(group.operator_note.trim())}</div></section>`
-        : ""}
+      ${requestNoteSection(
+        group.note,
+        group.timeline,
+        canEditRequest ? requestNoteForm(group.group_id, true, splitView ? "requestHistoryDetail" : null) : ""
+      )}
       ${!isCombinedRequest || role === "owner" ? "" : `
         <div class="combined-progress">
           Workbooks uploaded: <span id="combinedUploadProgressCount">${group.processes.filter(process =>
@@ -1397,35 +1396,39 @@ async function openRequestGroup(groupId, targetId = null) {
         const procOverdueDays = requestOverdueDays(process.due_date, process.status);
         const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
         const canOperatorAccessFiles = canOperatorActOnProcess || canContributeRequestFiles;
+        const canImport = canOperatorAccessFiles && process.requires_excel && openProcesses.includes(process);
+        const submissionActions = process.requires_excel
+          && (canOperatorAccessFiles || role === "admin"
+            || (role === "owner" && process.submission_status === "SUBMITTED"))
+          ? `<div id="${submissionActionsId(process.request_id)}" class="actions">
+              ${Array.isArray(process.submissions) && process.submissions.length && typeof submissionFileListMarkup === "function"
+                ? submissionFileListMarkup(
+                    process.submissions,
+                    process.request_id,
+                    `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
+                    isCombinedRequest,
+                    canImport
+                  )
+                : process.submission_id ? submissionActionButtons(process.submission_id) : ""}
+            </div>`
+          : "";
         return `
         <details class="panel request-process-panel" open>
           <summary class="request-process-summary">
             <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag" data-workflow-status="${E(process.status)}">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag" data-priority="${E(process.priority)}">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
           </summary>
           <div class="request-process-body">
-          <div class="workflow-next-step">
-            <b>Next step:</b> ${E(
-              role === "operator" && !canOperatorActOnProcess && openProcesses.includes(process)
-                ? canOperatorAccessFiles && process.requires_excel
-                  ? "You can upload files for this process. The assigned Operator sends it for review."
-                  : "Waiting for the Operator assigned to this process."
-                : workflowNextStep(process.status, role, process.requires_excel)
-            )}
-          </div>
           ${process.process_note?.trim()
             ? `<div class="process-note-box"><b>Process Note:</b> ${E(process.process_note.trim())}</div>`
             : ""}
-          ${process.operator_note?.trim()
-            ? `<div class="process-operator-note-box"><b>Operator Note:</b> ${E(process.operator_note.trim())}</div>`
-            : ""}
           ${
-            role === "owner"
+            canEditRequest
             && !["APPROVED", "CANCELLED"].includes(process.status)
               ? `${renderProcessNoteEditor(group.group_id, process)}${renderProcessDueDateEditor(group.group_id, process)}${renderProcessPriorityEditor(group.group_id, process)}${renderProcessOperatorsEditor(group.group_id, process)}`
               : ""
           }
           ${
-            role === "owner"
+            canEditRequest
             && isCombinedRequest
             && !["APPROVED", "CANCELLED"].includes(process.status)
               ? `<div class="owner-excel-toggle actions" style="align-items:center;gap:10px;margin:8px 0">
@@ -1441,45 +1444,14 @@ async function openRequestGroup(groupId, targetId = null) {
           }
           ${dataTable(process.items)}
           ${
-            role === "owner"
+            canEditRequest
             && !["APPROVED", "CANCELLED"].includes(process.status)
             && Array.isArray(process.items)
             && process.items.length
               ? renderProcessSpecEditor(group.group_id, process)
               : ""
           }
-          ${process.requires_excel && (Array.isArray(process.submissions) && process.submissions.length ? process.submissions.length : process.submission_id) ? `
-            ${role !== "owner" || process.submission_status === "SUBMITTED"
-              ? `<div class="submission-trace">
-                  ${(Array.isArray(process.submissions) && process.submissions.length > 1)
-                    ? `${process.submissions.length} file(s) attached`
-                    : `File: ${E(process.submission_original_name || "-")} · Version ${E(process.submission_version ?? "-")} · Uploaded by ${E(process.submission_uploaded_by || "-")} · ${E(formatSubmissionTimestamp(process.submission_uploaded_at))}`}
-                </div>`
-              : ""}
-          ` : process.requires_excel
-            ? '<div class="submission-trace">No workbook uploaded yet.</div>'
-            : '<div class="submission-trace">Excel file not required for this process.</div>'}
-          ${
-            process.requires_excel
-            && (canOperatorAccessFiles || role === "admin"
-              || (role === "owner" && process.submission_status === "SUBMITTED"))
-              ? `
-                <div id="${submissionActionsId(process.request_id)}" class="actions">
-                  ${(process.submission_id || (Array.isArray(process.submissions) && process.submissions.length))
-                    ? (typeof submissionFileListMarkup === "function" && Array.isArray(process.submissions) && process.submissions.length
-                        ? submissionFileListMarkup(
-                            process.submissions,
-                            process.request_id,
-                            `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
-                            isCombinedRequest,
-                            canOperatorActOnProcess && ["PENDING_REQUEST", "REJECTED"].includes(process.status),
-                          )
-                        : submissionActionButtons(process.submission_id, process.submission_original_name))
-                    : ""}
-                </div>
-              `
-              : ""
-          }
+          ${!process.requires_excel ? '<div class="submission-trace">Excel file not required for this process.</div>' : ""}
           ${
             process.requires_excel
             && group.product_code
@@ -1497,7 +1469,7 @@ async function openRequestGroup(groupId, targetId = null) {
               : ""
           }
           ${
-            role === "owner"
+            canEditRequest
             && process.requires_excel
             && group.product_code
             && process.process_code
@@ -1506,63 +1478,47 @@ async function openRequestGroup(groupId, targetId = null) {
               : ""
           }
           ${
-            canOperatorAccessFiles
-            && process.requires_excel
-            && (
-              process.status === "REJECTED"
-              || process.status === "PENDING_REQUEST"
-            )
+            canImport
               ? uploadArea(
                   process.request_id,
                   `group-${process.request_id}`,
                   isCombinedRequest,
-                  canOperatorActOnProcess && Boolean(process.submission_id),
+                  Boolean(process.submission_id),
                   process.submission_status === "UPLOADED"
                     ? process.submission_id
-                    : ""
+                    : "",
+                  submissionActions
                 )
-              : ""
+              : submissionActions
           }
-          ${
-            canOperatorActOnProcess
-            && currentCombinedGroupId
-            && ["PENDING_REQUEST", "REJECTED"].includes(process.status)
-              ? `<label class="request-note-label process-operator-note-field" for="operatorProcessNote-${E(process.request_id)}">
-                   Operator Note — ${E(process.process_name)} (optional)
-                   <textarea class="combined-operator-process-note"
-                     id="operatorProcessNote-${E(process.request_id)}"
-                     data-request-id="${E(process.request_id)}"
-                     data-initial-note="${E(process.operator_note || "")}"
-                     maxlength="1000" rows="2"
-                     placeholder="Optional note for the Owner about this process">${E(process.operator_note || "")}</textarea>
-                 </label>`
-              : ""
-          }
+          ${process.operator_note?.trim()
+            ? `<div class="process-operator-note-box request-note-content"><b>Operator Note:</b> ${E(process.operator_note.trim())}</div>`
+            : ""}
+          ${renderProcessOperatorNotes(group.group_id, process, group.can_edit_operator_note)}
           </div>
         </details>
       `;
       }).join("")}
-      ${ownerRequestReviewActions(group)}
-      ${ownerGroupNoteForm(group)}
-      ${ownerRequestCancelForm(group)}
+      ${group.operator_note?.trim() && !group.processes.some(p => p.operator_note?.trim())
+        ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(group.operator_note.trim())}</div></section>`
+        : ""}
+      ${canEditRequest ? ownerRequestCancelForm(group) : ""}
       ${groupTimelineSection(group.timeline)}
       ${
-        role === "operator"
-        && currentCombinedGroupId
-        && assignedOpenProcesses.length
+        canContributeRequestFiles && openProcesses.length
           ? `<section id="combined-submit-panel" class="panel">
                <h3>Submit Request</h3>
-               ${hasOtherOperatorProcesses ? '<p class="muted">This sends your assigned processes. The Owner can review the Request once all Operators have submitted.</p>' : ""}
                <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)}${splitView ? `, ${J(targetId)}` : ""})">
                  Submit Request
                </button>
              </section>`
           : ""
       }
+      ${canEditRequest ? ownerRequestReviewActions(group) : ""}
     `;
     checkProcessTemplateAvailability();
     updateCombinedSubmitButton();
-    if (role === "owner") {
+    if (canEditRequest) {
       void loadProcessOperatorsEditors(group);
       if (isCombinedRequest && document.getElementById("groupOperatorEditor")) {
         void loadGroupOperatorEditor(group);
@@ -1696,6 +1652,88 @@ function toggleProcessSpecEditor(panelId, forceOpen = null) {
   if (!panel) return;
   if (forceOpen === null) panel.classList.toggle("hide");
   else panel.classList.toggle("hide", !forceOpen);
+}
+
+function processOperatorNoteEntries(notes) {
+  return notes.map(note => `
+    <div class="process-operator-note-box">
+      <div class="process-operator-note-meta">
+        <b>${E(note.author)}</b>
+        <time class="muted" datetime="${E(note.updatedAt)}">${E(formatSubmissionTimestamp(note.updatedAt))}</time>
+      </div>
+      <div class="request-note-content">${E(note.text)}</div>
+    </div>`
+  ).join("");
+}
+
+function renderProcessOperatorNotes(groupId, process, canEdit) {
+  const notes = process.operator_notes || [];
+  canEdit = role === "operator" && canEdit;
+  if (!notes.length && !canEdit) return "";
+  const ownNote = canEdit ? notes.find(note => String(note.authorUserId) === String(currentUser.userId)) : null;
+  return `
+    <section class="process-operator-notes" aria-label="Operator notes for ${E(process.process_name)}">
+      <h4>Operator Notes</h4>
+      <div class="process-operator-note-list">${processOperatorNoteEntries(notes)}</div>
+      ${canEdit ? `
+        <details class="process-operator-note-editor">
+          <summary>${ownNote ? "Edit Note" : "Add Note"}</summary>
+          <form class="request-note-form" data-group-id="${E(groupId)}" data-request-id="${E(process.request_id)}"
+            data-updated-at="${E(ownNote?.updatedAt || "")}"
+            onsubmit="event.preventDefault(); saveProcessOperatorNote(this)">
+            <textarea id="operatorProcessNote-${E(process.request_id)}" name="note"
+              aria-label="Operator note for ${E(process.process_name)}" maxlength="1000" rows="2"
+              placeholder="Write a note" required>${E(ownNote?.text || "")}</textarea>
+            <button type="submit" class="primary">Save Note</button>
+          </form>
+        </details>
+        <div class="process-operator-note-message muted" role="status"></div>
+      ` : ""}
+    </section>
+  `;
+}
+
+async function saveProcessOperatorNote(form) {
+  const editor = form.parentElement;
+  const section = editor.parentElement;
+  const message = section.querySelector('[role="status"]');
+  const button = form.querySelector('button[type="submit"]');
+  const input = form.elements.note;
+  const note = input.value.trim();
+  if (button.disabled) return;
+  if (!note) {
+    message.textContent = "Enter a note before saving.";
+    input.focus();
+    return;
+  }
+  const {groupId, requestId, updatedAt} = form.dataset;
+  button.disabled = true;
+  input.readOnly = true;
+  message.textContent = "";
+  try {
+    const result = await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/operator-note`,
+      {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({note, expectedUpdatedAt: updatedAt || null}),
+      }
+    );
+    const saved = result.operatorNotes.find(entry => String(entry.authorUserId) === String(currentUser.userId));
+    form.dataset.updatedAt = saved.updatedAt;
+    input.value = saved.text;
+    section.querySelector(".process-operator-note-list").innerHTML = processOperatorNoteEntries(result.operatorNotes);
+    editor.open = false;
+    const summary = editor.querySelector("summary");
+    summary.textContent = "Edit Note";
+    summary.focus();
+    message.textContent = "Note saved.";
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    input.readOnly = false;
+    button.disabled = false;
+  }
 }
 
 function renderProcessNoteEditor(groupId, process) {
@@ -2378,62 +2416,6 @@ function confirmWorkflowAction(message) {
   return true;
 }
 
-function ownerGroupNoteForm(group) {
-  if (role !== "owner" || !group?.group_id) return "";
-  return `
-    <section class="panel">
-      <h3>Add Note</h3>
-      <label class="request-note-label" for="ownerGroupNote">
-        Note for this request
-        <textarea id="ownerGroupNote" maxlength="1000" rows="3"
-          placeholder="Add context or an update for the request team"></textarea>
-      </label>
-      <div id="ownerGroupNoteMessage" class="hide"></div>
-      <div class="actions">
-        <button type="button" class="primary" onclick="addOwnerGroupNote(${J(group.group_id)})">
-          Add Note
-        </button>
-      </div>
-    </section>
-  `;
-}
-
-async function addOwnerGroupNote(groupId) {
-  if (role !== "owner" || !groupId) return;
-  const input = document.getElementById("ownerGroupNote");
-  const feedback = document.getElementById("ownerGroupNoteMessage");
-  const note = input?.value?.trim() || "";
-  if (!note) {
-    if (feedback) {
-      feedback.textContent = "Enter a note before adding it.";
-      feedback.className = "system-message";
-    }
-    input?.focus();
-    return;
-  }
-  try {
-    const result = await fetchJson(
-      `/api/request-groups/${encodeURIComponent(groupId)}/notes`,
-      {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({note}),
-      }
-    );
-    await openRequestGroup(groupId);
-    const updatedFeedback = document.getElementById("ownerGroupNoteMessage");
-    if (updatedFeedback) {
-      updatedFeedback.textContent = result.message || "Note added to the request.";
-      updatedFeedback.className = "system-message";
-    }
-  } catch (error) {
-    if (feedback) {
-      feedback.textContent = error.message;
-      feedback.className = "system-message";
-    }
-  }
-}
-
 function ownerRequestReviewActions(group) {
   const processes = group.processes || [];
   if (role === "owner" && group.waiting_for_process_submissions) {
@@ -2468,15 +2450,15 @@ function ownerRequestReviewActions(group) {
           placeholder="Required when rejecting a request"></textarea>
       </label>
       <div class="actions">
-        <button class="workflow-reject" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'REJECTED')">Reject</button>
-        <button class="primary workflow-approve" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'APPROVED')">Approve</button>
+        <button class="workflow-reject" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'REJECTED', this)">Reject</button>
+        <button class="primary workflow-approve" type="button" onclick="reviewRequestGroup(${J(group.group_id)}, 'APPROVED', this)">Approve Request</button>
       </div>
     </section>
   `;
 }
 
-async function reviewRequestGroup(groupId, decision) {
-  if (role !== "owner" || !["APPROVED", "REJECTED"].includes(decision)) return;
+async function reviewRequestGroup(groupId, decision, button) {
+  if (role !== "owner" || button?.disabled || !["APPROVED", "REJECTED"].includes(decision)) return;
   const noteInput = document.getElementById("ownerReviewNote");
   let note = noteInput?.value?.trim() || "";
   if (decision === "REJECTED" && !note) {
@@ -2495,14 +2477,12 @@ async function reviewRequestGroup(groupId, decision) {
       return;
     }
   }
-  if (!confirmWorkflowAction(
-    decision === "APPROVED"
-      ? `Approve request ${groupId}?`
-      : `Reject request ${groupId}?`
-  )) {
+  if (decision === "REJECTED" && !confirmWorkflowAction(`Reject request ${groupId}?`)) {
     return;
   }
 
+  const buttons = button?.parentElement.querySelectorAll("button") || [];
+  buttons.forEach(action => { action.disabled = true; });
   try {
     await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/review`,
@@ -2512,17 +2492,18 @@ async function reviewRequestGroup(groupId, decision) {
         body: JSON.stringify({decision, note}),
       }
     );
-    alert(
-      decision === "APPROVED"
-        ? "Request approved."
-        : "Request rejected."
-    );
+    if (decision === "REJECTED") alert("Request rejected.");
     if (typeof refreshWorkflowTabCounts === "function") {
       refreshWorkflowTabCounts();
     }
-    await openRequestGroup(groupId);
+    const drawer = button?.closest("dialog");
+    if (!button || (button.isConnected && (!drawer || drawer.open))) {
+      await openRequestGroup(groupId);
+    }
   } catch (error) {
     alert(error.message);
+  } finally {
+    buttons.forEach(action => { action.disabled = false; });
   }
 }
 
@@ -2537,7 +2518,7 @@ function updateCombinedSubmitButton() {
   const readyCount = currentCombinedRequestIds.filter(
     requestId => currentCombinedSubmissionIds[requestId]
   ).length;
-  button.disabled = readyCount === 0;
+  button.disabled = readyCount === 0 && !currentCombinedHasSubmittedWorkbook;
   button.textContent = readyCount === currentCombinedRequestIds.length
     ? "Submit Request"
     : `Submit Request (${readyCount}/${currentCombinedRequestIds.length} files ready)`;
@@ -2547,7 +2528,7 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
   const readyCount = currentCombinedRequestIds.filter(
     requestId => currentCombinedSubmissionIds[requestId]
   ).length;
-  if (currentCombinedRequestIds.length > 0 && readyCount === 0) {
+  if (currentCombinedRequestIds.length > 0 && readyCount === 0 && !currentCombinedHasSubmittedWorkbook) {
     alert("Upload a file for at least one process before submitting.");
     return;
   }
@@ -2558,44 +2539,25 @@ async function submitCombinedRequestFiles(groupId, targetId = "") {
   );
   const confirmMessage = currentCombinedRequestIds.length > 0
     && readyCount < currentCombinedRequestIds.length
-    ? `Submit your assigned processes for ${groupId}? ${readyCount} of ${currentCombinedRequestIds.length} Excel-required processes have files. The other processes in this submission will be sent without files.`
-    : `Submit your assigned processes for ${groupId}?`;
+    ? `Submit Request ${groupId} for review? ${readyCount} of ${currentCombinedRequestIds.length} open Excel-required processes have files. The rest will be submitted without files.`
+    : `Submit Request ${groupId} for review?`;
   if (!confirmWorkflowAction(confirmMessage)) {
     return;
   }
 
-  const processNotes = {};
-  (document.querySelectorAll?.(".combined-operator-process-note") || []).forEach(input => {
-    const reqId = String(input.dataset?.requestId || "").trim();
-    const val = String(input.value || "").trim();
-    const initial = String(input.dataset?.initialNote || "").trim();
-    if (reqId && (val || (initial && val !== initial))) {
-      processNotes[reqId] = val;
-    }
-  });
-  const submitPayload = Object.keys(processNotes).length
-    ? {expectedSubmissionIds, processNotes}
-    : {expectedSubmissionIds};
   try {
-    const result = await fetchJson(
+    await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/submit`,
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(submitPayload),
+        body: JSON.stringify({expectedSubmissionIds}),
       }
     );
-    const remaining = Number(result?.remainingProcessCount) || 0;
-    alert(remaining
-      ? "Your processes were submitted. The Request is waiting for the other Operators."
-      : "Request submitted for review.");
+    alert("Request submitted for review.");
     currentCombinedSubmissionIds = {};
     if (typeof refreshWorkflowTabCounts === "function") {
       refreshWorkflowTabCounts();
-    }
-    if (remaining) {
-      await openRequestGroup(groupId, targetId);
-      return;
     }
     await listRequestGroups(
       "PENDING_REVIEW",

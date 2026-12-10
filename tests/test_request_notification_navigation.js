@@ -49,11 +49,11 @@ vm.runInContext(
 
   assert.match(renderedHtml, /REQ-1/);
   assert.doesNotMatch(renderedHtml, /Transfer Operator|Transfer Request/);
-  assert.doesNotMatch(renderedHtml, /review\('(approve|reject)'\)/);
+  assert.doesNotMatch(renderedHtml, /review\('(approve|reject)', this\)/);
 
   await context.openRequest("REQ-1", "request-list");
   assert.match(renderedHtml, /Transfer Operator/);
-  assert.match(renderedHtml, /review\('approve'\)/);
+  assert.match(renderedHtml, /review\('approve', this\)"\s*>\s*Approve Request/);
 
   // Grouped child request delegates to whole-Request view
   const openedGroups = [];

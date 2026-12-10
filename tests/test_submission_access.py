@@ -157,11 +157,12 @@ class SubmissionAccessTests(unittest.TestCase):
             ("GET", "/api/submissions/SUB-1/download"),
         )
 
-        for method, path in routes:
-            with self.subTest(path=path):
-                response = self.request_as(4, method, path)
-                self.assertEqual(response.status_code, 403)
-                self.assertIn("must submit", response.get_json()["message"])
+        for user_id in (4, 6):
+            for method, path in routes:
+                with self.subTest(user_id=user_id, path=path):
+                    response = self.request_as(user_id, method, path)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertIn("must submit", response.get_json()["message"])
 
         self.engine.preview.assert_not_called()
         self.engine.preview_image.assert_not_called()
@@ -181,20 +182,12 @@ class SubmissionAccessTests(unittest.TestCase):
         submissions.record_audit.assert_called_once()
         submissions.notify_request_participants.assert_not_called()
 
-    def test_other_owner_cannot_access_submission_endpoints(self):
-        routes = (
-            ("GET", "/api/submissions/SUB-1/analysis"),
-            ("GET", "/api/submissions/SUB-1/preview"),
-            ("GET", "/api/submissions/SUB-1/preview/images/0?sheet=Data"),
-            ("GET", "/api/submissions/SUB-1/download"),
-        )
-        for method, path in routes:
-            with self.subTest(path=path):
-                response = self.request_as(6, method, path)
-                self.assertEqual(response.status_code, 403)
-                self.assertIn("another Project Owner", response.get_json()["message"])
-        self.engine.preview.assert_not_called()
-        self.engine.preview_image.assert_not_called()
+    def test_other_owner_can_preview_submitted_workbook_but_cannot_change_it(self):
+        self.assertEqual(self.request_as(6, "GET", "/api/submissions/SUB-1/preview").status_code, 200)
+        self.assertEqual(self.request_as(6, "DELETE", "/api/submissions/SUB-1").status_code, 403)
+        self.assertEqual(self.request_as(6, "POST", "/api/submissions/SUB-1/submit").status_code, 403)
+        self.engine.submit.assert_not_called()
+        self.engine.remove_uploaded_submission.assert_not_called()
 
 
 if __name__ == "__main__":

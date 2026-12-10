@@ -256,21 +256,17 @@ class MultiFileSubmissionTests(unittest.TestCase):
             self._client_as(5).get(f"/api/submissions/{png_id}/preview/file").status_code,
             403,
         )
-        # Owner before SUBMITTED -> 403
-        self.assertEqual(
-            self._client_as(2).get(f"/api/submissions/{png_id}/preview/file").status_code,
-            403,
-        )
+        for owner_id in (2, 3):
+            self.assertEqual(
+                self._client_as(owner_id).get(f"/api/submissions/{png_id}/preview/file").status_code,
+                403,
+            )
 
-        # Submit so requesting Owner can view, but unrelated Owner still gets 403
+        # Both Owners can read a submitted file in shared Request History.
         self.engine.submit(png_id, "Operator One")
-        ok_owner = self._client_as(2).get(f"/api/submissions/{png_id}/preview/file")
-        self.assertEqual(ok_owner.status_code, 200)
-        ok_owner.close()
-        self.assertEqual(
-            self._client_as(3).get(f"/api/submissions/{png_id}/preview/file").status_code,
-            403,
-        )
+        for owner_id in (2, 3):
+            with self._client_as(owner_id).get(f"/api/submissions/{png_id}/preview/file") as preview:
+                self.assertEqual(preview.status_code, 200)
 
 
 if __name__ == "__main__":

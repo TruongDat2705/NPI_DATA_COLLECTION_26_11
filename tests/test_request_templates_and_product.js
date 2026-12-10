@@ -120,6 +120,7 @@ test("openRequestGroup displays product name and Owner template management contr
   const workEl = {innerHTML: "", isConnected: true};
   const context = {
     role: "owner",
+    currentUser: {userId: 21},
     productData: null,
     workspaceListSequence: 0,
     requestDetailSequence: 0,
@@ -150,10 +151,13 @@ test("openRequestGroup displays product name and Owner template management contr
       return {
         group_id: "REQ-20261208-AAA",
         group_name: "Demo",
+        can_edit_request: true,
         product_code: "PRD-1",
         product_name: "Product Alpha",
         status: "PENDING_REQUEST",
         assigned_operators: "dat op",
+        assigned_operator_user_ids: [21, 22],
+        can_edit_operator_note: true,
         build: "Qual",
         priority: "High",
         lot_id: "LOT-1",
@@ -168,6 +172,7 @@ test("openRequestGroup displays product name and Owner template management contr
           process_name: "Wafer Saw",
           request_id: "REQ-CHILD-1",
           status: "PENDING_REQUEST",
+          assigned_operator_user_ids: [21],
           requires_excel: true,
           process_note: "Check edge chipping",
           operator_note: "Operator note <test>",
@@ -197,7 +202,8 @@ test("openRequestGroup displays product name and Owner template management contr
           process_code: "AOI_POST",
           process_name: "AOI Post",
           request_id: "REQ-CHILD-2",
-          status: "PENDING_REQUEST",
+          status: "PENDING_REVIEW",
+          assigned_operator_user_ids: [22],
           requires_excel: false,
           items: [],
           selected_templates: [],
@@ -216,7 +222,7 @@ test("openRequestGroup displays product name and Owner template management contr
   assert.match(workEl.innerHTML, /Manage Templates/);
   assert.match(workEl.innerHTML, /id="templateEditor-REQ-CHILD-1"/);
   assert.match(workEl.innerHTML, /Process Templates \(1\)/);
-  assert.match(workEl.innerHTML, /Received/);
+  assert.doesNotMatch(workEl.innerHTML, /template-received-tag|>Received</);
   assert.match(workEl.innerHTML, /Check edge chipping/);
   assert.match(workEl.innerHTML, /Edit Process Note/);
   assert.match(workEl.innerHTML, /Operator note &lt;test&gt;/);
@@ -227,10 +233,13 @@ test("openRequestGroup displays product name and Owner template management contr
   );
   // Operator view renders per-process Operator Note textareas instead of request-level textarea
   context.role = "operator";
+  context.currentUser = {userId: 22};
   await context.openRequestGroup("REQ-20261208-AAA");
   assert.doesNotMatch(workEl.innerHTML, /id="combinedSubmitOperatorNote"/);
   assert.match(workEl.innerHTML, /id="operatorProcessNote-REQ-CHILD-1"/);
   assert.match(workEl.innerHTML, /id="operatorProcessNote-REQ-CHILD-2"/);
+  assert.match(workEl.innerHTML, /<h3>Import File<\/h3>[\s\S]*?id="submission-actions-REQ-CHILD-1"[\s\S]*?Delete\s*<\/button>[\s\S]*?id="operatorProcessNote-REQ-CHILD-1"/);
+  assert.equal((workEl.innerHTML.match(/<summary>Add Note<\/summary>/g) || []).length, 2);
 });
 
 test("submissionFileListMarkup renders template match badges and escapes XSS", () => {
@@ -480,21 +489,14 @@ test("per-process due dates forward on create, render in details editor, and app
   assert.equal(postedBody.processes[0].dueDate, "2026-12-22");
 });
 
-test("submitCombinedRequestFiles forwards per-process Operator processNotes keyed by request_id", async () => {
+test("submitCombinedRequestFiles sends files independently of process notes", async () => {
   let submittedPayload = null;
-  const noteInputs = [
-    {dataset: {requestId: "REQ-1", initialNote: ""}, value: "Saw note from operator"},
-    {dataset: {requestId: "REQ-2", initialNote: "Old AOI note"}, value: ""},
-  ];
   const ctx = {
     role: "operator",
     currentCombinedRequestIds: ["REQ-1"],
     currentCombinedSubmissionIds: {"REQ-1": "SUB-1"},
     confirm: () => true,
     alert() {},
-    document: {
-      querySelectorAll: sel => (sel === ".combined-operator-process-note" ? noteInputs : []),
-    },
     async fetchJson(url, opts = {}) {
       if (url === "/api/request-groups/GRP-1/submit" && opts.method === "POST") {
         submittedPayload = JSON.parse(opts.body);
@@ -510,10 +512,6 @@ test("submitCombinedRequestFiles forwards per-process Operator processNotes keye
   await ctx.submitCombinedRequestFiles("GRP-1");
   assert.deepEqual(submittedPayload, {
     expectedSubmissionIds: {"REQ-1": "SUB-1"},
-    processNotes: {
-      "REQ-1": "Saw note from operator",
-      "REQ-2": "",
-    },
   });
 });
 

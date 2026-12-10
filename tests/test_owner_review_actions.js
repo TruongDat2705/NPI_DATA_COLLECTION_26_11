@@ -12,8 +12,10 @@ const context = {
   J(value) {
     return JSON.stringify(value).replaceAll('"', "&quot;");
   },
+  workflowStatusLabel(value) { return value; },
   role: "owner",
 };
+context.escapeHtml = context.E;
 vm.createContext(context);
 vm.runInContext(fs.readFileSync("static/js/combined-requests.js", "utf8"), context);
 
@@ -29,8 +31,8 @@ const singleActions = context.ownerRequestReviewActions({
   processes: [readyProcess],
 });
 assert.match(singleActions, /Review Request/);
-assert.match(singleActions, /reviewRequestGroup\(&quot;REQ-1&quot;, 'REJECTED'\)/);
-assert.match(singleActions, /reviewRequestGroup\(&quot;REQ-1&quot;, 'APPROVED'\)/);
+assert.match(singleActions, /reviewRequestGroup\(&quot;REQ-1&quot;, 'REJECTED', this\)/);
+assert.match(singleActions, /reviewRequestGroup\(&quot;REQ-1&quot;, 'APPROVED', this\)">Approve Request<\/button>/);
 
 const multipleActions = context.ownerRequestReviewActions({
   group_id: "GRP-1",
@@ -99,17 +101,6 @@ assert.equal(context.ownerRequestReviewActions({
     submission_status: null,
   }],
 }), "");
-context.role = "owner";
-context.escapeHtml = context.E;
-context.workflowStatusLabel = value => value;
-const groupNoteHtml = context.ownerGroupNoteForm({
-  group_id: "GRP-1",
-  is_single_request: false,
-  processes: [readyProcess],
-});
-assert.match(groupNoteHtml, /id="ownerGroupNote"/);
-assert.match(groupNoteHtml, /addOwnerGroupNote\(&quot;GRP-1&quot;\)/);
-
 const adminSingleEditor = context.adminGroupStatusEditor({
   group_id: "REQ-1",
   status: "PENDING_REQUEST",
@@ -129,9 +120,4 @@ assert.equal(context.ownerRequestReviewActions({
   is_single_request: true,
   processes: [readyProcess],
 }), "");
-assert.equal(context.ownerGroupNoteForm({
-  group_id: "GRP-1",
-  processes: [readyProcess],
-}), "");
-
 console.log("One aggregate Owner review action appears for ready single and multi-process requests.");

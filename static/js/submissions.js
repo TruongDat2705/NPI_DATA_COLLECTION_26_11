@@ -58,7 +58,6 @@ async function uploadExcel(
     const resultContainer = document.getElementById(resultId);
     const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
     const uploadedName = result.fileName || files[files.length - 1]?.name || "";
-    const previewLabel = isExcelFileName(uploadedName) ? "Preview Excel" : "Preview File";
     const activeList = Array.isArray(result.activeSubmissions) && result.activeSubmissions.length
       ? result.activeSubmissions
       : (Array.isArray(result.uploaded) && result.uploaded.length
@@ -86,16 +85,16 @@ async function uploadExcel(
       result.canRemove !== false,
     );
     if (actions) {
-      actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId, uploadedName);
+      actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId);
       if (resultContainer) {
-        resultContainer.innerHTML = `<span class="tag upload-status-tag">${files.length} file(s) uploaded. Total active: ${activeList.length}. Use ${E(previewLabel)} to inspect or submit when ready.</span>`;
+        resultContainer.innerHTML = `<span class="tag upload-status-tag">${files.length} file(s) uploaded. Total active: ${activeList.length}.</span>`;
       }
     } else if (resultContainer) {
       resultContainer.innerHTML = `
         <div id="${submissionActionsId(requestId)}" class="actions">
-          ${listMarkup || submissionActionButtons(result.submissionId, uploadedName)}
+          ${listMarkup || submissionActionButtons(result.submissionId)}
         </div>
-        <span class="tag upload-status-tag">${files.length} file(s) uploaded. Use ${E(previewLabel)} to inspect or submit when ready.</span>
+        <span class="tag upload-status-tag">${files.length} file(s) uploaded.</span>
       `;
     }
     if (fileInput) fileInput.value = "";
@@ -147,12 +146,11 @@ function _ensureSubmissionActionsContainer(requestId, resultContainer) {
   return null;
 }
 
-function submissionActionButtons(submissionId, fileName = "") {
+function submissionActionButtons(submissionId) {
   const downloadUrl = `/api/submissions/${encodeURIComponent(submissionId)}/download`;
-  const previewLabel = isExcelFileName(fileName) ? "Preview Excel" : "Preview File";
   return `
-    <button type="button" onclick="openPreview(${J(submissionId)})">${previewLabel}</button>
-    <button type="button" onclick="location.href=${J(downloadUrl)}">Download Original</button>
+    <button type="button" onclick="openPreview(${J(submissionId)})">Preview</button>
+    <button type="button" onclick="location.href=${J(downloadUrl)}">Download</button>
   `;
 }
 
@@ -179,10 +177,7 @@ function submissionFileListMarkup(
   const items = Array.isArray(submissions) ? submissions : [];
   if (!items.length) return "";
   if (items.length === 1 && !canRemove && !items[0]?.matched_template && !items[0]?.uploaded_by) {
-    return submissionActionButtons(
-      items[0].submission_id || items[0].submissionId,
-      items[0].original_name || items[0].fileName || "",
-    );
+    return submissionActionButtons(items[0].submission_id || items[0].submissionId);
   }
   return `
     <div class="submission-file-list">
@@ -200,11 +195,11 @@ function submissionFileListMarkup(
               ${item.uploaded_by ? `<span class="muted">Uploaded by ${E(item.uploaded_by)}</span>` : ""}
             </div>
             <div class="submission-file-actions">
-              ${submissionActionButtons(sid, fname)}
+              ${submissionActionButtons(sid)}
               ${canDrop ? `
                 <button type="button" class="danger"
                   onclick="removePendingSubmission(${J(sid)}, ${J(requestId)}, ${J(resultId)}, ${isCombined ? "true" : "false"})">
-                  Remove
+                  Delete
                 </button>
               ` : ""}
             </div>
@@ -306,8 +301,8 @@ async function submitExcel(
 }
 
 
-async function review(action) {
-  if (action !== "approve" && action !== "reject") return;
+async function review(action, button) {
+  if (role !== "owner" || button?.disabled || (action !== "approve" && action !== "reject")) return;
   const latestSubmission = currentRequest?.submissions?.[0];
   if (!latestSubmission) {
     alert("An Excel submission is required before review.");
@@ -326,15 +321,10 @@ async function review(action) {
       : "Request rejected by Owner.";
     if (!note) return;
   }
-  const confirmed = typeof window !== "undefined" && typeof window.confirm === "function"
-    ? window.confirm(
-        action === "approve"
-          ? `Approve request ${currentRequest.request_id}?`
-          : `Reject request ${currentRequest.request_id}?`
-      )
-    : true;
-  if (!confirmed) return;
+  if (action === "reject" && !confirmWorkflowAction(`Reject request ${currentRequest.request_id}?`)) return;
 
+  const buttons = button?.parentElement.querySelectorAll("button") || [];
+  buttons.forEach(actionButton => { actionButton.disabled = true; });
   try {
     await fetchJson(
       `/api/requests/`
@@ -354,11 +344,7 @@ async function review(action) {
       }
     );
 
-    alert(
-      action === "approve"
-        ? "Approved."
-        : "Rejected."
-    );
+    if (action === "reject") alert("Rejected.");
 
     await listRequestGroups(
       "PENDING_REVIEW",
@@ -368,6 +354,8 @@ async function review(action) {
     );
   } catch (error) {
     alert(error.message);
+  } finally {
+    buttons.forEach(actionButton => { actionButton.disabled = false; });
   }
 }
 
@@ -460,13 +448,13 @@ async function openPreview(
                 </tbody>
               </table>
             </div>
-            ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 200 rows. Download Original for the complete file.</p>' : ""}
+            ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 200 rows. Download the complete file.</p>' : ""}
           `
           : '<div class="empty">This CSV file is empty.</div>';
       } else if (previewType === "text") {
         bodyMarkup = `
           <pre class="file-preview-text">${E(preview.text || "")}</pre>
-          ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 500 lines. Download Original for the complete file.</p>' : ""}
+          ${preview.truncated ? '<p class="muted">Preview truncated to the first 200 KB / 500 lines. Download the complete file.</p>' : ""}
         `;
       } else {
         bodyMarkup = `
@@ -479,7 +467,7 @@ async function openPreview(
         <h3>File Preview: ${E(preview.fileName)}</h3>
         <p class="muted">Data analysis is only available for Excel (.xlsx, .xlsm) files.</p>
         <div class="controls">
-          <button type="button" id="previewDownloadButton">Download Original</button>
+          <button type="button" id="previewDownloadButton">Download</button>
         </div>
         ${bodyMarkup}
       `;
@@ -530,7 +518,7 @@ async function openPreview(
           type="button"
           id="previewDownloadButton"
         >
-          Download Original
+          Download
         </button>
       </div>
 

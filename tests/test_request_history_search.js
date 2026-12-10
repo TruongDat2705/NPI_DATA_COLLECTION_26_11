@@ -137,6 +137,7 @@ vm.runInContext(
   fs.readFileSync("static/js/combined-requests.js", "utf8"),
   context,
 );
+vm.runInContext(fs.readFileSync("static/js/request-details.js", "utf8"), context);
 
 (async () => {
   await context.listRequestGroups();
