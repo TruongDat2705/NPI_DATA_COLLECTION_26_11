@@ -17,8 +17,8 @@ project root, không phải từ thư mục `docs/`.
 - **Mã nguồn để tiếp tục:** checkout `NPI_Data_Collection_Request_System`,
   nhánh `main`. Commit `28cdc1d` cập nhật quyền upload và nộp theo phân công
   từng process; `bc8e785` cập nhật màu trạng thái, Sort và giao diện Requests.
-  Đọc `git status --short --branch` và diff trước khi sửa. Có chỉnh sửa
-  cục bộ trong `.vscode/settings.json` được giữ riêng trên máy dev.
+  Đọc `git status --short --branch` và diff trước khi sửa. `.vscode/settings.json`
+  có bật `git.ignoreLimitWarning` theo yêu cầu và được quản lý trong repo.
 - **Local test:** `http://127.0.0.1:9173/login` trả HTTP 200 tại thời điểm
   bàn giao. Server chạy mã nguồn trong workspace bằng Python 3.11.9. Môi
   trường `venv311` và runtime `runtime-9j25c756` nằm dưới
