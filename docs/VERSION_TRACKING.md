@@ -1,14 +1,17 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-09**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-10**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.21**; pair trên SMB đã kiểm tra `_catalog` từ `1.1.13` và `1.1.20` (`invalidPairCount: 0`, `recommendation: 1.1.21`, Python 3.11) |
-| Backend mới nhất đã tạo & publish | **1.1.21**; pair trên SMB đã kiểm tra `_catalog` từ `1.1.13` và `1.1.20` (`invalidPairCount: 0`, `recommendation: 1.1.21`, Python 3.11) |
+| UI mới nhất đã tạo & publish | **1.1.22**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.21` và `1.1.22`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| Backend mới nhất đã tạo & publish | **1.1.22**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.21` và `1.1.22`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| SHA-256 UI `1.1.22` | `d856bac5190a38a87aa24f20e846ce6e139fdfe6712c6baa92ebbaa3a8e5c08d` |
+| SHA-256 Backend `1.1.22` | `4151a93f497c2160a5d2db8083d6262b05f12bac5e2574971e9ff9b8e40d3f5a` |
+| SHA-256 Pair `1.1.22` (`NPI-pair-v1.1.22.json`) | `a022dc029b7d80c1bd0851b9663af7ca6380e47bc27d90218d9a45c739f83c89` |
 | SHA-256 UI `1.1.21` | `1e1b101a612da923e779e48d824a20bbb09327c2e716b595b00ee1e178e37906` |
 | SHA-256 Backend `1.1.21` | `280aa8dd9ed9fd452dcdd376e7854a783e52736404d1bcf3787a6286e0a43471` |
 | SHA-256 Pair `1.1.21` (`NPI-pair-v1.1.21.json`) | `bb88911b08e042ddee719c41408dfb55a0753618617e80961742d1637aa45f8a` |
@@ -67,30 +70,30 @@ Cập nhật gần nhất: **2026-12-09**. Tài liệu này theo dõi phiên b�
 | Baseline nhúng trong Host Manager | UI/Backend `1.1.2`; SHA-256 `ee9bf740ef8ec716518f30b24d39c951e9032130ef7d1a2f34946242e9c9c238` |
 | Host Manager 1.0.3 EXE | SHA-256 `52534d4fb6deddea0623b0211c2cdc51684fc7efacf9e75177ba882f1fb7ee4c` |
 | Phát hành | Cặp `1.1.21`, `1.1.20`, `1.1.19`, `1.1.18`, `1.1.17`, `1.1.16` & `1.1.15` (UI/Backend, Python 3.11), `1.1.14` (superseded do đóng gói nhầm Python 3.14), cùng các bản trước `1.1.3`–`1.1.13`, controller `1.0.0`, supervisor `1.0.1` và Manager `1.0.4` đã publish trên SMB; ZIP/hash/catalog đọc lại thành công |
-| Host | Operator xác nhận cập nhật lên `1.1.13` ngày 2026-12-04; `/health/ready` tại `http://vnbh01ws0004:9172` trả `200 OK` (`ui: "1.1.13"`, `backend: "1.1.13"`, `schemaDigest: 5f5f75ed...`). Bản `1.1.21` **chưa cài lên host** |
+| Host | Operator xác nhận cập nhật lên `1.1.13` ngày 2026-12-04; `/health/ready` tại `http://vnbh01ws0004:9172` trả `200 OK` (`ui: "1.1.13"`, `backend: "1.1.13"`, `schemaDigest: 5f5f75ed...`). Bản `1.1.22` **đã publish, chưa cài lên host** |
 | Cài đặt và rollback | [Supervisor web release 1.1.4](SUPERVISOR_WEB_RELEASE_114.md) |
 
-## Bản kiểm thử local
+## Phát hành 1.1.22
 
-Ngày 2026-12-09, cặp UI/Backend dự kiến `1.1.22` được đóng gói bằng Python
-3.11.9 từ `e0a2e52` cùng các thay đổi local. Gói tại
-`release/candidate-1.1.22-collaboration` thay cho bản thử trước đó. Operator
-tham gia Request có thể xem template, xem file và upload cho process của
-đồng nghiệp. **Assigned** và **Uploaded by** hiển thị riêng.
-Đã kiểm tra quyền upload chéo, thông báo và luồng duyệt trên Edge từ gói
-giải nén. Supervisor thử nghiệm báo UI/Backend `1.1.22` tại
-`/health/ready`. Schema SQLite khớp commit gốc. Có 41 test Python liên quan
-và 77 test JavaScript pass.
+Ngày 2026-12-10, cặp UI/Backend `1.1.22` được build bằng Python 3.11.9 từ
+revision `71ac8de7fbcf654730915615e7a437368753ba5d` và publish lên SMB.
+Thay đổi gồm nộp theo phân công từng process, upload cộng tác trong cùng
+Request với **Assigned** và **Uploaded by** tách biệt, cùng cập nhật workspace
+Requests và trạng thái workflow. Pair `1.1.21` hiện hành được giữ nguyên và
+cặp mới khai báo tương thích `1.1.21`/`1.1.22`; không có thay đổi schema.
 
-| Artifact local | SHA-256 |
+| Artifact | SHA-256 |
 |---|---|
-| `NPI-ui-v1.1.22.zip` | `79ae809a71414a231e496a73b26739b0925df2243da742c8ba23eb5b4ee00d1a` |
-| `NPI-backend-v1.1.22.zip` | `013e976e14b668f87b5fd918260e619ca99e965e82224b04ed534c20a3ab7edc` |
-| `NPI-pair-v1.1.22.json` | `05804369c3379c56bf8694e59eabe7e7bb90090be9a9963d18a99c5713059d82` |
+| `NPI-ui-v1.1.22.zip` | `d856bac5190a38a87aa24f20e846ce6e139fdfe6712c6baa92ebbaa3a8e5c08d` |
+| `NPI-backend-v1.1.22.zip` | `4151a93f497c2160a5d2db8083d6262b05f12bac5e2574971e9ff9b8e40d3f5a` |
+| `NPI-pair-v1.1.22.json` | `a022dc029b7d80c1bd0851b9663af7ca6380e47bc27d90218d9a45c739f83c89` |
 
-Cặp này chưa publish hoặc cài trên host. Máy kiểm thử chưa truy cập được
-host và SMB. Cần đối chiếu version đang chạy và version mới nhất trên share
-trước khi chốt số phát hành.
+Kiểm tra trước publish: JavaScript `79/79` pass; 66 Python regression tests
+liên quan pass. Full Python suite đã chạy 338 test nhưng không xanh
+(12 failures, 17 errors, 10 skipped); output có lỗi ở các test Host Manager
+cần .NET SDK, công cụ này không có trong môi trường build. ZIP và SHA-256 đã
+được đọc lại từ SMB và khớp artifact local. **Đã publish, chưa cài trên host**;
+publish không tự kích hoạt release.
 
 ## Trạng thái host
 
