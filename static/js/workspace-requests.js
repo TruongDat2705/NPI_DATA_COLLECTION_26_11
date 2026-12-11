@@ -12,6 +12,18 @@ function workspaceCounts(groups) {
   ));
 }
 
+function workspaceRolePriority(group, role, userId) {
+  if (role !== "operator" || !Array.isArray(group.processes)) return group.priority || "";
+  const priorityRank = {High: 0, Medium: 1, Low: 2};
+  const assignedPriorities = group.processes
+    .filter(process => Array.isArray(process.assigned_operator_user_ids)
+      && process.assigned_operator_user_ids.map(Number).includes(Number(userId)))
+    .map(process => process.priority)
+    .filter(priority => Object.hasOwn(priorityRank, priority))
+    .sort((left, right) => priorityRank[left] - priorityRank[right]);
+  return assignedPriorities[0] || group.priority || "";
+}
+
 function filterWorkspaceRequests(groups, filters = {}) {
   const lower = value => String(value || "").trim().toLowerCase();
   const filtered = groups.filter(group => {
@@ -37,7 +49,10 @@ function filterWorkspaceRequests(groups, filters = {}) {
   return filtered.sort((left, right) => {
     let result = 0;
     if (filters.sort === "name") result = String(left.group_name || left.group_id).localeCompare(String(right.group_name || right.group_id));
-    else if (["priority", "priority-lowest"].includes(filters.sort)) result = (priority[left.priority] ?? 3) - (priority[right.priority] ?? 3);
+    else if (["priority", "priority-lowest"].includes(filters.sort)) {
+      result = (priority[workspaceRolePriority(left, filters.role, filters.userId)] ?? 3)
+        - (priority[workspaceRolePriority(right, filters.role, filters.userId)] ?? 3);
+    }
     else if (filters.sort === "due-latest") result = String(right.due_date || "").localeCompare(String(left.due_date || ""));
     else result = String(left.due_date || "9999-12-31").localeCompare(String(right.due_date || "9999-12-31"));
     return result || String(left.group_id).localeCompare(String(right.group_id));
@@ -64,7 +79,7 @@ function openWorkspaceRequestRow(event, groupId) {
   openRequestGroup(groupId, "requestHistoryDetail");
 }
 
-function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false) {
+function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false, userId = null) {
   if (!groups.length) return '<div class="empty" role="status">No requests match these filters.</div>';
   return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table" aria-label="Collection requests">
     <thead><tr><th scope="col">Request / product</th><th scope="col">Status</th><th scope="col">Due date</th>
@@ -80,6 +95,7 @@ function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false) 
       const overdueText = overdueNames.length
         ? `Overdue ${overdue}d · ${overdueNames.join(", ")}`
         : `Overdue ${overdue}d`;
+      const priority = workspaceRolePriority(group, viewRole, userId);
       return `<tr class="request-history-tr" onclick="openWorkspaceRequestRow(event, ${J(group.group_id)})"><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
@@ -88,7 +104,7 @@ function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false) 
         ${group.created_at ? `<small>Created: <time datetime="${E(group.created_at)}">${E(formatSubmissionTimestamp(group.created_at))}</time></small>` : ""}</td>
         <td><span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
           ? "Waiting for remaining processes"
-          : workflowStatusLabel(group.status))}</span><small data-priority="${E(group.priority || "")}">${E(group.priority || "No")} priority</small></td>
+          : workflowStatusLabel(group.status))}</span><small data-priority="${E(priority)}">${E(priority || "No")} priority</small></td>
         <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}</td>
         ${showOwner ? `<td>${E(group.created_by || "-")}</td>` : ""}
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;

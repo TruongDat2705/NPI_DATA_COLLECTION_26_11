@@ -35,14 +35,19 @@ project root, không phải từ thư mục `docs/`.
 - **Phát hành:** gói local `release/candidate-1.1.22-collaboration` được dựng
   trước các sửa đổi mới hơn về hàng chờ và UI, nên source trong worktree là
   bản để phát triển tiếp. Cặp `1.1.22` đã publish lên SMB, chưa cài lên host;
-  phiên bản host được xác nhận gần nhất là `1.1.13`. Các thay đổi hiện tại
-  được chuẩn bị cho cặp `1.1.23`; máy dev không có quyền truy cập SMB nên
-  cần publish từ máy có quyền. Xem [Version Tracking](VERSION_TRACKING.md).
+  phiên bản host được xác nhận gần nhất là `1.1.13`. Cặp UI/Backend `1.1.23`
+  và `1.1.24` đã publish lên SMB ngày 2026-12-11 từ revision
+  `1bc2f100f7e58e06c0151c18dbc4480cceb3fe93`; `1.1.24` gồm sửa lỗi hiển thị
+  Priority theo các process Operator được giao. Schema không đổi; artifact/
+  checksum đã đọc lại từ SMB. Chưa cài lên host. Xem
+  [Version Tracking](VERSION_TRACKING.md).
 - **Kiểm tra trước commit/push:** 79 test JavaScript, 64 test Python nghiệp vụ
   và 42 test build/runtime/backup pass (1 skip có điều kiện). `git diff --check`
   sạch. `test_backend_security` chưa xanh: fixture `/api/operators` đọc nhầm
   database và test launcher cần `NPI Data Collection.exe` không có trong
-  checkout. Bandit chưa có trong môi trường.
+  checkout. Bandit chưa có trong môi trường. Cho release 1.1.24, test API
+  `test_per_process_operator_priority_dashboard` và 10 test
+  `test_workspace_requests.js` pass; local server thử đã tắt.
 
 Khi sửa **Requests** hoặc **Request details**, bắt đầu từ
 [`combined-requests.js`](../static/js/combined-requests.js),
@@ -386,6 +391,12 @@ trước khi commit.
   Edge đã kiểm tra hai tài khoản Owner. 79 test JavaScript pass. Bộ
   kiểm thử Python mở rộng đạt 69/70, còn test launcher báo thiếu file
   `NPI Data Collection.exe` trong checkout.
+- Priority trong cột **Status** của Operator lấy từ process được giao cho
+  tài khoản đó, không lấy priority cao nhất của process Operator khác;
+  khi được giao nhiều process, hiển thị mức ưu tiên cao nhất trong phạm vi
+  process của Operator. Owner/Admin tiếp tục thấy priority tổng hợp của
+  Request. Đã publish trong UI/Backend 1.1.24; test API pass, 10 test
+  workspace JS pass và `git diff --check` sạch. Local server thử đã tắt.
 - Đóng hộp chọn file bằng X hoặc Cancel giữ lại Request details. Drawer chỉ
   xử lý sự kiện cancel phát sinh từ chính drawer. Đã mô phỏng sự kiện từ ô
   chọn file trên Edge và xác nhận nút Back to queue vẫn đóng drawer.

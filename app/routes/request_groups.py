@@ -444,6 +444,7 @@ def list_request_groups():
                    COALESCE(r.due_date, '') AS due_date,
                    COALESCE(r.status, '') AS status,
                    COALESCE(r.priority, '') AS priority,
+                   r.assigned_operator_user_id,
                    COALESCE(r.assigned_operator_name, '') AS assigned_operator_name
             FROM request_group_processes AS gp
             LEFT JOIN requests AS r ON r.request_id = gp.request_id
@@ -480,6 +481,17 @@ def list_request_groups():
                 item["status"] = "APPROVED"
             item["is_single_request"] = False
             processes = []
+            group_operator_ids = [
+                int(row["operator_user_id"])
+                for row in connection.execute(
+                    """
+                    SELECT operator_user_id
+                    FROM request_group_operators
+                    WHERE group_id = ?
+                    """,
+                    (group["group_id"],),
+                ).fetchall()
+            ]
             for row in connection.execute(
                 group_processes_sql,
                 (group["group_id"],),
@@ -498,6 +510,14 @@ def list_request_groups():
                     or group_meta["processProfiles"].get(
                         proc.get("process_code", ""),
                         "",
+                    )
+                )
+                proc["assigned_operator_user_ids"] = (
+                    proc_meta.get("assignedOperatorUserIds")
+                    or (
+                        [int(proc["assigned_operator_user_id"])]
+                        if proc.get("assigned_operator_user_id")
+                        else group_operator_ids
                     )
                 )
                 processes.append(proc)

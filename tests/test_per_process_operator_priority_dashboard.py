@@ -157,6 +157,13 @@ class PerProcessOperatorPriorityDashboardTests(unittest.TestCase):
         self.assertEqual([p["priority"] for p in detail["processes"]], ["High", "Low"])
         self.assertEqual([p["assigned_operators"] for p in detail["processes"]], ["Operator One", "Operator Two"])
         self.assertEqual([p["assigned_operator_user_ids"] for p in detail["processes"]], [[4], [5]])
+        listed_group = next(
+            row for row in list_resp.get_json() if row["group_id"] == group_id
+        )
+        self.assertEqual(
+            [p["assigned_operator_user_ids"] for p in listed_group["processes"]],
+            [[4], [5]],
+        )
 
         saw_id = detail["processes"][0]["request_id"]
         aoi_id = detail["processes"][1]["request_id"]

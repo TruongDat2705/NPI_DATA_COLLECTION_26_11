@@ -1204,7 +1204,7 @@ async function listRequestGroups(
       const dueTo = dueToInput.value;
       const overdueOnly = Boolean(overdueOnlyInput?.checked);
       const filteredGroups = filterWorkspaceRequests(groups, {
-        search: normalizedSearch, product: normalizedProduct, operator,
+        search: normalizedSearch, product: normalizedProduct, operator, role, userId: currentUser?.userId,
         dueFrom, dueTo, overdueOnly, status: statusInput.value, sort: sortInput.value, quick: quickFilter,
       });
       requestHistoryFilters[status || ""] = Object.fromEntries([
@@ -1217,7 +1217,7 @@ async function listRequestGroups(
         ["status", statusInput.value], ["sort", sortInput.value], ["quick", quickFilter],
       ]);
       summary.textContent = `Showing ${filteredGroups.length} of ${groups.length} requests`;
-      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role, sharedHistory);
+      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role, sharedHistory, currentUser?.userId);
       const table = work.querySelector(".request-history-table-wrap");
       if (table && position) { table.scrollTop = position.top; table.scrollLeft = position.left; }
     };

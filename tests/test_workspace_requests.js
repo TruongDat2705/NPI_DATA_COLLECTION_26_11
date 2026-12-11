@@ -55,6 +55,28 @@ test("latest due date and lowest priority sort keep missing values last and pres
   assert.deepEqual(ids(context.filterWorkspaceRequests(records, {sort: "priority-lowest"})), ["B", "C", "A", "D", "E"]);
   assert.deepEqual(ids(records), ["A", "B", "C", "D", "E"]);
 });
+test("operator history shows and sorts by priorities of processes assigned to that operator", () => {
+  const records = [{
+    group_id: "REQ-1",
+    priority: "High",
+    processes: [
+      {priority: "High", assigned_operator_user_ids: [11]},
+      {priority: "Medium", assigned_operator_user_ids: [12]},
+    ],
+  }];
+  const operatorHtml = context.workspaceRequestTable(records, "", "operator", false, 12);
+  const ownerHtml = context.workspaceRequestTable(records, "", "owner");
+
+  assert.match(operatorHtml, /data-priority="Medium">Medium priority/);
+  assert.match(ownerHtml, /data-priority="High">High priority/);
+  assert.deepEqual(
+    ids(context.filterWorkspaceRequests([
+      {...records[0], group_id: "A", priority: "High", processes: [{priority: "Low", assigned_operator_user_ids: [12]}]},
+      {...records[0], group_id: "B", priority: "Low", processes: [{priority: "High", assigned_operator_user_ids: [12]}]},
+    ], {sort: "priority", role: "operator", userId: 12})),
+    ["B", "A"],
+  );
+});
 test("request tables keep status without an approval progress column", () => {
   for (const role of ["admin", "owner", "operator"]) {
     const html = context.workspaceRequestTable(groups, "A", role);
