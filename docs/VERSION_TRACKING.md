@@ -1,14 +1,17 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-11**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-14**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.24**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.23` và `1.1.24`, schema `npi-fresh-baseline-1`, Python 3.11 |
-| Backend mới nhất đã tạo & publish | **1.1.24**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.23` và `1.1.24`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| UI mới nhất đã tạo & publish | **1.1.25**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.24` và `1.1.25`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| Backend mới nhất đã tạo & publish | **1.1.25**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.24` và `1.1.25`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| SHA-256 UI `1.1.25` | `3f29747873757492a1f7b5db7e1402609006226277b9c73a93a799dd0d16c541` |
+| SHA-256 Backend `1.1.25` | `0a2cd68130ec5a9c45266fd5a003258871ffb1add4e0d204f203690a3d22882b` |
+| SHA-256 Pair `1.1.25` (`NPI-pair-v1.1.25.json`) | `2f3b93cd95356389341db9f880cec914ba94017e22124b51b7d678b5327a8789` |
 | SHA-256 UI `1.1.24` | `673bee8dd34b3edad16f2d0b576c596eceea8aee422650fdcea162f9ab641173` |
 | SHA-256 Backend `1.1.24` | `c586ef383adb3d4b614a66f17a2583a48027801afbd954583aeb811bf2af5e60` |
 | SHA-256 Pair `1.1.24` (`NPI-pair-v1.1.24.json`) | `3d05305e14eb753cc63b2c94d963701531c25e53474466bd75dabe8f207544eb` |
@@ -96,6 +99,32 @@ nghiệp vụ liên quan pass; bộ `test_typed_releases`, `test_release_app`,
 kiện; `git diff --check` sạch. `test_backend_security` còn một lỗi fixture
 `/api/operators` và một test cần file `NPI Data Collection.exe` không có
 trong checkout. Bandit không cài trong môi trường.
+
+## Phát hành 1.1.25
+
+Ngày 2026-12-14, cặp UI/Backend `1.1.25` được build bằng Python 3.11.9 từ
+revision `bd03d0dbb6888a2dc33451c3d82122b5f37eadb0` và publish lên SMB. Thay
+đổi gồm nộp từng process ngay trong chi tiết Request (`POST /api/request-groups/<group_id>/processes/<request_id>/submit`
+và nút **Submit Process**), hiển thị ngay các process đã nộp cho Owner tại
+Overview/Awaiting Review/Notifications/Preview, và sửa truy vấn duyệt
+`Approve Request` chỉ xét submission `SUBMITTED` mới nhất (tránh kẹt bởi file
+mới hơn đã `REMOVED`/`UPLOADED`). Schema không đổi; cặp khai báo tương thích
+`1.1.24`/`1.1.25`.
+
+| Artifact | SHA-256 |
+|---|---|
+| `NPI-ui-v1.1.25.zip` | `3f29747873757492a1f7b5db7e1402609006226277b9c73a93a799dd0d16c541` |
+| `NPI-backend-v1.1.25.zip` | `0a2cd68130ec5a9c45266fd5a003258871ffb1add4e0d204f203690a3d22882b` |
+| `NPI-pair-v1.1.25.json` | `2f3b93cd95356389341db9f880cec914ba94017e22124b51b7d678b5327a8789` |
+
+Kiểm tra trước publish: `node --check` cho `static\js\workspace-requests.js`,
+`static\js\combined-requests.js`, `static\js\submissions.js` và
+`node --test tests\*.js` **80/80 pass**; 10 module Python liên quan (`63/63`
+test) pass; `git diff --check` sạch. Publisher chạy với `--skip-tests` bằng
+`.venv\Scripts\python.exe` (Python 3.11.9). ZIP, sidecar `.sha256`, pair
+descriptor và `src.web_update_engine.catalog()` đọc lại từ SMB khớp build local
+(`invalidPairCount: 0`, `recommendation: 1.1.25`). **Đã publish, chưa cài trên
+host**; publish không tự kích hoạt release.
 
 ## Phát hành 1.1.24
 
