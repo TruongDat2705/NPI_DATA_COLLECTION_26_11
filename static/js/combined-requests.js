@@ -15,6 +15,7 @@ let combinedFixedTemplateCatalog = [...Object.entries(FIXED_TEMPLATE_PROFILE_LAB
   ([code, label]) => ({code, label})
 );
 let currentCombinedHasSubmittedWorkbook = false;
+var currentCombinedActiveSubmissionIds = globalThis.currentCombinedActiveSubmissionIds || {};
 
 function getCombinedTemplateLabel(profileCode) {
   const code = String(profileCode || "").trim().toUpperCase();
@@ -1203,8 +1204,9 @@ async function listRequestGroups(
       const dueFrom = dueFromInput.value;
       const dueTo = dueToInput.value;
       const overdueOnly = Boolean(overdueOnlyInput?.checked);
+      const actorUserId = typeof currentUser !== "undefined" ? currentUser?.userId : null;
       const filteredGroups = filterWorkspaceRequests(groups, {
-        search: normalizedSearch, product: normalizedProduct, operator, role, userId: currentUser?.userId,
+        search: normalizedSearch, product: normalizedProduct, operator, role, userId: actorUserId,
         dueFrom, dueTo, overdueOnly, status: statusInput.value, sort: sortInput.value, quick: quickFilter,
       });
       requestHistoryFilters[status || ""] = Object.fromEntries([
@@ -1217,7 +1219,7 @@ async function listRequestGroups(
         ["status", statusInput.value], ["sort", sortInput.value], ["quick", quickFilter],
       ]);
       summary.textContent = `Showing ${filteredGroups.length} of ${groups.length} requests`;
-      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role, sharedHistory, currentUser?.userId);
+      results.innerHTML = workspaceRequestTable(filteredGroups, requestHistorySelectedId, role, sharedHistory, actorUserId);
       const table = work.querySelector(".request-history-table-wrap");
       if (table && position) { table.scrollTop = position.top; table.scrollLeft = position.left; }
     };
@@ -1309,6 +1311,7 @@ async function openRequestGroup(groupId, targetId = null) {
       && group.assigned_operator_user_ids.map(Number).includes(Number(currentUser?.userId));
     currentCombinedGroupId = isCombinedRequest ? group.group_id : null;
     currentCombinedSubmissionIds = {};
+    currentCombinedActiveSubmissionIds = {};
     currentCombinedRequestIds = openProcesses.filter(process => process.requires_excel)
       .map(process => process.request_id);
     currentCombinedHasSubmittedWorkbook = group.processes.some(process =>
@@ -1316,6 +1319,18 @@ async function openRequestGroup(groupId, targetId = null) {
       && process.submission_id && process.submission_status === "SUBMITTED"
     );
     group.processes.forEach(process => {
+      const uploadedSubs = Array.isArray(process.submissions)
+        ? process.submissions.filter(sub => String(sub?.status || "") === "UPLOADED")
+        : [];
+      const uploadedIds = uploadedSubs
+        .map(sub => sub.submission_id || sub.submissionId)
+        .filter(Boolean);
+      if (!uploadedIds.length && process.submission_id && process.submission_status === "UPLOADED") {
+        uploadedIds.push(process.submission_id);
+      }
+      if (uploadedIds.length) {
+        currentCombinedActiveSubmissionIds[process.request_id] = uploadedIds;
+      }
       if (process.requires_excel && process.submission_id
         && (process.submission_status === "UPLOADED"
           || (process.submission_status === "SUBMITTED" && !openProcesses.includes(process)))) {
@@ -1397,7 +1412,12 @@ async function openRequestGroup(groupId, targetId = null) {
         const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
         const canOperatorAccessFiles = canOperatorActOnProcess || canContributeRequestFiles;
         const canImport = canOperatorAccessFiles && process.requires_excel && openProcesses.includes(process);
-        const submissionActions = process.requires_excel
+        const processUploadedIds = currentCombinedActiveSubmissionIds[process.request_id] || [];
+        const canSubmitProcess = isCombinedRequest && canContributeRequestFiles && openProcesses.includes(process);
+        const submissionActions = (
+            process.requires_excel
+            || (Array.isArray(process.submissions) && process.submissions.length > 0)
+          )
           && (canOperatorAccessFiles || role === "admin"
             || (role === "owner" && process.submission_status === "SUBMITTED"))
           ? `<div id="${submissionActionsId(process.request_id)}" class="actions">
@@ -1495,6 +1515,18 @@ async function openRequestGroup(groupId, targetId = null) {
             ? `<div class="process-operator-note-box request-note-content"><b>Operator Note:</b> ${E(process.operator_note.trim())}</div>`
             : ""}
           ${renderProcessOperatorNotes(group.group_id, process, group.can_edit_operator_note)}
+          ${
+            canSubmitProcess
+              ? `<div class="actions process-submit-actions">
+                  <button id="${processSubmitButtonId(process.request_id)}" class="primary" type="button"
+                    data-requires-excel="${process.requires_excel ? "1" : "0"}"
+                    ${process.requires_excel && !processUploadedIds.length ? "disabled" : ""}
+                    onclick="submitCombinedProcess(${J(group.group_id)}, ${J(process.request_id)}, ${J(process.process_name)}, ${process.requires_excel ? "true" : "false"}${splitView ? `, ${J(targetId)}` : ""})">
+                    Submit Process
+                  </button>
+                </div>`
+              : ""
+          }
           </div>
         </details>
       `;
@@ -1504,16 +1536,6 @@ async function openRequestGroup(groupId, targetId = null) {
         : ""}
       ${canEditRequest ? ownerRequestCancelForm(group) : ""}
       ${groupTimelineSection(group.timeline)}
-      ${
-        canContributeRequestFiles && openProcesses.length
-          ? `<section id="combined-submit-panel" class="panel">
-               <h3>Submit Request</h3>
-               <button id="combined-submit-button" class="primary" type="button" disabled onclick="submitCombinedRequestFiles(${J(group.group_id)}${splitView ? `, ${J(targetId)}` : ""})">
-                 Submit Request
-               </button>
-             </section>`
-          : ""
-      }
       ${canEditRequest ? ownerRequestReviewActions(group) : ""}
     `;
     checkProcessTemplateAvailability();
@@ -2504,6 +2526,79 @@ async function reviewRequestGroup(groupId, decision, button) {
     alert(error.message);
   } finally {
     buttons.forEach(action => { action.disabled = false; });
+  }
+}
+
+function processSubmitButtonId(requestId) {
+  const safeRequestId = String(requestId).replaceAll(/[^a-zA-Z0-9_-]/g, "-");
+  return `process-submit-button-${safeRequestId}`;
+}
+
+function updateProcessSubmitButton(requestId, activeUploadedIds = null) {
+  if (Array.isArray(activeUploadedIds)) {
+    const cleanIds = activeUploadedIds.filter(Boolean);
+    if (cleanIds.length) {
+      currentCombinedActiveSubmissionIds[requestId] = cleanIds;
+    } else {
+      delete currentCombinedActiveSubmissionIds[requestId];
+    }
+  }
+  const button = document.getElementById(processSubmitButtonId(requestId));
+  if (!button) return;
+  const requiresExcel = button.dataset?.requiresExcel !== "0";
+  const uploadedIds = currentCombinedActiveSubmissionIds[requestId] || [];
+  button.disabled = requiresExcel && uploadedIds.length === 0;
+}
+
+async function submitCombinedProcess(groupId, requestId, processName, requiresExcel, targetId = "") {
+  const uploadedIds = currentCombinedActiveSubmissionIds[requestId] || [];
+  if (requiresExcel && !uploadedIds.length) {
+    alert("Upload a file for this process before submitting.");
+    return;
+  }
+  const label = processName || requestId;
+  const confirmMessage = requiresExcel
+    ? `Submit process "${label}" for review?`
+    : `Submit process "${label}" for review without an Excel file?`;
+  if (!confirmWorkflowAction(confirmMessage)) {
+    return;
+  }
+  const button = document.getElementById(processSubmitButtonId(requestId));
+  const drawer = button?.closest?.("dialog");
+  if (button) button.disabled = true;
+  try {
+    const result = await fetchJson(
+      `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/submit`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(requiresExcel ? {expectedSubmissionIds: uploadedIds} : {}),
+      }
+    );
+    if (typeof refreshWorkflowTabCounts === "function") {
+      refreshWorkflowTabCounts();
+    }
+    alert(
+      result?.remainingProcessCount === 0
+        ? "Process submitted. All processes are now ready for Owner review."
+        : "Process submitted for review."
+    );
+    if (!button || (button.isConnected !== false && (!drawer || drawer.open))) {
+      await openRequestGroup(groupId, targetId || null);
+    }
+  } catch (error) {
+    if (button) {
+      const stillRequiresExcel = button.dataset?.requiresExcel !== "0";
+      const currentIds = currentCombinedActiveSubmissionIds[requestId] || [];
+      button.disabled = stillRequiresExcel && currentIds.length === 0;
+    }
+    alert(error.message);
+    if (
+      /refresh|newer file|removed|changed|not waiting/i.test(String(error?.message || ""))
+      && (!button || (button.isConnected !== false && (!drawer || drawer.open)))
+    ) {
+      await openRequestGroup(groupId, targetId || null);
+    }
   }
 }
 

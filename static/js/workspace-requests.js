@@ -1,7 +1,6 @@
 function workspaceMatchesQuick(group, filter) {
   if (filter === "active") return !["APPROVED", "CANCELLED"].includes(group.status);
-  if (filter === "review") return !group.waiting_for_process_submissions
-    && (group.status === "PENDING_REVIEW" || Number(group.pending_review_process_count) > 0);
+  if (filter === "review") return group.status === "PENDING_REVIEW" || Number(group.pending_review_process_count) > 0;
   if (filter === "overdue") return requestOverdueDays(group.due_date, group.status) > 0;
   return true;
 }

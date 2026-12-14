@@ -470,9 +470,10 @@ def list_request_groups():
             item["waiting_for_process_submissions"] = _waiting_for_process_submissions(
                 item["status"], process_statuses
             )
-            if status == "PENDING_REVIEW" and item["waiting_for_process_submissions"]:
-                continue
-            if item["pending_review_process_count"]:
+            if (
+                item["pending_review_process_count"]
+                and not item["waiting_for_process_submissions"]
+            ):
                 item["status"] = "PENDING_REVIEW"
             elif (
                 item["status"] == "PENDING_REVIEW"
@@ -927,7 +928,10 @@ def get_request_group(group_id):
         result["waiting_for_process_submissions"] = _waiting_for_process_submissions(
             result["status"], process_statuses
         )
-        if result["pending_review_process_count"]:
+        if (
+            result["pending_review_process_count"]
+            and not result["waiting_for_process_submissions"]
+        ):
             result["status"] = "PENDING_REVIEW"
         elif (
             result["status"] == "PENDING_REVIEW"
@@ -1726,6 +1730,7 @@ def execute_request_group_review(group_id, decision, note):
                       SELECT latest.submission_id
                       FROM submissions AS latest
                       WHERE latest.request_id = r.request_id
+                        AND latest.status = 'SUBMITTED'
                       ORDER BY latest.version DESC
                       LIMIT 1
                   )
@@ -1747,6 +1752,7 @@ def execute_request_group_review(group_id, decision, note):
                       SELECT latest.submission_id
                       FROM submissions AS latest
                       WHERE latest.request_id = r.request_id
+                        AND latest.status = 'SUBMITTED'
                       ORDER BY latest.version DESC
                       LIMIT 1
                   )

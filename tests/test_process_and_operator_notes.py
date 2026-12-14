@@ -517,6 +517,110 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
         single_detail = owner.get(f"/api/request-groups/{rid}").get_json()
         self.assertEqual(single_detail["operator_note"], "Wafer 3 broke before final check")
 
+    def test_per_process_submit_and_abuse_checks(self):
+        owner = self._client_as(2)
+        op1 = self._client_as(4)
+        op2 = self._client_as(5)
+        outsider = self._client_as(6)
+
+        created = owner.post("/api/request-groups", json={
+            "packageCode": "PKG-1",
+            "productCode": "PROD-1",
+            "build": "Qual",
+            "priority": "Medium",
+            "processes": [
+                {"processCode": "SAW", "processName": "Saw", "requiresExcel": True,
+                 "assignedOperatorUserIds": [4], "items": []},
+                {"processCode": "AOI", "processName": "AOI", "requiresExcel": False,
+                 "assignedOperatorUserIds": [5], "items": []},
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        group = created.get_json()
+        gid = group["groupId"]
+        saw_id, aoi_id = group["requestIds"]
+
+        # Abuse: non-participating operator is forbidden
+        self.assertEqual(
+            outsider.post(f"/api/request-groups/{gid}/processes/{saw_id}/submit", json={}).status_code,
+            403,
+        )
+        # Abuse: Excel-required process without file fails 400
+        missing_file = op1.post(f"/api/request-groups/{gid}/processes/{saw_id}/submit", json={})
+        self.assertEqual(missing_file.status_code, 400, missing_file.get_json())
+
+        upload = op2.post(
+            f"/api/requests/{saw_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "saw.xlsx")},
+        )
+        self.assertEqual(upload.status_code, 201, upload.get_json())
+        sub_id = upload.get_json()["submissionId"]
+
+        # Abuse: stale expectedSubmissionIds fails 409
+        stale = op1.post(
+            f"/api/request-groups/{gid}/processes/{saw_id}/submit",
+            json={"expectedSubmissionIds": []},
+        )
+        self.assertEqual(stale.status_code, 409, stale.get_json())
+
+        # Submit process 1 -> Owner immediately sees group in PENDING_REVIEW list & gets notified; review still waits
+        sub1 = op1.post(
+            f"/api/request-groups/{gid}/processes/{saw_id}/submit",
+            json={"expectedSubmissionIds": [sub_id]},
+        )
+        self.assertEqual(sub1.status_code, 200, sub1.get_json())
+        self.assertEqual(sub1.get_json()["remainingProcessCount"], 1)
+        self.assertEqual(sub1.get_json()["groupStatus"], "PENDING_REQUEST")
+        review_list = owner.get("/api/request-groups?status=PENDING_REVIEW").get_json()
+        self.assertIn(gid, [item["group_id"] for item in review_list])
+        detail_mid = owner.get(f"/api/request-groups/{gid}").get_json()
+        self.assertTrue(detail_mid["waiting_for_process_submissions"])
+        self.assertEqual(detail_mid["status"], "PENDING_REQUEST")
+        self.assertEqual(
+            [p["status"] for p in detail_mid["processes"]],
+            ["PENDING_REVIEW", "PENDING_REQUEST"],
+        )
+        with self.db.connect() as conn:
+            notif_mid = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE request_id=? AND user_id=2 "
+                "AND notification_type='REQUEST_GROUP_PENDING_REVIEW'",
+                (gid,),
+            ).fetchone()[0]
+            self.assertEqual(notif_mid, 1)
+        self.assertEqual(
+            owner.post(f"/api/request-groups/{gid}/review", json={"decision": "APPROVED"}).status_code,
+            409,
+        )
+        # Re-submitting process 1 is blocked
+        self.assertEqual(
+            op1.post(f"/api/request-groups/{gid}/processes/{saw_id}/submit", json={}).status_code,
+            409,
+        )
+
+        # Submit process 2 -> group becomes PENDING_REVIEW, Owner notified again and can approve
+        sub2 = op2.post(f"/api/request-groups/{gid}/processes/{aoi_id}/submit", json={})
+        self.assertEqual(sub2.status_code, 200, sub2.get_json())
+        self.assertEqual(sub2.get_json()["remainingProcessCount"], 0)
+        self.assertEqual(sub2.get_json()["groupStatus"], "PENDING_REVIEW")
+        detail_done = owner.get(f"/api/request-groups/{gid}").get_json()
+        self.assertFalse(detail_done["waiting_for_process_submissions"])
+        with self.db.connect() as conn:
+            notif_count = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE request_id=? AND user_id=2 "
+                "AND notification_type='REQUEST_GROUP_PENDING_REVIEW'",
+                (gid,),
+            ).fetchone()[0]
+            self.assertEqual(notif_count, 2)
+        review = owner.post(f"/api/request-groups/{gid}/review", json={"decision": "APPROVED"})
+        self.assertEqual(review.status_code, 200, review.get_json())
+        final_detail = owner.get(f"/api/request-groups/{gid}").get_json()
+        self.assertEqual([p["status"] for p in final_detail["processes"]], ["APPROVED", "APPROVED"])
+        # Closed Request rejects process submit (409)
+        self.assertEqual(
+            op1.post(f"/api/request-groups/{gid}/processes/{saw_id}/submit", json={}).status_code,
+            409,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

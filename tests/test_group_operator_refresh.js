@@ -38,7 +38,7 @@ const group = {
     items: [],
   }],
 };
-const submitButton = {disabled: true, textContent: ""};
+const submitButton = {disabled: true, textContent: "", dataset: {requiresExcel: "1"}};
 const context = {
   role: "operator",
   currentUser: {userId: 1},
@@ -53,7 +53,7 @@ const context = {
     if (String(url).endsWith("/submit") && submitResponseError) {
       throw submitResponseError;
     }
-    if (String(url).endsWith("/submit")) return {status: "PENDING_REVIEW"};
+    if (String(url).endsWith("/submit")) return {status: "PENDING_REVIEW", remainingProcessCount: 1};
     return group;
   },
   workflowStatusLabel(value) { return value; },
@@ -76,7 +76,7 @@ const context = {
       if (id === "work") return {isConnected: true, set innerHTML(value) { renderedHtml = value; }};
       if (id === "requestHistoryDetail") return {isConnected: true, set innerHTML(value) { drawerHtml = value; }};
       if (id === "requestHistoryLayout") return {isConnected: true};
-      if (id === "combined-submit-button") return submitButton;
+      if (id === "process-submit-button-REQ-1") return submitButton;
       return null;
     },
     querySelectorAll() { return []; },
@@ -100,69 +100,68 @@ vm.runInContext(
   assert.match(renderedHtml, /Request status:/);
   assert.doesNotMatch(renderedHtml, /Next step:/);
   assert.doesNotMatch(renderedHtml, /Any assigned Operator can upload or replace a file/);
-  assert.match(renderedHtml, /<h3>Submit Request<\/h3>/);
-  assert.doesNotMatch(renderedHtml, /Submit Combined Request/);
-  assert.match(renderedHtml, /Submit Request/);
+  assert.doesNotMatch(renderedHtml, /<h3>Submit Request<\/h3>/);
+  assert.doesNotMatch(renderedHtml, /id="combined-submit-button"/);
+  assert.match(renderedHtml, /id="process-submit-button-REQ-1"/);
+  assert.match(renderedHtml, /id="process-submit-button-REQ-2"/);
+  assert.match(renderedHtml, /Submit Process/);
   assert.doesNotMatch(renderedHtml, /Complete Without Excel/);
   assert.deepEqual(context.currentCombinedRequestIds, ["REQ-1"]);
   assert.equal(context.currentCombinedSubmissionIds["REQ-1"], "SUB-1");
-  assert.equal(submitButton.disabled, false);
-  assert.equal(submitButton.textContent, "Submit Request");
+  assert.deepEqual([...context.currentCombinedActiveSubmissionIds["REQ-1"]], ["SUB-1"]);
 
-  context.currentCombinedRequestIds = [];
-  context.currentCombinedSubmissionIds = {};
-  context.updateCombinedSubmitButton();
-  assert.equal(submitButton.disabled, false);
-  assert.equal(submitButton.textContent, "Submit Request");
-
-  context.currentCombinedRequestIds = ["REQ-A", "REQ-B"];
-  context.currentCombinedSubmissionIds = {};
-  context.updateCombinedSubmitButton();
+  context.updateProcessSubmitButton("REQ-1", []);
   assert.equal(submitButton.disabled, true);
-  assert.equal(submitButton.textContent, "Submit Request (0/2 files ready)");
 
-  context.currentCombinedSubmissionIds = {"REQ-A": "SUB-A"};
-  context.updateCombinedSubmitButton();
+  context.updateProcessSubmitButton("REQ-1", ["SUB-1"]);
   assert.equal(submitButton.disabled, false);
-  assert.equal(submitButton.textContent, "Submit Request (1/2 files ready)");
 
-  context.currentCombinedSubmissionIds = {"REQ-A": "SUB-A", "REQ-B": "SUB-B"};
-  context.updateCombinedSubmitButton();
-  assert.equal(submitButton.disabled, false);
-  assert.equal(submitButton.textContent, "Submit Request");
-
-  // Drawer mode preserves targetId on Refresh & Submit and auto-refreshes drawer on stale submit
+  // Drawer mode preserves targetId on Refresh & Submit Process and auto-refreshes drawer on stale submit
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
   assert.match(drawerHtml, /onclick='openRequestGroup\("GRP-1", "requestHistoryDetail"\)'|onclick="openRequestGroup\(&quot;GRP-1&quot;, &quot;requestHistoryDetail&quot;\)"|openRequestGroup\("GRP-1", "requestHistoryDetail"\)/);
-  assert.match(drawerHtml, /submitCombinedRequestFiles\([^)]*"requestHistoryDetail"/);
+  assert.match(drawerHtml, /submitCombinedProcess\([^)]*"requestHistoryDetail"/);
 
   fetchCalls.length = 0;
   submitResponseError = new Error(
-    "Another Operator uploaded a newer file for this Request. Refresh to review the latest files before submitting."
+    "Another Operator uploaded or removed a file for this process. Refresh to review the latest files before submitting."
   );
-  await context.submitCombinedRequestFiles("GRP-1", "requestHistoryDetail");
+  await context.submitCombinedProcess("GRP-1", "REQ-1", "Process One", true, "requestHistoryDetail");
   submitResponseError = null;
-  assert.equal(fetchCalls[0].url, "/api/request-groups/GRP-1/submit");
+  assert.equal(fetchCalls[0].url, "/api/request-groups/GRP-1/processes/REQ-1/submit");
   assert.deepEqual(
     JSON.parse(fetchCalls[0].options.body),
-    {expectedSubmissionIds: {"REQ-1": "SUB-1"}}
+    {expectedSubmissionIds: ["SUB-1"]}
   );
   assert.equal(fetchCalls[1].url, "/api/request-groups/GRP-1");
   assert.match(drawerHtml, /REQ-1|Refresh/);
 
+  // Non-Excel process submits with {} and "not waiting for submission" error triggers auto-refresh
+  fetchCalls.length = 0;
+  await context.submitCombinedProcess("GRP-1", "REQ-2", "Process Two", false, "requestHistoryDetail");
+  assert.equal(fetchCalls[0].url, "/api/request-groups/GRP-1/processes/REQ-2/submit");
+  assert.deepEqual(JSON.parse(fetchCalls[0].options.body), {});
+  assert.equal(fetchCalls[1].url, "/api/request-groups/GRP-1");
+
+  fetchCalls.length = 0;
+  submitResponseError = new Error("This process is not waiting for submission.");
+  await context.submitCombinedProcess("GRP-1", "REQ-1", "Process One", true, "requestHistoryDetail");
+  submitResponseError = null;
+  assert.equal(fetchCalls[0].url, "/api/request-groups/GRP-1/processes/REQ-1/submit");
+  assert.equal(fetchCalls[1].url, "/api/request-groups/GRP-1");
+
   context.currentUser = {userId: 2};
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
   assert.match(drawerHtml, /Replace and Preview/);
-  assert.match(drawerHtml, /<h3>Submit Request<\/h3>/);
-  assert.deepEqual(context.currentCombinedRequestIds, ["REQ-1"]);
-  assert.equal(submitButton.disabled, false);
+  assert.match(drawerHtml, /id="process-submit-button-REQ-1"/);
+  assert.match(drawerHtml, /id="process-submit-button-REQ-2"/);
   group.processes[1].status = "PENDING_REVIEW";
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
-  assert.match(drawerHtml, /<h3>Submit Request<\/h3>/);
+  assert.match(drawerHtml, /id="process-submit-button-REQ-1"/);
+  assert.doesNotMatch(drawerHtml, /id="process-submit-button-REQ-2"/);
   context.currentUser = {userId: 3};
   await context.openRequestGroup("GRP-1", "requestHistoryDetail");
   assert.doesNotMatch(drawerHtml, /Replace and Preview/);
-  assert.doesNotMatch(drawerHtml, /<h3>Submit Request<\/h3>/);
+  assert.doesNotMatch(drawerHtml, /id="process-submit-button-/);
 
   console.log("Operators can refresh shared uploads without duplicating process files.");
 })().catch(error => {

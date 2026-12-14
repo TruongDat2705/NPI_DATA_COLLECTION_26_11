@@ -271,7 +271,7 @@ class DashboardWorkloadTests(unittest.TestCase):
             connection.commit()
         owner_items = self.request_as(1, "/api/owner/dashboard").get_json()["actionItems"]["items"]
         operator_items = self.request_as(2, "/api/operator/dashboard").get_json()["actionItems"]["items"]
-        self.assertNotIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
+        self.assertIn("GRP-PARTIAL", [item["group_id"] for item in owner_items])
         self.assertIn("GRP-PARTIAL", [item["group_id"] for item in operator_items])
 
     def test_workload_excludes_finished_and_other_role_requests(self):

@@ -77,6 +77,13 @@ async function uploadExcel(
               status: "UPLOADED",
               matched_template: result.matchedTemplate || null,
             }]);
+    const uploadedIds = activeList
+      .filter(item => String(item.status || "UPLOADED") === "UPLOADED")
+      .map(item => item.submission_id || item.submissionId)
+      .filter(Boolean);
+    if (isCombined && currentCombinedGroupId && typeof updateProcessSubmitButton === "function") {
+      updateProcessSubmitButton(requestId, uploadedIds);
+    }
     const listMarkup = submissionFileListMarkup(
       activeList,
       requestId,
@@ -230,12 +237,19 @@ async function removePendingSubmission(
         : '<span class="muted">No files uploaded yet.</span>';
     }
     if (isCombined && currentCombinedGroupId) {
+      const uploadedIds = activeList
+        .filter(item => String(item.status || "UPLOADED") === "UPLOADED")
+        .map(item => item.submission_id || item.submissionId)
+        .filter(Boolean);
       if (activeList.length) {
         currentCombinedSubmissionIds[requestId] = activeList[0].submission_id;
       } else {
         delete currentCombinedSubmissionIds[requestId];
       }
       updateCombinedSubmitButton?.();
+      if (typeof updateProcessSubmitButton === "function") {
+        updateProcessSubmitButton(requestId, uploadedIds);
+      }
       const uploadedCounter = document.getElementById("combinedUploadProgressCount");
       if (uploadedCounter && currentCombinedRequestIds.length) {
         uploadedCounter.textContent = String(Object.keys(currentCombinedSubmissionIds).length);

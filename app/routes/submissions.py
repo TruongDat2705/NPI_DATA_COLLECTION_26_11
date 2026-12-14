@@ -1074,6 +1074,11 @@ def submit_request_group(group_id):
                 "status": "FORBIDDEN",
                 "message": "This request is assigned to another Operator.",
             }), 403
+        if group["status"] in ("APPROVED", "CANCELLED"):
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "This Request is already closed.",
+            }), 409
         processes = connection.execute(
             """
             SELECT p.process_order, p.request_id, p.process_name,
@@ -1327,6 +1332,291 @@ def submit_request_group(group_id):
         "submissionCount": len(submitted),
         "remainingProcessCount": 0,
         "processCount": len(open_processes),
+        "submissions": submitted,
+    }), 200
+
+
+@submission_blueprint.post(
+    "/api/request-groups/"
+    "<string:group_id>/processes/<string:request_id>/submit"
+)
+@require_role(
+    "OPERATOR",
+    "ADMIN",
+)
+def submit_request_group_process(group_id, request_id):
+    payload = request.get_json(silent=True)
+    if payload is not None and not isinstance(payload, dict):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Submission payload must be a JSON object.",
+        }), 400
+    operator_note = str((payload or {}).get("note") or "").strip()
+    if len(operator_note) > 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Operator note cannot exceed 1000 characters.",
+        }), 400
+    has_expected_ids = isinstance(payload, dict) and "expectedSubmissionIds" in payload
+    raw_expected = payload.get("expectedSubmissionIds") if has_expected_ids else None
+    if has_expected_ids:
+        if not isinstance(raw_expected, list) or any(
+            not isinstance(item, str) or not item.strip()
+            for item in raw_expected
+        ):
+            return jsonify({
+                "status": "INVALID_REQUEST",
+                "message": "Expected submission IDs must be a list of submission IDs.",
+            }), 400
+
+    now = utc_now_text()
+    db_path = _db_path_or_none()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        group = connection.execute(
+            "SELECT * FROM request_groups WHERE group_id=?",
+            (group_id,),
+        ).fetchone()
+        if group is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Request was not found.",
+            }), 404
+        if (
+            current_user.approved_role == "OPERATOR"
+            and not operator_assigned_to_group(
+                connection,
+                group_id,
+                current_user.user_id,
+            )
+        ):
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "This request is assigned to another Operator.",
+            }), 403
+        if group["status"] in ("APPROVED", "CANCELLED"):
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "This Request is already closed.",
+            }), 409
+        process = connection.execute(
+            """
+            SELECT p.process_order, p.request_id, p.process_name,
+                   p.requires_excel, r.status, r.request_group_id,
+                   r.assigned_operator_user_id
+            FROM request_group_processes AS p
+            JOIN requests AS r ON r.request_id = p.request_id
+            WHERE p.group_id=? AND p.request_id=?
+            """,
+            (group_id, request_id),
+        ).fetchone()
+        if process is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "Process was not found in this Request.",
+            }), 404
+        if process["status"] not in ("PENDING_REQUEST", "REJECTED"):
+            return jsonify({
+                "status": "CONFLICT",
+                "message": "This process is not waiting for submission.",
+            }), 409
+
+        active_rows = _active_submissions_for_request(
+            connection,
+            request_id,
+            role=current_user.approved_role,
+        )
+        uploaded_active = [
+            row for row in active_rows if row["status"] == "UPLOADED"
+        ]
+        submitted = []
+        if process["requires_excel"]:
+            if not uploaded_active:
+                return jsonify({
+                    "status": "FILES_REQUIRED",
+                    "message": "Upload a file for this process before submitting.",
+                }), 400
+            if has_expected_ids:
+                expected_sorted = sorted(item.strip() for item in raw_expected)
+                actual_sorted = sorted(row["submission_id"] for row in uploaded_active)
+                if expected_sorted != actual_sorted:
+                    return jsonify({
+                        "status": "STALE_SUBMISSIONS",
+                        "message": (
+                            "Another Operator uploaded or removed a file for this process. "
+                            "Refresh to review the latest files before submitting."
+                        ),
+                    }), 409
+
+        if uploaded_active:
+            try:
+                submitted = submission_engine.submit_many(
+                    [row["submission_id"] for row in uploaded_active],
+                    current_user.display_name,
+                    connection=connection,
+                    allowed_submission_ids_by_request={
+                        request_id: {row["submission_id"] for row in uploaded_active},
+                    },
+                )
+            except ValueError as error:
+                connection.rollback()
+                return jsonify({
+                    "status": "SUBMIT_NOT_ALLOWED",
+                    "message": str(error),
+                }), 409
+            if submitted is None:
+                connection.rollback()
+                return jsonify({
+                    "status": "SUBMIT_FAILED",
+                    "message": "Unable to submit process files for review.",
+                }), 409
+        else:
+            cursor = connection.execute(
+                """
+                UPDATE requests
+                SET status='PENDING_REVIEW'
+                WHERE request_id=? AND status=?
+                """,
+                (request_id, process["status"]),
+            )
+            if cursor.rowcount != 1:
+                connection.rollback()
+                return jsonify({
+                    "status": "CONFLICT",
+                    "message": (
+                        "This process changed while it was being submitted. "
+                        "Refresh and try again."
+                    ),
+                }), 409
+            connection.execute(
+                """
+                INSERT INTO history
+                    (request_id, old_status, new_status, changed_by, changed_at, note)
+                VALUES (?, ?, 'PENDING_REVIEW', ?, ?, ?)
+                """,
+                (
+                    request_id,
+                    process["status"],
+                    current_user.display_name,
+                    now,
+                    "Submitted for review (Excel file not required).",
+                ),
+            )
+
+        if operator_note:
+            connection.execute(
+                """
+                INSERT INTO history
+                    (request_id, old_status, new_status, changed_by, changed_at, note)
+                VALUES (?, 'PENDING_REVIEW', 'PENDING_REVIEW', ?, ?, ?)
+                """,
+                (
+                    request_id,
+                    current_user.display_name,
+                    now,
+                    f"Operator note ({process['process_name']}): {operator_note}",
+                ),
+            )
+
+        all_processes = connection.execute(
+            """
+            SELECT p.request_id, r.status
+            FROM request_group_processes AS p
+            JOIN requests AS r ON r.request_id = p.request_id
+            WHERE p.group_id=?
+            ORDER BY p.process_order
+            """,
+            (group_id,),
+        ).fetchall()
+        remaining_open = [
+            proc for proc in all_processes
+            if proc["status"] in ("PENDING_REQUEST", "REJECTED")
+        ]
+        remaining_count = len(remaining_open)
+        if remaining_count == 0:
+            group_status = "PENDING_REVIEW"
+            connection.execute(
+                "UPDATE request_groups SET status='PENDING_REVIEW' WHERE group_id=?",
+                (group_id,),
+            )
+            file_count = sum(
+                row["status"] == "SUBMITTED"
+                for proc in all_processes
+                for row in _active_submissions_for_request(
+                    connection, proc["request_id"], role=current_user.approved_role
+                )
+            )
+            notify_request_participants(
+                connection,
+                {
+                    "request_id": group_id,
+                    "request_group_id": group_id,
+                    "created_by_user_id": group["created_by_user_id"],
+                    "assigned_operator_user_id": group["assigned_operator_user_id"],
+                },
+                "REQUEST_GROUP_PENDING_REVIEW",
+                "Request ready for review",
+                f"Request {group_id} was submitted for review "
+                f"({file_count} file(s) uploaded, {len(all_processes)} process(es) total).",
+                exclude_user_id=current_user.user_id,
+                created_at=now,
+            )
+        else:
+            group_status = (
+                "REJECTED"
+                if any(proc["status"] == "REJECTED" for proc in remaining_open)
+                else "PENDING_REQUEST"
+            )
+            connection.execute(
+                "UPDATE request_groups SET status=? WHERE group_id=?",
+                (group_status, group_id),
+            )
+            notify_request_participants(
+                connection,
+                {
+                    "request_id": group_id,
+                    "request_group_id": group_id,
+                    "created_by_user_id": group["created_by_user_id"],
+                },
+                "REQUEST_GROUP_PENDING_REVIEW",
+                "Process submitted for review",
+                f"Request {group_id}: {process['process_name']} was submitted for review "
+                f"({remaining_count} process(es) remaining).",
+                exclude_user_id=current_user.user_id,
+                include_operator=False,
+                created_at=now,
+            )
+
+        record_audit(
+            connection,
+            current_user.user_id,
+            "PROCESS_SUBMITTED",
+            "REQUEST_GROUP",
+            group_id,
+            {
+                "requestId": request_id,
+                "processName": process["process_name"],
+                "submissionCount": len(submitted),
+                "remainingProcessCount": remaining_count,
+            },
+            now,
+        )
+        connection.commit()
+
+    if db_path is not None and operator_note:
+        update_request_operator_note(
+            request_id,
+            operator_note,
+            database_path=db_path,
+        )
+
+    return jsonify({
+        "status": "PENDING_REVIEW",
+        "groupStatus": group_status,
+        "groupId": group_id,
+        "requestId": request_id,
+        "submissionCount": len(submitted),
+        "remainingProcessCount": remaining_count,
         "submissions": submitted,
     }), 200
 

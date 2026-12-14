@@ -26,7 +26,7 @@ const ids = filtered => Array.from(filtered, row => row.group_id);
 test("KPI counts distinguish terminal, overdue and process-level review states", () => {
   assert.equal(JSON.stringify(context.workspaceCounts(groups)), JSON.stringify({active: 2, review: 1, overdue: 1}));
   const partial = {...groups[1], waiting_for_process_submissions: true};
-  assert.equal(context.workspaceCounts([partial]).review, 0);
+  assert.equal(context.workspaceCounts([partial]).review, 1);
   assert.match(context.workspaceRequestTable([partial], "", "owner"), /Waiting for remaining processes/);
 });
 test("search includes lot, operator, product and child ID without losing combined filters", () => {

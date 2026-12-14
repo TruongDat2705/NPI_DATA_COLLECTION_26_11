@@ -694,7 +694,8 @@ class RequestGroupProgressTests(unittest.TestCase):
 
                 detail_res = self.client.get("/api/request-groups/GRP-1")
                 self.assertEqual(detail_res.status_code, 200)
-                self.assertEqual(detail_res.get_json()["status"], "PENDING_REVIEW")
+                self.assertEqual(detail_res.get_json()["status"], "PENDING_REQUEST")
+                self.assertTrue(detail_res.get_json()["waiting_for_process_submissions"])
             finally:
                 app.login_manager.user_loader(original_loader)
 
@@ -736,6 +737,47 @@ class RequestGroupProgressTests(unittest.TestCase):
             json={"rejectedRequestIds": ["REQ-2"], "note": "Reject one"},
         )
         self.assertEqual(bad_confirm.status_code, 400)
+
+    def test_owner_can_approve_when_newer_submission_is_removed_or_uploaded(self):
+        with request_groups.database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO submissions
+                    (submission_id, request_id, status, version,
+                     original_name, uploaded_by, uploaded_at)
+                VALUES ('SUB-REMOVED-V3', 'REQ-1', 'REMOVED', 3,
+                        'deleted.xlsx', 'Operator One', '2026-12-10T11:00:00')
+                """
+            )
+            connection.execute(
+                "UPDATE requests SET status='PENDING_REVIEW' WHERE request_id='REQ-2'"
+            )
+            connection.execute(
+                """
+                INSERT INTO submissions
+                    (submission_id, request_id, status, version,
+                     original_name, uploaded_by, uploaded_at)
+                VALUES ('SUB-2', 'REQ-2', 'SUBMITTED', 1,
+                        'second.xlsx', 'Operator One', '2026-12-10T11:05:00')
+                """
+            )
+            connection.commit()
+
+        response = self.client.post(
+            "/api/request-groups/GRP-1/review",
+            json={"decision": "APPROVED", "note": ""},
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()["status"], "APPROVED")
+        with request_groups.database.connect() as connection:
+            statuses = connection.execute(
+                "SELECT status FROM requests ORDER BY request_id"
+            ).fetchall()
+            group_status = connection.execute(
+                "SELECT status FROM request_groups WHERE group_id='GRP-1'"
+            ).fetchone()["status"]
+        self.assertEqual([row["status"] for row in statuses], ["APPROVED", "APPROVED"])
+        self.assertEqual(group_status, "APPROVED")
 
 
 if __name__ == "__main__":

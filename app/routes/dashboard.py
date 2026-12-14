@@ -95,7 +95,7 @@ _OWNER_ACTION_ITEMS_SQL = """
       ON g.group_id = r.request_group_id
     WHERE r.created_by_user_id = ?
       AND r.status = 'PENDING_REVIEW'
-      AND (g.status IS NULL OR g.status = 'PENDING_REVIEW')
+      AND (g.status IS NULL OR g.status NOT IN ('APPROVED', 'CANCELLED'))
     ORDER BY
         CASE WHEN r.due_date IS NULL OR r.due_date = '' THEN 1 ELSE 0 END,
         r.due_date,
