@@ -357,6 +357,165 @@ class TemplateInspectorAndMultiFlowTests(unittest.TestCase):
         self.assertFalse(aoi_avail["available"])
         self.assertEqual(aoi_avail["templates"], [])
 
+    def test_auto_analysis_extracts_metadata_merged_headers_x_axes_and_respects_saved_override(self):
+        owner = self._client_as(2)
+        op1 = self._client_as(3)
+        op2 = self._client_as(4)
+
+        def _build_wb_bytes(with_data):
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "InspectData"
+            ws["A1"] = "Lot ID:"
+            ws["B1"] = "LOT-AUTO-1" if with_data else ""
+            ws["A2"] = "Device:"
+            ws["B2"] = "DEV-A1" if with_data else ""
+            ws["A3"] = "Operator:"
+            ws["B3"] = "Op One" if with_data else ""
+
+            ws["A5"] = "Wafer"
+            ws["B5"] = "Position"
+            ws["C5"] = "Tool"
+            ws["D5"] = "Measurement"
+            ws["F5"] = "Remarks"
+            ws["D6"] = "Width"
+            ws["E6"] = "Height"
+            ws.merge_cells("A5:A6")
+            ws.merge_cells("B5:B6")
+            ws.merge_cells("C5:C6")
+            ws.merge_cells("D5:E5")
+            ws.merge_cells("F5:F6")
+
+            if with_data:
+                data = [
+                    ("W01", "Top", "SAW-A", 48.0, 18.5, "ok"),
+                    (None, "Bot", "SAW-A", 50.0, True, "ok"),
+                    ("W02", "Top", "SAW-B", 52.0, "nan", "ok"),
+                    (None, "Bot", "SAW-B", 56.0, 21.0, "high"),
+                ]
+                for idx, row_vals in enumerate(data, start=7):
+                    for col_idx, val in enumerate(row_vals, start=1):
+                        ws.cell(idx, col_idx, val)
+                ws.merge_cells("A7:A8")
+                ws.merge_cells("A9:A10")
+
+                ws["A11"] = "Min"
+                ws["D11"] = "=MIN(D7:D10)"
+                ws["A12"] = "Max"
+                ws["D12"] = "=MAX(D7:D10)"
+                ws["A13"] = "Ave"
+                ws["D13"] = "=AVERAGE(D7:D10)"
+
+            buf = BytesIO()
+            wb.save(buf)
+            wb.close()
+            return buf.getvalue()
+
+        tpl_bytes = _build_wb_bytes(with_data=False)
+        tpl_path = self.root / "auto_tpl.xlsx"
+        tpl_path.write_bytes(tpl_bytes)
+        insp_tpl = inspect_excel_template(tpl_path)
+        self.assertGreaterEqual(insp_tpl["summary"]["metadataCount"], 3)
+        self.assertEqual(len(insp_tpl["sheets"][0]["tables"]), 1)
+        tbl = insp_tpl["sheets"][0]["tables"][0]
+        self.assertEqual(tbl["headerRows"], 2)
+        self.assertEqual(
+            [c["label"] for c in tbl["columns"]],
+            ["Wafer", "Position", "Tool", "Measurement - Width", "Measurement - Height", "Remarks"],
+        )
+
+        up_tpl = owner.post(
+            "/api/admin/process-templates",
+            data={
+                "productCode": "APM16",
+                "processCode": "SAW_AUTO",
+                "multi": "1",
+                "templateName": "Auto Measure Template",
+                "files": (BytesIO(tpl_bytes), "auto_tpl.xlsx"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_tpl.status_code, 201, up_tpl.get_json())
+        tid = up_tpl.get_json()["template"]["templateId"]
+
+        create_res = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "productName": "APM16",
+                "lotId": "LOT-AUTO-1",
+                "quantity": 10,
+                "assignedOperatorUserIds": [3],
+                "build": "Qual",
+                "priority": "High",
+                "dueDate": "2026-12-20",
+                "processes": [{
+                    "processCode": "SAW_AUTO",
+                    "processName": "Saw Auto",
+                    "requiresExcel": True,
+                    "templateIds": [tid],
+                    "items": [
+                        {"DataCode": "WIDTH", "DataName": "Width", "LSL": 45, "USL": 55, "StandardUnit": "um"},
+                        {"DataCode": "HEIGHT", "DataName": "Height", "USL": 20, "StandardUnit": "um"},
+                    ],
+                }],
+            },
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.get_json())
+        req_id = create_res.get_json()["requestIds"][0]
+
+        sub_res = op1.post(
+            f"/api/requests/{req_id}/upload",
+            data={"files": (BytesIO(_build_wb_bytes(with_data=True)), "filled_auto.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(sub_res.status_code, 201, sub_res.get_json())
+        sid = sub_res.get_json()["submissionId"]
+
+        # Unauthorized unassigned operator cannot inspect analysis
+        self.assertEqual(op2.get(f"/api/submissions/{sid}/analysis").status_code, 403)
+
+        ana_res = op1.get(f"/api/submissions/{sid}/analysis")
+        self.assertEqual(ana_res.status_code, 200, ana_res.get_json())
+        ana = ana_res.get_json()
+        self.assertEqual(len(ana["sheets"]), 1)
+        cols = ana["sheets"][0]["columns"]
+        self.assertEqual([c["header"] for c in cols], ["Measurement - Width", "Measurement - Height"])
+
+        width_col, height_col = cols[0], cols[1]
+        self.assertEqual(width_col["values"], [48.0, 50.0, 52.0, 56.0])
+        self.assertEqual(width_col["lsl"], 45.0)
+        self.assertEqual(width_col["usl"], 55.0)
+        self.assertEqual(width_col["outOfSpec"], 1)
+        self.assertEqual([ax["column"] for ax in width_col["xAxes"]], ["Wafer", "Position", "Tool"])
+        self.assertEqual(
+            width_col["xHierarchyValues"],
+            [
+                ["W01", "Top", "SAW-A"],
+                ["W01", "Bot", "SAW-A"],
+                ["W02", "Top", "SAW-B"],
+                ["W02", "Bot", "SAW-B"],
+            ],
+        )
+        # Bool True and "nan" string are excluded; only finite numbers remain
+        self.assertEqual(height_col["values"], [18.5, 21.0])
+        self.assertEqual(height_col["outOfSpec"], 1)
+
+        # Saved inspection override (mark Height as IGNORE) takes effect on analysis
+        insp_data = owner.get(f"/api/admin/process-templates/APM16/SAW_AUTO/{tid}/inspection").get_json()["template"]["inspection"]
+        for c in insp_data["sheets"][0]["tables"][0]["columns"]:
+            if c["label"] == "Measurement - Height":
+                c["axis"] = "IGNORE"
+        put_res = owner.put(
+            f"/api/admin/process-templates/APM16/SAW_AUTO/{tid}/inspection",
+            json={"inspection": insp_data},
+        )
+        self.assertEqual(put_res.status_code, 200)
+
+        ana_after = op1.get(f"/api/submissions/{sid}/analysis").get_json()
+        self.assertEqual([c["header"] for c in ana_after["sheets"][0]["columns"]], ["Measurement - Width"])
+
 
 if __name__ == "__main__":
     unittest.main()

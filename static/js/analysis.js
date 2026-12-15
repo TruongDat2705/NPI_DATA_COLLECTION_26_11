@@ -10,7 +10,8 @@ async function loadPreviewAnalysis(submissionId) {
     currentQcTool = "histogram";
     currentAnalysisGroupAxis = "0";
     currentAnalysisZoomScale = 1;
-    renderAnalysisTab();
+    const hasColumns = (data?.sheets || []).some(sheet => (sheet.columns || []).length > 0);
+    renderAnalysisTab(hasColumns ? "0" : "");
   } catch (error) {
     if (window.previewAnalysisSubmissionId !== submissionId) return;
     window.previewAnalysisSubmissionId = null;

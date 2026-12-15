@@ -1,9 +1,11 @@
 """Automatic Excel template structure inspector (metadata, X/Y columns, formula tables)."""
 
 from datetime import datetime, timezone
+import math
 import re
 
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import range_boundaries
 
 from src.excel_safety import safe_load_workbook
 
@@ -279,7 +281,7 @@ def _split_block_subbands(ws, start_r, end_r, start_c, end_c, merge_lookup):
     return subbands
 
 
-def _looks_like_metadata_block(ws, start_r, end_r, start_c, end_c):
+def _looks_like_metadata_block(ws, start_r, end_r, start_c, end_c, merge_lookup=None):
     width = end_c - start_c + 1
     height = end_r - start_r + 1
     if width > 6 or height > 20 or start_r < 1:
@@ -294,24 +296,7 @@ def _looks_like_metadata_block(ws, start_r, end_r, start_c, end_c):
         low = first.lower()
         return any(k in low for k in METADATA_KEYWORDS) or ":" in low
 
-    label_hits = 0
-    non_empty_first = 0
-    for r in rows:
-        left_val = _raw_cell(ws, r, start_c)
-        if left_val == "":
-            continue
-        non_empty_first += 1
-        if isinstance(left_val, str) and not _is_formula(left_val) and not _is_numeric_like(left_val):
-            low = left_val.lower()
-            has_right_value = any(_raw_cell(ws, r, c) != "" for c in cols[1:])
-            if has_right_value and (any(k in low for k in METADATA_KEYWORDS) or ":" in low or (height <= 8 and r > start_r)):
-                label_hits += 1
-    if non_empty_first == 0:
-        return False
-    # Do not confuse a summary block (`Min/Max/Ave/Std`) with metadata
-    if _row_has_summary_prefix(ws, start_r, cols):
-        return False
-    # Check if rows look like a tabular dataset (multiple text headers top, numbers/formulas below)
+    # Check if rows look like a tabular dataset (multiple text headers top, numbers/formulas/merges below)
     top_text_cols = sum(
         1
         for c in cols
@@ -325,6 +310,38 @@ def _looks_like_metadata_block(ws, start_r, end_r, start_c, end_c):
         for c in cols
     )
     if top_text_cols >= 2 and second_has_numbers:
+        return False
+    if merge_lookup and top_text_cols >= 3:
+        has_table_header_merge = any(
+            (start_r, c) in merge_lookup
+            and (
+                merge_lookup[(start_r, c)][2] > merge_lookup[(start_r, c)][1]
+                or merge_lookup[(start_r, c)][4] > merge_lookup[(start_r, c)][3]
+            )
+            for c in cols
+        )
+        if has_table_header_merge:
+            return False
+
+    label_hits = 0
+    non_empty_first = 0
+    for r in rows:
+        left_val = _raw_cell(ws, r, start_c)
+        if left_val == "":
+            continue
+        non_empty_first += 1
+        if isinstance(left_val, str) and not _is_formula(left_val) and not _is_numeric_like(left_val):
+            low = left_val.lower()
+            has_right_value = any(_raw_cell(ws, r, c) != "" for c in cols[1:])
+            has_meta_label = any(k in low for k in METADATA_KEYWORDS) or ":" in low
+            if has_right_value and (has_meta_label or (height <= 8 and r > start_r)):
+                label_hits += 1
+            elif not has_right_value and width <= 4 and top_text_cols < 2 and has_meta_label:
+                label_hits += 1
+    if non_empty_first == 0:
+        return False
+    # Do not confuse a summary block (`Min/Max/Ave/Std`) with metadata
+    if _row_has_summary_prefix(ws, start_r, cols):
         return False
     return label_hits >= max(1, non_empty_first // 2 + (1 if non_empty_first > 2 else 0))
 
@@ -387,6 +404,27 @@ def _detect_header_row_count(ws, merge_lookup, start_r, end_r, cols, is_summary_
             for c in cols
         ):
             break
+    if not is_summary_block:
+        span = end_r - start_r + 1
+        if start_r == end_r and header_rows == 1 and len(cols) >= 2:
+            text_cols = sum(
+                1
+                for c in cols
+                if isinstance(_raw_cell(ws, start_r, c), str)
+                and _raw_cell(ws, start_r, c) != ""
+                and not _is_formula(_raw_cell(ws, start_r, c))
+                and not _is_numeric_like(_raw_cell(ws, start_r, c))
+            )
+            if text_cols >= 2:
+                return 1
+        if start_r < end_r and header_rows == span and len(cols) >= 2:
+            has_vertical_merge = any(
+                (r, c) in merge_lookup and merge_lookup[(r, c)][2] > merge_lookup[(r, c)][1]
+                for r in range(start_r, end_r + 1)
+                for c in cols
+            )
+            if has_vertical_merge:
+                return header_rows
     return min(header_rows, max(0, end_r - start_r))
 
 
@@ -554,7 +592,9 @@ def inspect_excel_template(file_path, ignore_sample_values=True, allow_macros=No
                 blocks = _find_vertical_blocks(ws, start_c, end_c, max_row, merge_lookup=merge_lookup)
                 for start_r, end_r, is_summary in blocks:
                     for sub_start_c, sub_end_c in _split_block_subbands(ws, start_r, end_r, start_c, end_c, merge_lookup):
-                        if not is_summary and _looks_like_metadata_block(ws, start_r, end_r, sub_start_c, sub_end_c):
+                        if not is_summary and _looks_like_metadata_block(
+                            ws, start_r, end_r, sub_start_c, sub_end_c, merge_lookup=merge_lookup
+                        ):
                             extracted = _extract_metadata_items(ws, start_r, end_r, sub_start_c, sub_end_c)
                             if extracted:
                                 metadata.extend(extracted)
@@ -690,3 +730,328 @@ def sanitize_inspection_override(raw_inspection):
         "summary": _recompute_summary(cleaned_sheets),
         "sheets": cleaned_sheets,
     }
+
+
+def _norm_lookup_key(value):
+    return re.sub(r"[^A-Z0-9]+", "_", str(value or "").strip().upper()).strip("_")
+
+
+def _to_finite_float(value):
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return num if math.isfinite(num) else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            num = float(text)
+            return num if math.isfinite(num) else None
+        except ValueError:
+            return None
+    return None
+
+
+def _match_request_item(label, normalized_items):
+    if not normalized_items or not label:
+        return {}
+    raw_parts = [p.strip() for p in str(label).split(" - ") if p.strip()]
+    candidates = [str(label).strip()]
+    if raw_parts:
+        candidates.append(raw_parts[-1])
+    expanded = []
+    for cand in candidates:
+        expanded.append(cand)
+        stripped = re.sub(r"\s*[\(\[].*?[\)\]]\s*$", "", cand).strip()
+        if stripped and stripped != cand:
+            expanded.append(stripped)
+    for cand in expanded:
+        upper = cand.upper()
+        if upper in normalized_items:
+            return normalized_items[upper]
+        norm = _norm_lookup_key(cand)
+        if norm and norm in normalized_items:
+            return normalized_items[norm]
+    return {}
+
+
+def _is_row_summary_footer(ws, r, table_cols):
+    for c in table_cols[:2]:
+        val = _raw_cell(ws, r, c)
+        if val == "":
+            continue
+        if isinstance(val, str) and not _is_formula(val) and not _is_numeric_like(val):
+            token = re.sub(r"[^a-z0-9/]+", "", val.strip().lower())
+            if token in SUMMARY_ROW_PREFIXES:
+                return True
+        return False
+    return False
+
+
+def _read_x_cell_value(ws, merge_lookup, r, c):
+    val = ws.cell(r, c).value
+    if val is None or (isinstance(val, str) and not val.strip()):
+        merged = merge_lookup.get((r, c))
+        if merged:
+            val = merged[0]
+    if val is None:
+        return None
+    if isinstance(val, str):
+        stripped = val.strip()
+        return stripped if stripped else None
+    if isinstance(val, float) and not math.isfinite(val):
+        return None
+    if hasattr(val, "strftime"):
+        return val.strftime("%Y-%m-%d %H:%M") if getattr(val, "hour", 0) or getattr(val, "minute", 0) else val.strftime("%Y-%m-%d")
+    return val
+
+
+def _build_saved_override_maps(saved_inspection):
+    sheet_overrides = {}
+    if not isinstance(saved_inspection, dict):
+        return sheet_overrides
+    for raw_sheet in saved_inspection.get("sheets") or []:
+        if not isinstance(raw_sheet, dict):
+            continue
+        sheet_name = str(raw_sheet.get("sheetName") or "").strip()
+        if not sheet_name:
+            continue
+        excluded_ranges = set()
+        for ft in raw_sheet.get("formulaTables") or []:
+            if isinstance(ft, dict) and ft.get("range"):
+                excluded_ranges.add(str(ft["range"]).strip().upper())
+        range_col_axes = {}
+        label_axes = {}
+        col_axes = {}
+        for tbl in raw_sheet.get("tables") or []:
+            if not isinstance(tbl, dict):
+                continue
+            tbl_range = str(tbl.get("range") or "").strip().upper()
+            tbl_type = str(tbl.get("tableType") or "data_table").strip()
+            if tbl_type in {"formula_table", "ignore"} and tbl_range:
+                excluded_ranges.add(tbl_range)
+                continue
+            for col in tbl.get("columns") or []:
+                if not isinstance(col, dict):
+                    continue
+                axis = str(col.get("axis") or "").strip().upper()
+                if axis not in VALID_AXES:
+                    continue
+                col_letter = str(col.get("column") or "").strip().upper()
+                norm_label = _norm_lookup_key(col.get("label"))
+                if tbl_range and col_letter:
+                    range_col_axes[(tbl_range, col_letter)] = axis
+                if col_letter:
+                    col_axes[col_letter] = None if col_letter in col_axes and col_axes[col_letter] != axis else axis
+                if norm_label:
+                    label_axes[norm_label] = None if norm_label in label_axes and label_axes[norm_label] != axis else axis
+        sheet_overrides[sheet_name] = {
+            "excludedRanges": excluded_ranges,
+            "rangeColAxes": range_col_axes,
+            "colAxes": {k: v for k, v in col_axes.items() if v},
+            "labelAxes": {k: v for k, v in label_axes.items() if v},
+        }
+    return sheet_overrides
+
+
+def extract_auto_analysis_sheets(
+    file_path,
+    item_by_header=None,
+    saved_inspection=None,
+    allow_macros=None,
+):
+    """Extract chart-ready X/Y series from detected data tables without _AnalysisConfig."""
+    live_inspection = inspect_excel_template(file_path, allow_macros=allow_macros)
+    override_maps = _build_saved_override_maps(saved_inspection)
+    normalized_items = {}
+    for key, item in (item_by_header or {}).items():
+        if not key:
+            continue
+        upper = str(key).strip().upper()
+        normalized_items.setdefault(upper, item)
+        norm = _norm_lookup_key(key)
+        if norm:
+            normalized_items.setdefault(norm, item)
+
+    wb = safe_load_workbook(
+        file_path,
+        data_only=True,
+        read_only=False,
+        allow_macros=allow_macros,
+    )
+    sheets = []
+    try:
+        for sheet_info in live_inspection.get("sheets") or []:
+            sheet_name = sheet_info.get("sheetName") or ""
+            if (
+                not sheet_name
+                or sheet_name.startswith("_")
+                or sheet_info.get("sheetType") == "image_sheet"
+                or sheet_name not in wb.sheetnames
+            ):
+                continue
+            ws = wb[sheet_name]
+            max_row = min(ws.max_row or 0, MAX_INSPECT_ROWS)
+            max_col = min(ws.max_column or 0, MAX_INSPECT_COLS)
+            if max_row < 1 or max_col < 1:
+                continue
+            merge_lookup = _build_merge_lookup(ws, max_row, max_col)
+            sheet_ov = override_maps.get(sheet_name, {})
+            excluded_ranges = sheet_ov.get("excludedRanges") or set()
+            range_col_axes = sheet_ov.get("rangeColAxes") or {}
+            col_axes = sheet_ov.get("colAxes") or {}
+            label_axes = sheet_ov.get("labelAxes") or {}
+
+            raw_tables = sheet_info.get("tables") or []
+            table_outputs = []
+            label_counts = {}
+
+            for tbl in raw_tables:
+                tbl_range = str(tbl.get("range") or "").strip()
+                if not tbl_range or tbl_range.upper() in excluded_ranges:
+                    continue
+                try:
+                    start_c, start_r, end_c, end_r = range_boundaries(tbl_range)
+                except ValueError:
+                    continue
+                header_rows = max(0, int(tbl.get("headerRows") or 0))
+                data_start_r = start_r + header_rows
+                if data_start_r > end_r:
+                    continue
+
+                table_cols = list(range(start_c, end_c + 1))
+                data_rows = [
+                    r for r in range(data_start_r, min(end_r, max_row) + 1)
+                    if not _is_row_summary_footer(ws, r, table_cols)
+                ]
+                if not data_rows:
+                    continue
+
+                resolved_cols = []
+                for idx, col in enumerate(tbl.get("columns") or []):
+                    col_letter = str(col.get("column") or "").strip().upper()
+                    try:
+                        c_idx = column_index_from_string(col_letter) if col_letter else (start_c + idx)
+                    except ValueError:
+                        c_idx = start_c + idx
+                    if c_idx > max_col:
+                        continue
+                    label = str(col.get("label") or f"Column {get_column_letter(c_idx)}").strip()
+                    norm_label = _norm_lookup_key(label)
+                    explicit_axis = (
+                        range_col_axes.get((tbl_range.upper(), col_letter))
+                        or label_axes.get(norm_label)
+                        or col_axes.get(col_letter)
+                    )
+                    effective_axis = explicit_axis or str(col.get("axis") or "Y").upper()
+
+                    num_by_row = {}
+                    text_vals = []
+                    for dr in data_rows:
+                        raw_val = _raw_cell(ws, dr, c_idx)
+                        num = _to_finite_float(raw_val)
+                        if num is not None:
+                            num_by_row[dr] = num
+                        elif isinstance(raw_val, str) and raw_val and not raw_val.startswith("="):
+                            text_vals.append(raw_val)
+
+                    # Auto-promote non-numeric categorical text columns to X grouping axes.
+                    if effective_axis == "Y" and not num_by_row and text_vals:
+                        avg_len = sum(len(t) for t in text_vals) / len(text_vals)
+                        max_len = max(len(t) for t in text_vals)
+                        if avg_len <= 40 and max_len <= 64:
+                            effective_axis = "X"
+
+                    resolved_cols.append({
+                        "colIdx": c_idx,
+                        "label": label,
+                        "axis": effective_axis,
+                        "numByRow": num_by_row,
+                    })
+
+                x_cols = [c for c in resolved_cols if c["axis"] == "X"][:6]
+                y_cols = [c for c in resolved_cols if c["axis"] == "Y" and c["numByRow"]]
+                if not y_cols:
+                    continue
+
+                x_axis_meta = [
+                    {"column": x_col["label"], "level": level}
+                    for level, x_col in enumerate(x_cols, start=1)
+                ]
+                tbl_title = str(tbl.get("title") or tbl.get("tableId") or "").strip()
+
+                for y_col in y_cols:
+                    label_key = y_col["label"].strip().upper()
+                    label_counts[label_key] = label_counts.get(label_key, 0) + 1
+
+                    numeric_values = []
+                    x_values = []
+                    x_hierarchy_values = []
+                    for dr in data_rows:
+                        num = y_col["numByRow"].get(dr)
+                        if num is None:
+                            continue
+                        numeric_values.append(num)
+                        if x_cols:
+                            hier = [_read_x_cell_value(ws, merge_lookup, dr, xc["colIdx"]) for xc in x_cols]
+                            x_values.append(hier[0])
+                            x_hierarchy_values.append(hier)
+
+                    item = _match_request_item(y_col["label"], normalized_items)
+                    lsl = _to_finite_float(item.get("lsl"))
+                    usl = _to_finite_float(item.get("usl"))
+                    target = item.get("target")
+                    if isinstance(target, str):
+                        target = target.strip()
+                    if target in (None, ""):
+                        target = None
+                    else:
+                        num_target = _to_finite_float(target)
+                        target = num_target if num_target is not None else str(target)
+                    out_of_spec = sum(
+                        (lsl is not None and value < lsl)
+                        or (usl is not None and value > usl)
+                        for value in numeric_values
+                    )
+                    table_outputs.append((
+                        tbl_title,
+                        y_col["label"],
+                        {
+                            "header": y_col["label"],
+                            "dataCode": item.get("data_code"),
+                            "dataName": item.get("data_name"),
+                            "unit": item.get("standard_unit"),
+                            "lsl": lsl,
+                            "target": target,
+                            "usl": usl,
+                            "values": numeric_values,
+                            "xValues": x_values,
+                            "xHierarchyValues": x_hierarchy_values,
+                            "xAxes": x_axis_meta if x_cols else [],
+                            "role": "Y_AXIS",
+                            "groupBy": None,
+                            "trendOrder": None,
+                            "outOfSpec": out_of_spec,
+                        },
+                    ))
+
+            sheet_columns = []
+            for tbl_title, raw_label, col_payload in table_outputs:
+                if (
+                    len(raw_tables) > 1
+                    and tbl_title
+                    and label_counts.get(raw_label.strip().upper(), 0) > 1
+                ):
+                    col_payload["header"] = f"{tbl_title} — {raw_label}"
+                sheet_columns.append(col_payload)
+
+            if sheet_columns:
+                sheets.append({
+                    "name": sheet_name,
+                    "columns": sheet_columns,
+                })
+    finally:
+        wb.close()
+    return sheets

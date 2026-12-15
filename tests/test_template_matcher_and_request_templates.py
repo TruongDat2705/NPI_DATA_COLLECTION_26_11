@@ -447,6 +447,91 @@ class TemplateMatcherAndRequestTemplatesTests(unittest.TestCase):
         self.assertEqual(match_ext["templateId"], tid_ext)
         self.assertEqual(match_ext["method"], "structure")
 
+    def test_empty_metadata_only_and_header_only_templates_inspect_and_match(self):
+        owner = self._client_as(2)
+        tpl_meta_only = _make_xlsx(
+            "LotMetadata",
+            [
+                ["Lot ID:", ""],
+                ["Wafer ID:", ""],
+                ["Device:", ""],
+                ["Blade Speed:", ""],
+            ],
+        )
+        tpl_header_only = _make_xlsx(
+            "DataSheet",
+            [
+                ["Lot ID:", ""],
+                ["Operator:", ""],
+                [],
+                ["No.", "KERF_W", "CHIPPING_MAX"],
+            ],
+        )
+
+        r_up = owner.post(
+            "/api/admin/process-templates",
+            data={
+                "productCode": "PRD-EMPTY",
+                "processCode": "META_PROC",
+                "multi": "1",
+                "files": [
+                    (BytesIO(tpl_meta_only), "meta_only.xlsx"),
+                    (BytesIO(tpl_header_only), "header_only.xlsx"),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 201, r_up.get_json())
+        created = {t["fileName"]: t for t in r_up.get_json()["templates"]}
+        tid_meta = created["meta_only.xlsx"]["templateId"]
+        tid_hdr = created["header_only.xlsx"]["templateId"]
+
+        self.assertGreaterEqual(created["meta_only.xlsx"]["inspection"]["summary"]["metadataCount"], 4)
+        self.assertEqual(created["header_only.xlsx"]["inspection"]["sheets"][0]["tables"][0]["headerRows"], 1)
+        self.assertEqual(
+            [c["label"] for c in created["header_only.xlsx"]["inspection"]["sheets"][0]["tables"][0]["columns"]],
+            ["No.", "KERF_W", "CHIPPING_MAX"],
+        )
+
+        filled_meta = _make_xlsx(
+            "LotMetadata",
+            [
+                ["Lot ID:", "LOT-1"],
+                ["Wafer ID:", "W01"],
+                ["Device:", "DEV-9"],
+                ["Blade Speed:", "40"],
+            ],
+        )
+        m1 = identify_submission_template(
+            filled_meta,
+            "lot_result.xlsx",
+            "PRD-EMPTY",
+            "META_PROC",
+            selected_template_ids=[tid_meta, tid_hdr],
+        )
+        self.assertTrue(m1["matched"], m1)
+        self.assertEqual(m1["templateId"], tid_meta)
+
+        filled_hdr = _make_xlsx(
+            "DataSheet",
+            [
+                ["Lot ID:", "LOT-1"],
+                ["Operator:", "Op1"],
+                [],
+                ["No.", "KERF_W", "CHIPPING_MAX"],
+                [1, 32.1, 14.2],
+            ],
+        )
+        m2 = identify_submission_template(
+            filled_hdr,
+            "data_result.xlsx",
+            "PRD-EMPTY",
+            "META_PROC",
+            selected_template_ids=[tid_meta, tid_hdr],
+        )
+        self.assertTrue(m2["matched"], m2)
+        self.assertEqual(m2["templateId"], tid_hdr)
+
 
 if __name__ == "__main__":
     unittest.main()

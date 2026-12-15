@@ -36,7 +36,11 @@ from src.chipping_form_parser import (
     detect_chipping_worksheet,
     parse_chipping_workbook,
 )
-from src.process_template_engine import CONFIG_SHEET_NAME, is_image_sheet
+from src.process_template_engine import (
+    CONFIG_SHEET_NAME,
+    get_or_compute_template_inspection,
+    is_image_sheet,
+)
 from src.request_metadata_store import (
     load_request_metadata,
     update_group_operator_note,
@@ -44,6 +48,7 @@ from src.request_metadata_store import (
     update_request_operator_note,
     update_submission_template_matches,
 )
+from src.template_inspector import extract_auto_analysis_sheets
 from src.template_matcher import identify_submission_template
 
 
@@ -283,7 +288,57 @@ def analyze_submission(submission_id):
                 sheets = parsed["sheets"]
                 warnings = parsed["warnings"]
                 chipping_summary = parsed["chippingSummary"]
-        if chipping_summary is None:
+        skip_flat_fallback = False
+        if chipping_summary is None and not has_explicit_config:
+            saved_inspection = None
+            try:
+                req_meta = (
+                    load_request_metadata(
+                        submission["request_id"],
+                        database_path=database.database_path,
+                    )
+                    if submission.get("request_id")
+                    else {}
+                )
+                matched = (req_meta.get("submissionTemplates") or {}).get(submission_id)
+                if (
+                    isinstance(matched, dict)
+                    and matched.get("matched")
+                    and matched.get("kind") != "fixed"
+                    and matched.get("templateId")
+                ):
+                    tpl_meta = get_or_compute_template_inspection(
+                        request_row["product_code"],
+                        request_row["process_code"],
+                        template_id=matched["templateId"],
+                    )
+                    if isinstance(tpl_meta, dict) and isinstance(tpl_meta.get("inspection"), dict):
+                        saved_inspection = tpl_meta["inspection"]
+            except Exception:
+                saved_inspection = None
+            try:
+                sheets = extract_auto_analysis_sheets(
+                    stored_file,
+                    item_by_header=item_by_header,
+                    saved_inspection=saved_inspection,
+                    allow_macros=(stored_file.suffix.lower() == ".xlsm"),
+                )
+                if (
+                    not sheets
+                    and isinstance(saved_inspection, dict)
+                    and any(
+                        (s.get("tables") or s.get("formulaTables"))
+                        for s in (saved_inspection.get("sheets") or [])
+                    )
+                ):
+                    skip_flat_fallback = True
+            except Exception:
+                current_app.logger.exception(
+                    "Auto table inspection failed for submission %s; falling back to flat reader.",
+                    submission_id,
+                )
+                sheets = []
+        if chipping_summary is None and not sheets and not skip_flat_fallback:
             template_config = {}
             config_sheet_name = CONFIG_SHEET_NAME
             if config_sheet_name not in workbook.sheetnames:

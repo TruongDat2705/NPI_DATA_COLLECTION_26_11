@@ -407,12 +407,15 @@ def identify_submission_template(
         meta_sim = _jaccard(sub_meta, cand_meta)
         sheet_sim = _jaccard(sub_sheets, cand_sheets)
         file_sim = _filename_similarity(file_name, cand["name"], cand["fileName"])
-        score = (
-            0.60 * col_sim
-            + 0.20 * meta_sim
-            + 0.12 * sheet_sim
-            + 0.08 * file_sim
-        )
+        if not cand_cols and not sub_cols and cand_meta:
+            score = 0.65 * meta_sim + 0.25 * sheet_sim + 0.10 * file_sim
+        else:
+            score = (
+                0.60 * col_sim
+                + 0.20 * meta_sim
+                + 0.12 * sheet_sim
+                + 0.08 * file_sim
+            )
         if discrim_cols and col_sim >= 0.30:
             cand_discrim = cand_cols & discrim_cols
             if sub_discrim == cand_discrim:
