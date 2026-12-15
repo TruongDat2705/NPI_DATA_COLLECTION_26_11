@@ -7,8 +7,11 @@ Cập nhật gần nhất: **2026-12-15**. Tài liệu này theo dõi phiên b�
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.26**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.25` và `1.1.26`, schema `npi-fresh-baseline-1`, Python 3.11 |
-| Backend mới nhất đã tạo & publish | **1.1.26**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.25` và `1.1.26`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| UI mới nhất đã tạo & publish | **1.1.27**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.26` và `1.1.27`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| Backend mới nhất đã tạo & publish | **1.1.27**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.26` và `1.1.27`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| SHA-256 UI `1.1.27` | `6fef5c139c065428224395fa64dc86e3ba5f3de71ad8c1f5e5b09b026fea98f4` |
+| SHA-256 Backend `1.1.27` | `d04594b13020917d46025613c428cb902f75782322d409f853766ded60234929` |
+| SHA-256 Pair `1.1.27` (`NPI-pair-v1.1.27.json`) | `b90758f543ef415177702a5c6514437982457ccfa76532a56631cff2ce1c2e04` |
 | SHA-256 UI `1.1.26` | `468c1a94466e85b2c0b6c95f0e412f07698ef28d72a145402bda565bde5541e7` |
 | SHA-256 Backend `1.1.26` | `a208aa95007dfc184c2f2a7108594506ddb255e066f4594b83f14619dc302a73` |
 | SHA-256 Pair `1.1.26` (`NPI-pair-v1.1.26.json`) | `a99d2d799e33ba83526aa9bef5499e4427973144158def0696b69736a40390b6` |
