@@ -1,14 +1,17 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-14**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-15**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
 
 | Nội dung | Trạng thái |
 |---|---|
-| UI mới nhất đã tạo & publish | **1.1.25**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.24` và `1.1.25`, schema `npi-fresh-baseline-1`, Python 3.11 |
-| Backend mới nhất đã tạo & publish | **1.1.25**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.24` và `1.1.25`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| UI mới nhất đã tạo & publish | **1.1.26**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.25` và `1.1.26`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| Backend mới nhất đã tạo & publish | **1.1.26**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.25` và `1.1.26`, schema `npi-fresh-baseline-1`, Python 3.11 |
+| SHA-256 UI `1.1.26` | `468c1a94466e85b2c0b6c95f0e412f07698ef28d72a145402bda565bde5541e7` |
+| SHA-256 Backend `1.1.26` | `a208aa95007dfc184c2f2a7108594506ddb255e066f4594b83f14619dc302a73` |
+| SHA-256 Pair `1.1.26` (`NPI-pair-v1.1.26.json`) | `a99d2d799e33ba83526aa9bef5499e4427973144158def0696b69736a40390b6` |
 | SHA-256 UI `1.1.25` | `3f29747873757492a1f7b5db7e1402609006226277b9c73a93a799dd0d16c541` |
 | SHA-256 Backend `1.1.25` | `0a2cd68130ec5a9c45266fd5a003258871ffb1add4e0d204f203690a3d22882b` |
 | SHA-256 Pair `1.1.25` (`NPI-pair-v1.1.25.json`) | `2f3b93cd95356389341db9f880cec914ba94017e22124b51b7d678b5327a8789` |
