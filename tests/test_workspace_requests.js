@@ -199,3 +199,68 @@ test("request drawer fills workspace area below top header and right of sidebar 
   drawerCtx.showRequestDrawer();
   assert.equal(fallbackModalCalls, 1);
 });
+
+test("workspaceReplaceRequest filters operator New Assignments by that operator's assigned processes", async () => {
+  const mkEl = () => ({
+    value: "",
+    checked: false,
+    innerHTML: "",
+    textContent: "",
+    isConnected: true,
+    addEventListener() {},
+    focus() {},
+    querySelector: () => null,
+  });
+  const elements = Object.fromEntries([
+    "work", "requestHistoryResults", "requestHistorySummary", "requestHistoryClear",
+    "requestHistorySearch", "requestHistoryProduct", "requestHistoryDueFrom",
+    "requestHistoryDueTo", "requestHistoryOperator", "requestHistoryOverdueOnly",
+    "requestHistoryStatus", "requestHistorySort", "requestDrawer",
+  ].map(id => [id, mkEl()]));
+
+  const ctx = {
+    E: v => String(v ?? ""),
+    J: v => JSON.stringify(v),
+    role: "operator",
+    currentUser: {userId: 4, role: "OPERATOR"},
+    navigationState: {source: null, listStatus: ""},
+    requestHistorySelectedId: null,
+    requestHistoryFilters: {},
+    requestDetailSequence: 0,
+    workspaceListSequence: 0,
+    closeRequestDrawer() {},
+    initializeRequestDrawer() {},
+    navOn() {},
+    requestOverdueDays: () => 0,
+    formatSubmissionTimestamp: v => v || "",
+    workflowStatusLabel: v => v,
+    fetchJson: async () => [{
+      group_id: "GRP-OP",
+      group_name: "Split Run",
+      status: "PENDING_REQUEST",
+      processes: [
+        {request_id: "P1", status: "PENDING_REQUEST", assigned_operator_user_ids: [4]},
+        {request_id: "P2", status: "PENDING_REQUEST", assigned_operator_user_ids: [5]},
+      ],
+    }],
+    document: {getElementById: id => elements[id] || null},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), ctx);
+  vm.runInContext(fs.readFileSync("static/js/combined-requests.js", "utf8"), ctx);
+
+  await ctx.listRequestGroups("PENDING_REQUEST");
+  assert.match(elements.requestHistorySummary.textContent, /Showing 1 of 1/);
+
+  // Submitting P1 removes GRP-OP from Op 4's New Assignments without throwing actorUserId ReferenceError
+  vm.runInContext("workspaceReplaceRequest", ctx)({
+    group_id: "GRP-OP",
+    status: "PENDING_REQUEST",
+    waiting_for_process_submissions: true,
+    processes: [
+      {request_id: "P1", status: "PENDING_REVIEW", assigned_operator_user_ids: [4]},
+      {request_id: "P2", status: "PENDING_REQUEST", assigned_operator_user_ids: [5]},
+    ],
+  });
+  assert.match(elements.requestHistorySummary.textContent, /Showing 0 of 0/);
+});

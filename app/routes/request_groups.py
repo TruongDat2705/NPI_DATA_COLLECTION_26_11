@@ -515,10 +515,11 @@ def list_request_groups():
                 )
                 proc["assigned_operator_user_ids"] = (
                     proc_meta.get("assignedOperatorUserIds")
+                    or group_operator_ids
                     or (
                         [int(proc["assigned_operator_user_id"])]
                         if proc.get("assigned_operator_user_id")
-                        else group_operator_ids
+                        else []
                     )
                 )
                 processes.append(proc)
@@ -594,11 +595,53 @@ def list_request_groups():
                     "template_profile": req_meta["templateProfile"],
                 }],
             })
+        if (
+            current_user.approved_role == "OPERATOR"
+            and status in {"PENDING_REQUEST", "PENDING_REVIEW", "REJECTED"}
+        ):
+            result = [
+                item
+                for item in result
+                if _operator_matches_status_tab(item, status, user_id)
+            ]
         result.sort(
             key=lambda item: item.get("created_at") or "",
             reverse=True,
         )
     return jsonify(result), 200
+
+
+def _operator_matches_status_tab(item, status, user_id):
+    target_id = str(user_id)
+    my_processes = [
+        proc
+        for proc in (item.get("processes") or [])
+        if target_id in {
+            str(uid)
+            for uid in (proc.get("assigned_operator_user_ids") or [])
+            if uid is not None
+        }
+    ]
+    if not my_processes:
+        return False
+    my_statuses = {proc.get("status") for proc in my_processes}
+    if status == "PENDING_REQUEST":
+        return (
+            "PENDING_REQUEST" in my_statuses
+            and item.get("status") not in ("APPROVED", "CANCELLED")
+        )
+    if status == "PENDING_REVIEW":
+        return (
+            "PENDING_REVIEW" in my_statuses
+            and "PENDING_REQUEST" not in my_statuses
+            and "REJECTED" not in my_statuses
+        )
+    if status == "REJECTED":
+        return (
+            "REJECTED" in my_statuses
+            and item.get("status") not in ("APPROVED", "CANCELLED")
+        )
+    return True
 
 
 def _waiting_for_process_submissions(group_status, process_statuses):

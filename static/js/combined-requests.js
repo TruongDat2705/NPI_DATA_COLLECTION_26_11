@@ -1188,6 +1188,7 @@ async function listRequestGroups(
     const statusInput = document.getElementById("requestHistoryStatus");
     const sortInput = document.getElementById("requestHistorySort");
     let quickFilter = savedFilters.quick || "";
+    const actorUserId = typeof currentUser !== "undefined" ? (currentUser?.userId ?? null) : null;
     const renderGroups = () => {
       const previousScroll = work.querySelector(".request-history-table-wrap");
       const position = previousScroll ? {top: previousScroll.scrollTop, left: previousScroll.scrollLeft} : null;
@@ -1204,7 +1205,6 @@ async function listRequestGroups(
       const dueFrom = dueFromInput.value;
       const dueTo = dueToInput.value;
       const overdueOnly = Boolean(overdueOnlyInput?.checked);
-      const actorUserId = typeof currentUser !== "undefined" ? currentUser?.userId : null;
       const filteredGroups = filterWorkspaceRequests(groups, {
         search: normalizedSearch, product: normalizedProduct, operator, role, userId: actorUserId,
         dueFrom, dueTo, overdueOnly, status: statusInput.value, sort: sortInput.value, quick: quickFilter,
@@ -1233,6 +1233,29 @@ async function listRequestGroups(
       groups = groups.map(item => String(item.group_id) === String(group.group_id) ? {...item, ...updated} : item);
       if (status) {
         groups = groups.filter(item => {
+          if (
+            role === "operator"
+            && actorUserId != null
+            && ["PENDING_REVIEW", "PENDING_REQUEST", "REJECTED"].includes(status)
+          ) {
+            const myProcesses = (item.processes || []).filter(process =>
+              Array.isArray(process.assigned_operator_user_ids)
+              && process.assigned_operator_user_ids.some(uid => uid != null && String(uid) === String(actorUserId))
+            );
+            if (!myProcesses.length) return false;
+            if (status === "PENDING_REQUEST") {
+              return myProcesses.some(process => process.status === "PENDING_REQUEST")
+                && !["APPROVED", "CANCELLED"].includes(item.status);
+            }
+            if (status === "PENDING_REVIEW") {
+              return myProcesses.some(process => process.status === "PENDING_REVIEW")
+                && !myProcesses.some(process => ["PENDING_REQUEST", "REJECTED"].includes(process.status));
+            }
+            if (status === "REJECTED") {
+              return myProcesses.some(process => process.status === "REJECTED")
+                && !["APPROVED", "CANCELLED"].includes(item.status);
+            }
+          }
           if (item.status === status) return true;
           if (["PENDING_REVIEW", "PENDING_REQUEST", "REJECTED"].includes(status)) {
             return (item.processes || []).some(process => process.status === status)

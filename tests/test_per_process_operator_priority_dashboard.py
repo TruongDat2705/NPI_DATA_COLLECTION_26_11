@@ -11,7 +11,9 @@ from flask_login import LoginManager, UserMixin
 from app.routes import (
     dashboard as dashboard_route,
     request_groups,
+    request_records,
     requests as requests_route,
+    submissions as submissions_route,
 )
 from src.activity import ensure_activity_schema
 from src.request_engine import RequestEngine
@@ -83,12 +85,15 @@ class PerProcessOperatorPriorityDashboardTests(unittest.TestCase):
         LoginManager(self.app).user_loader(lambda uid: self.actors.get(uid))
         self.app.register_blueprint(requests_route.request_blueprint)
         self.app.register_blueprint(dashboard_route.dashboard_blueprint)
+        self.app.register_blueprint(submissions_route.submission_blueprint)
 
         self.patches = [
             patch.object(requests_route, "database", self.db),
             patch.object(requests_route, "request_engine", self.req_engine),
             patch.object(request_groups, "database", self.db),
             patch.object(request_groups, "request_engine", self.req_engine),
+            patch.object(request_records, "database", self.db),
+            patch.object(submissions_route, "database", self.db),
             patch.object(dashboard_route, "database", self.db),
         ]
         for p in self.patches:
@@ -236,6 +241,125 @@ class PerProcessOperatorPriorityDashboardTests(unittest.TestCase):
             owner.post(f"/api/request-groups/{group_id}/processes/{saw_id}/operators", json={"assignedOperatorUserIds": [5]}).status_code,
             409,
         )
+
+    def test_operator_tabs_and_counts_follow_assigned_process_submission(self):
+        owner = self._client_as(2)
+        op1 = self._client_as(4)
+        op2 = self._client_as(5)
+        op3 = self._client_as(6)
+
+        # Scenario A: 2-process group split across Op 1 and Op 2
+        res_a = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "productName": "APM16",
+                "groupName": "Split Operator Run",
+                "lotId": "LOT-SPLIT-1",
+                "build": "Qual",
+                "priority": "High",
+                "assignedOperatorUserIds": [4, 5],
+                "processes": [
+                    {
+                        "processCode": "WAFER_SAW",
+                        "processName": "Wafer Saw",
+                        "requiresExcel": False,
+                        "priority": "High",
+                        "assignedOperatorUserIds": [4],
+                        "items": [{"DataCode": "KERF", "DataName": "Kerf"}],
+                    },
+                    {
+                        "processCode": "AOI_POST_SAW",
+                        "processName": "AOI Post Saw",
+                        "requiresExcel": False,
+                        "priority": "Low",
+                        "assignedOperatorUserIds": [5],
+                        "items": [{"DataCode": "DEFECT", "DataName": "Defect"}],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(res_a.status_code, 201, res_a.get_json())
+        grp_a = res_a.get_json()["groupId"]
+        saw_id, _ = res_a.get_json()["requestIds"]
+
+        # Scenario B: 2-process group both assigned to Op 3
+        res_b = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "APM",
+                "productCode": "APM16",
+                "productName": "APM16",
+                "groupName": "Single Operator Multi Process",
+                "lotId": "LOT-MULTI-1",
+                "build": "Qual",
+                "priority": "Medium",
+                "assignedOperatorUserIds": [6],
+                "processes": [
+                    {
+                        "processCode": "PROC_1",
+                        "processName": "Process 1",
+                        "requiresExcel": False,
+                        "assignedOperatorUserIds": [6],
+                        "items": [{"DataCode": "D1", "DataName": "Data 1"}],
+                    },
+                    {
+                        "processCode": "PROC_2",
+                        "processName": "Process 2",
+                        "requiresExcel": False,
+                        "assignedOperatorUserIds": [6],
+                        "items": [{"DataCode": "D2", "DataName": "Data 2"}],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(res_b.status_code, 201, res_b.get_json())
+        grp_b = res_b.get_json()["groupId"]
+        p1_id, p2_id = res_b.get_json()["requestIds"]
+
+        # Before submit: Op 1 & Op 2 see grp_a in PENDING_REQUEST only
+        self.assertEqual([g["group_id"] for g in op1.get("/api/request-groups?status=PENDING_REQUEST").get_json()], [grp_a])
+        self.assertEqual(op1.get("/api/request-groups?status=PENDING_REVIEW").get_json(), [])
+        self.assertEqual(op1.get("/api/request-counts").get_json()["counts"].get("PENDING_REQUEST"), 1)
+        self.assertIsNone(op1.get("/api/request-counts").get_json()["counts"].get("PENDING_REVIEW"))
+
+        # Op 1 submits Wafer Saw -> grp_a leaves Op 1's New Assignments and moves to Submitted to Owner
+        sub_op1 = op1.post(f"/api/request-groups/{grp_a}/processes/{saw_id}/submit", json={})
+        self.assertEqual(sub_op1.status_code, 200, sub_op1.get_json())
+        self.assertEqual(op1.get("/api/request-groups?status=PENDING_REQUEST").get_json(), [])
+        self.assertEqual([g["group_id"] for g in op1.get("/api/request-groups?status=PENDING_REVIEW").get_json()], [grp_a])
+        counts_op1 = op1.get("/api/request-counts").get_json()["counts"]
+        self.assertIsNone(counts_op1.get("PENDING_REQUEST"))
+        self.assertEqual(counts_op1.get("PENDING_REVIEW"), 1)
+
+        # Op 2 still sees grp_a in New Assignments (not Submitted to Owner)
+        self.assertEqual([g["group_id"] for g in op2.get("/api/request-groups?status=PENDING_REQUEST").get_json()], [grp_a])
+        self.assertEqual(op2.get("/api/request-groups?status=PENDING_REVIEW").get_json(), [])
+        counts_op2 = op2.get("/api/request-counts").get_json()["counts"]
+        self.assertEqual(counts_op2.get("PENDING_REQUEST"), 1)
+        self.assertIsNone(counts_op2.get("PENDING_REVIEW"))
+
+        # Op 3 submits 1 of 2 -> grp_b stays in New Assignments and does NOT move to Submitted to Owner yet
+        self.assertEqual(op3.post(f"/api/request-groups/{grp_b}/processes/{p1_id}/submit", json={}).status_code, 200)
+        self.assertEqual([g["group_id"] for g in op3.get("/api/request-groups?status=PENDING_REQUEST").get_json()], [grp_b])
+        self.assertEqual(op3.get("/api/request-groups?status=PENDING_REVIEW").get_json(), [])
+        counts_op3_mid = op3.get("/api/request-counts").get_json()["counts"]
+        self.assertEqual(counts_op3_mid.get("PENDING_REQUEST"), 1)
+        self.assertIsNone(counts_op3_mid.get("PENDING_REVIEW"))
+
+        # Clicking Submitted to Owner while Op 3 still has P2 open must NOT mark P1 read early
+        self.assertEqual(op3.post("/api/request-tabs/PENDING_REVIEW/read").status_code, 200)
+        # Nor should Op 1 marking PENDING_REVIEW mark Op 2's process read if reassigned later
+        self.assertEqual(op1.post("/api/request-tabs/PENDING_REVIEW/read").status_code, 200)
+
+        # Op 3 submits 2 of 2 -> grp_b leaves New Assignments and moves to Submitted to Owner with badge 1
+        self.assertEqual(op3.post(f"/api/request-groups/{grp_b}/processes/{p2_id}/submit", json={}).status_code, 200)
+        self.assertEqual(op3.get("/api/request-groups?status=PENDING_REQUEST").get_json(), [])
+        self.assertEqual([g["group_id"] for g in op3.get("/api/request-groups?status=PENDING_REVIEW").get_json()], [grp_b])
+        counts_op3_done = op3.get("/api/request-counts").get_json()["counts"]
+        self.assertIsNone(counts_op3_done.get("PENDING_REQUEST"))
+        self.assertEqual(counts_op3_done.get("PENDING_REVIEW"), 1)
 
 
 if __name__ == "__main__":

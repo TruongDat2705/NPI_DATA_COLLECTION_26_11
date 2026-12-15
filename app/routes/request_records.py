@@ -1,7 +1,12 @@
 from flask import jsonify, request
 from flask_login import current_user
 from app.decorators import require_role
-from src.activity import notify_request_participants, record_audit, utc_now_text
+from src.activity import (
+    notify_request_participants,
+    operator_assigned_to_request,
+    record_audit,
+    utc_now_text,
+)
 from app.routes.requests import (
     current_user_display_name,
     database,
@@ -97,6 +102,13 @@ def request_counts():
     role = current_user.approved_role
     user_id = current_user.user_id
     with database.connect() as connection:
+        if role == "OPERATOR":
+            counts, total = _operator_request_counts(connection, user_id)
+            return jsonify({
+                "status": "COMPLETED",
+                "counts": counts,
+                "total": total,
+            }), 200
         rows = connection.execute(
             """
                 SELECT r.status,
@@ -190,6 +202,76 @@ def request_counts():
     }), 200
 
 
+def _operator_assigned_groups(connection, user_id):
+    rows = connection.execute(
+        """
+        SELECT r.request_id,
+               r.request_group_id,
+               r.status,
+               r.assigned_operator_user_id,
+               g.status AS group_status,
+               EXISTS (
+                   SELECT 1
+                   FROM request_tab_reads AS seen
+                   WHERE seen.user_id = ?
+                     AND seen.tab_key = r.status
+                     AND seen.request_id = r.request_id
+               ) AS status_read,
+               EXISTS (
+                   SELECT 1
+                   FROM request_tab_reads AS seen
+                   WHERE seen.user_id = ?
+                     AND seen.tab_key = 'TOTAL'
+                     AND seen.request_id = r.request_id
+               ) AS total_read
+        FROM requests AS r
+        LEFT JOIN request_groups AS g
+          ON g.group_id = r.request_group_id
+        """,
+        (user_id, user_id),
+    ).fetchall()
+    grouped = {}
+    for row in rows:
+        item = dict(row)
+        if operator_assigned_to_request(connection, item, user_id):
+            group_key = item["request_group_id"] or item["request_id"]
+            grouped.setdefault(group_key, []).append(item)
+    return grouped
+
+
+def _operator_row_matches_tab(row_status, group_status, my_statuses, tab_key):
+    if tab_key == "TOTAL":
+        return True
+    if row_status != tab_key:
+        return False
+    if row_status in ("PENDING_REQUEST", "REJECTED") and group_status in ("APPROVED", "CANCELLED"):
+        return False
+    if row_status == "PENDING_REVIEW" and my_statuses.intersection({"PENDING_REQUEST", "REJECTED"}):
+        return False
+    return True
+
+
+def _operator_request_counts(connection, user_id):
+    grouped = _operator_assigned_groups(connection, user_id)
+    status_groups = {}
+    unread_total_groups = set()
+    for group_key, group_rows in grouped.items():
+        group_status = group_rows[0]["group_status"] or group_rows[0]["status"]
+        my_statuses = {item["status"] for item in group_rows}
+        for item in group_rows:
+            if not item["total_read"]:
+                unread_total_groups.add(group_key)
+            row_status = item["status"]
+            if (
+                _operator_row_matches_tab(row_status, group_status, my_statuses, row_status)
+                and not item["status_read"]
+            ):
+                status_groups.setdefault(row_status, set()).add(group_key)
+
+    counts = {row_status: len(group_ids) for row_status, group_ids in status_groups.items()}
+    return counts, len(unread_total_groups)
+
+
 ALLOWED_TAB_KEYS = frozenset({
     "TOTAL",
     "PENDING_REQUEST",
@@ -213,50 +295,56 @@ def mark_request_tab_read(tab_key):
 
     role = current_user.approved_role
     user_id = current_user.user_id
+    now = utc_now_text()
     with database.connect() as connection:
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO request_tab_reads
-                (user_id, tab_key, request_id, read_at_utc)
-            SELECT ?, ?, request_id, ?
-            FROM requests
-            WHERE (
-                ? != 'OPERATOR'
-                OR (
-                    request_group_id IS NOT NULL
-                    AND request_group_id IN (
-                        SELECT group_id
-                        FROM request_group_operators
-                        WHERE operator_user_id = ?
-                    )
+        if role == "OPERATOR":
+            grouped = _operator_assigned_groups(connection, user_id)
+            rows_to_mark = []
+            for group_rows in grouped.values():
+                group_status = group_rows[0]["group_status"] or group_rows[0]["status"]
+                my_statuses = {item["status"] for item in group_rows}
+                for item in group_rows:
+                    if _operator_row_matches_tab(
+                        item["status"],
+                        group_status,
+                        my_statuses,
+                        normalized_tab_key,
+                    ):
+                        rows_to_mark.append((
+                            user_id,
+                            normalized_tab_key,
+                            item["request_id"],
+                            now,
+                        ))
+            if rows_to_mark:
+                connection.executemany(
+                    """
+                    INSERT OR IGNORE INTO request_tab_reads
+                        (user_id, tab_key, request_id, read_at_utc)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    rows_to_mark,
                 )
-                OR (
-                    (
-                        request_group_id IS NULL
-                        OR request_group_id NOT IN (
-                            SELECT group_id
-                            FROM request_group_operators
-                        )
-                    )
-                    AND assigned_operator_user_id = ?
-                )
+        else:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO request_tab_reads
+                    (user_id, tab_key, request_id, read_at_utc)
+                SELECT ?, ?, request_id, ?
+                FROM requests
+                WHERE (? != 'OWNER' OR created_by_user_id = ?)
+                  AND (? = 'TOTAL' OR status = ?)
+                """,
+                (
+                    user_id,
+                    normalized_tab_key,
+                    now,
+                    role,
+                    user_id,
+                    normalized_tab_key,
+                    normalized_tab_key,
+                ),
             )
-              AND (? != 'OWNER' OR created_by_user_id = ?)
-              AND (? = 'TOTAL' OR status = ?)
-            """,
-            (
-                user_id,
-                normalized_tab_key,
-                utc_now_text(),
-                role,
-                user_id,
-                user_id,
-                role,
-                user_id,
-                normalized_tab_key,
-                normalized_tab_key,
-            ),
-        )
 
     return jsonify({
         "status": "COMPLETED",
