@@ -409,7 +409,8 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
         self.assertEqual(submitted.get_json()["processCount"], 2)
         self.assertEqual(submitted.get_json()["remainingProcessCount"], 0)
         self.assertEqual(states(), ["PENDING_REVIEW", "PENDING_REVIEW"])
-        self.assertEqual(visual_operator.delete(file_url).status_code, 409)
+        # Unassigned visual_operator cannot delete workbook_operator's submitted file
+        self.assertEqual(visual_operator.delete(file_url).status_code, 403)
         self.assertEqual(workbook_operator.post(f"{group_url}/submit").status_code, 400)
         with self.db.connect() as conn:
             count = conn.execute(
@@ -620,6 +621,192 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             op1.post(f"/api/request-groups/{gid}/processes/{saw_id}/submit", json={}).status_code,
             409,
         )
+
+    def test_owner_file_comments_post_submit_file_edits_and_multi_operator_notes(self):
+        owner = self._client_as(2)
+        other_owner = self._client_as(3)
+        op1 = self._client_as(4)
+        op2 = self._client_as(5)
+        outsider = self._client_as(6)
+
+        created = owner.post("/api/request-groups", json={
+            "packageCode": "PKG-1",
+            "productCode": "PROD-1",
+            "build": "Qual",
+            "priority": "High",
+            "assignedOperatorUserIds": [4, 5],
+            "processes": [
+                {
+                    "processCode": "SAW",
+                    "processName": "Wafer Saw",
+                    "requiresExcel": True,
+                    "assignedOperatorUserIds": [4],
+                    "items": [],
+                },
+                {
+                    "processCode": "AOI",
+                    "processName": "AOI",
+                    "requiresExcel": False,
+                    "assignedOperatorUserIds": [5],
+                    "items": [],
+                },
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        gid = created.get_json()["groupId"]
+        saw_id, _ = created.get_json()["requestIds"]
+        note_url = f"/api/request-groups/{gid}/processes/{saw_id}/operator-note"
+
+        # 1. Multi-note Operator Notes: POST appends below, PUT with noteId edits exact note only
+        self.assertEqual(outsider.post(note_url, json={"note": "Blocked"}).status_code, 403)
+        self.assertEqual(owner.post(note_url, json={"note": "Owner blocked"}).status_code, 403)
+        self.assertEqual(op1.post(note_url, json={"note": " "}).status_code, 400)
+
+        n1_res = op1.post(note_url, json={"note": "First observation"})
+        self.assertEqual(n1_res.status_code, 201, n1_res.get_json())
+        note1 = n1_res.get_json()["operatorNotes"][0]
+
+        n2_res = op1.post(note_url, json={"note": "Second follow-up note"})
+        self.assertEqual(n2_res.status_code, 201, n2_res.get_json())
+        notes_list = n2_res.get_json()["operatorNotes"]
+        self.assertEqual([n["text"] for n in notes_list], ["First observation", "Second follow-up note"])
+        note2 = notes_list[1]
+
+        # Abuse: op2 cannot edit op1's noteId; missing noteId 404; stale updatedAt 409
+        self.assertEqual(
+            op2.put(note_url, json={"note": "Hijack", "noteId": note1["noteId"], "expectedUpdatedAt": note1["updatedAt"]}).status_code,
+            403,
+        )
+        self.assertEqual(
+            op1.put(note_url, json={"note": "Missing", "noteId": "NOTE-MISSING"}).status_code,
+            404,
+        )
+        self.assertEqual(
+            op1.put(note_url, json={"note": "Stale", "noteId": note1["noteId"], "expectedUpdatedAt": "stale"}).status_code,
+            409,
+        )
+
+        edit1_res = op1.put(note_url, json={
+            "note": "First observation (edited)",
+            "noteId": note1["noteId"],
+            "expectedUpdatedAt": note1["updatedAt"],
+        })
+        self.assertEqual(edit1_res.status_code, 200, edit1_res.get_json())
+        self.assertEqual(
+            [n["text"] for n in edit1_res.get_json()["operatorNotes"]],
+            ["First observation (edited)", "Second follow-up note"],
+        )
+        self.assertEqual(edit1_res.get_json()["operatorNotes"][1]["noteId"], note2["noteId"])
+
+        # 2. Upload file and verify comment cannot be added until submitted
+        up1 = op1.post(f"/api/requests/{saw_id}/upload", data={"file": (BytesIO(_xlsx_bytes()), "saw_v1.xlsx")})
+        self.assertEqual(up1.status_code, 201, up1.get_json())
+        sub1 = up1.get_json()["submissionId"]
+        self.assertEqual(owner.post(f"/api/submissions/{sub1}/comments", json={"comment": "Too early"}).status_code, 403)
+
+        # Submit process 1 -> PENDING_REVIEW
+        sub_proc = op1.post(
+            f"/api/request-groups/{gid}/processes/{saw_id}/submit",
+            json={"expectedSubmissionIds": [sub1]},
+        )
+        self.assertEqual(sub_proc.status_code, 200, sub_proc.get_json())
+
+        # 3. Owner comments on submitted file & notification sent strictly to assigned operator
+        self.assertEqual(other_owner.post(f"/api/submissions/{sub1}/comments", json={"comment": "Not mine"}).status_code, 403)
+        self.assertEqual(op1.post(f"/api/submissions/{sub1}/comments", json={"comment": "Operator blocked"}).status_code, 403)
+        self.assertEqual(owner.post(f"/api/submissions/{sub1}/comments", json={"comment": ""}).status_code, 400)
+
+        cmt_res = owner.post(f"/api/submissions/{sub1}/comments", json={"comment": "Please replace row 5 values"})
+        self.assertEqual(cmt_res.status_code, 201, cmt_res.get_json())
+        self.assertEqual(len(cmt_res.get_json()["comments"]), 1)
+        self.assertEqual(cmt_res.get_json()["comments"][0]["text"], "Please replace row 5 values")
+
+        with self.db.connect() as conn:
+            op1_notifs = conn.execute(
+                "SELECT request_id, message FROM notifications WHERE user_id=4 AND notification_type='SUBMISSION_COMMENT_ADDED'"
+            ).fetchall()
+            op2_notifs = conn.execute(
+                "SELECT 1 FROM notifications WHERE user_id=5 AND notification_type='SUBMISSION_COMMENT_ADDED'"
+            ).fetchall()
+        self.assertEqual(len(op1_notifs), 1)
+        self.assertEqual(op1_notifs[0]["request_id"], gid)
+        self.assertIn("saw_v1.xlsx", op1_notifs[0]["message"])
+        self.assertIn("Please replace row 5 values", op1_notifs[0]["message"])
+        self.assertEqual(op2_notifs, [])
+
+        group_detail = op1.get(f"/api/request-groups/{gid}").get_json()
+        self.assertEqual(
+            group_detail["processes"][0]["submissions"][0]["comments"][0]["text"],
+            "Please replace row 5 values",
+        )
+
+        # 4. Post-submit editing while PENDING_REVIEW: Add, Replace, Delete (unassigned operator blocked)
+        self.assertEqual(
+            op2.post(f"/api/requests/{saw_id}/upload", data={"file": (BytesIO(_xlsx_bytes()), "unauth.xlsx")}).status_code,
+            403,
+        )
+        self.assertEqual(
+            op2.post(
+                f"/api/requests/{saw_id}/upload",
+                data={"file": (BytesIO(_xlsx_bytes()), "unauth_rep.xlsx"), "replaceSubmissionId": sub1},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(op2.delete(f"/api/submissions/{sub1}").status_code, 403)
+
+        # Add 2nd file while PENDING_REVIEW
+        up2 = op1.post(f"/api/requests/{saw_id}/upload", data={"file": (BytesIO(_xlsx_bytes()), "saw_extra.xlsx")})
+        self.assertEqual(up2.status_code, 201, up2.get_json())
+        sub2 = up2.get_json()["submissionId"]
+        self.assertEqual(up2.get_json()["status"], "SUBMITTED")
+        self.assertTrue(up2.get_json()["canRemove"])
+        self.assertTrue(up2.get_json()["canReplace"])
+        self.assertEqual(len(up2.get_json()["activeSubmissions"]), 2)
+
+        # Cross-request / non-existent replaceSubmissionId fails 404
+        self.assertEqual(
+            op1.post(
+                f"/api/requests/{saw_id}/upload",
+                data={"file": (BytesIO(_xlsx_bytes()), "bad.xlsx"), "replaceSubmissionId": "SUB-MISSING"},
+            ).status_code,
+            404,
+        )
+
+        # Replace sub1 with saw_fixed.xlsx while PENDING_REVIEW
+        rep = op1.post(
+            f"/api/requests/{saw_id}/upload",
+            data={"file": (BytesIO(_xlsx_bytes()), "saw_fixed.xlsx"), "replaceSubmissionId": sub1},
+        )
+        self.assertEqual(rep.status_code, 201, rep.get_json())
+        sub3 = rep.get_json()["submissionId"]
+        self.assertEqual(rep.get_json()["replacedSubmissionId"], sub1)
+        self.assertEqual(rep.get_json()["status"], "SUBMITTED")
+        self.assertEqual(
+            {s["submission_id"] for s in rep.get_json()["activeSubmissions"]},
+            {sub2, sub3},
+        )
+        self.assertEqual(op1.get(f"/api/submissions/{sub1}/preview").status_code, 404)
+
+        # Delete sub2 while PENDING_REVIEW
+        del_post = op1.delete(f"/api/submissions/{sub2}")
+        self.assertEqual(del_post.status_code, 200, del_post.get_json())
+        self.assertEqual([s["submission_id"] for s in del_post.get_json()["activeSubmissions"]], [sub3])
+
+        # Owner approves -> closed request blocks any further add / replace / delete (409)
+        self.assertEqual(op2.post(f"/api/request-groups/{gid}/processes/{created.get_json()['requestIds'][1]}/submit", json={}).status_code, 200)
+        self.assertEqual(owner.post(f"/api/request-groups/{gid}/review", json={"decision": "APPROVED"}).status_code, 200)
+        self.assertEqual(
+            op1.post(f"/api/requests/{saw_id}/upload", data={"file": (BytesIO(_xlsx_bytes()), "late.xlsx")}).status_code,
+            409,
+        )
+        self.assertEqual(
+            op1.post(
+                f"/api/requests/{saw_id}/upload",
+                data={"file": (BytesIO(_xlsx_bytes()), "late_rep.xlsx"), "replaceSubmissionId": sub3},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(op1.delete(f"/api/submissions/{sub3}").status_code, 409)
 
 
 if __name__ == "__main__":

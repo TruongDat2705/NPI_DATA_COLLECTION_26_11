@@ -246,6 +246,62 @@ def _clean_submission_templates(raw):
     return cleaned
 
 
+def _clean_submission_comments(raw):
+    if not isinstance(raw, dict):
+        return {}
+    cleaned = {}
+    for sid, entries in list(raw.items())[:50]:
+        key = str(sid or "").strip()[:100]
+        if not key or not isinstance(entries, list):
+            continue
+        item_list = []
+        for entry in entries[-50:]:
+            if not isinstance(entry, dict):
+                continue
+            text = _clean_note_text(entry.get("text"))
+            if not text:
+                continue
+            item_list.append({
+                "commentId": str(entry.get("commentId") or "").strip()[:64],
+                "authorUserId": entry.get("authorUserId"),
+                "author": str(entry.get("author") or "").strip()[:120],
+                "text": text,
+                "createdAt": str(entry.get("createdAt") or "").strip()[:64],
+            })
+        if item_list:
+            cleaned[key] = item_list
+    return cleaned
+
+
+def normalize_operator_notes(raw_operator_notes):
+    """Normalize legacy dict or list operatorNotes into an ordered list with noteId."""
+    entries = []
+    if isinstance(raw_operator_notes, list):
+        iterable = ((str(idx), item) for idx, item in enumerate(raw_operator_notes[:100]))
+    elif isinstance(raw_operator_notes, dict):
+        iterable = list(raw_operator_notes.items())[:100]
+    else:
+        return []
+    for key, val in iterable:
+        if not isinstance(val, dict):
+            continue
+        text = _clean_note_text(val.get("text"))
+        if not text:
+            continue
+        updated_at = str(val.get("updatedAt") or "").strip()[:64]
+        created_at = str(val.get("createdAt") or updated_at).strip()[:64]
+        note_id = str(val.get("noteId") or "").strip()[:64] or f"legacy-{key}"
+        entries.append({
+            "noteId": note_id,
+            "authorUserId": val.get("authorUserId"),
+            "author": str(val.get("author") or "").strip()[:120],
+            "text": text,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+        })
+    return entries
+
+
 def save_request_metadata(
     request_id,
     laserscribe="",
@@ -254,6 +310,7 @@ def save_request_metadata(
     template_ids=None,
     active_submission_ids=None,
     submission_templates=None,
+    submission_comments=None,
     field_labels=None,
     process_note="",
     operator_note="",
@@ -273,6 +330,7 @@ def save_request_metadata(
         else None
     )
     clean_sub_templates = _clean_submission_templates(submission_templates)
+    clean_sub_comments = _clean_submission_comments(submission_comments)
     clean_labels = _clean_field_labels(field_labels)
     clean_proc_note = _clean_note_text(process_note)
     clean_op_note = _clean_note_text(operator_note)
@@ -286,6 +344,7 @@ def save_request_metadata(
             and not clean_template_ids
             and clean_active_subs is None
             and not clean_sub_templates
+            and not clean_sub_comments
             and not clean_labels
             and not clean_proc_note
             and not clean_op_note
@@ -302,11 +361,12 @@ def save_request_metadata(
             "templateIds": clean_template_ids,
             "activeSubmissionIds": clean_active_subs,
             "submissionTemplates": clean_sub_templates,
+            "submissionComments": clean_sub_comments,
             "fieldLabels": clean_labels,
             "processNote": clean_proc_note,
             "operatorNote": clean_op_note,
             "assignedOperatorUserIds": clean_op_ids,
-            "operatorNotes": operator_notes or {},
+            "operatorNotes": operator_notes if isinstance(operator_notes, (dict, list)) else {},
         }
         _write_json_atomic(target, payload)
         return target
@@ -325,6 +385,7 @@ def load_request_metadata(request_id, database_path=None):
             "templateIds": [],
             "activeSubmissionIds": None,
             "submissionTemplates": {},
+            "submissionComments": {},
             "fieldLabels": {},
             "processNote": "",
             "operatorNote": "",
@@ -344,10 +405,11 @@ def load_request_metadata(request_id, database_path=None):
             else None
         ),
         "submissionTemplates": _clean_submission_templates(data.get("submissionTemplates")),
+        "submissionComments": _clean_submission_comments(data.get("submissionComments")),
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
         "processNote": _clean_note_text(data.get("processNote")),
         "operatorNote": _clean_note_text(data.get("operatorNote")),
-        "operatorNotes": raw_operator_notes if isinstance(raw_operator_notes, dict) else {},
+        "operatorNotes": raw_operator_notes if isinstance(raw_operator_notes, (dict, list)) else {},
         "assignedOperatorUserIds": _clean_int_id_list(
             data.get("assignedOperatorUserIds"), max_len=50
         ),
@@ -366,6 +428,7 @@ def _resave_request_metadata(request_id, database_path=None, **overrides):
             template_ids=overrides.get("template_ids", existing["templateIds"]),
             active_submission_ids=overrides.get("active_submission_ids", existing["activeSubmissionIds"]),
             submission_templates=overrides.get("submission_templates", existing["submissionTemplates"]),
+            submission_comments=overrides.get("submission_comments", existing["submissionComments"]),
             field_labels=overrides.get("field_labels", existing["fieldLabels"]),
             process_note=overrides.get("process_note", existing["processNote"]),
             operator_note=overrides.get("operator_note", existing["operatorNote"]),
@@ -445,17 +508,112 @@ def update_request_operator_note(request_id, operator_note, database_path=None):
     )
 
 
-def save_process_operator_note(request_id, user_id, note, expected_updated_at, database_path):
+def add_submission_comment(
+    request_id,
+    submission_id,
+    author_user_id,
+    author_name,
+    text,
+    created_at,
+    database_path=None,
+):
+    """Atomically append an Owner comment for a submitted file."""
+    sid = str(submission_id or "").strip()[:100]
+    clean_text = _clean_note_text(text)
+    if not sid or not clean_text:
+        raise ValueError("Invalid submission comment.")
+    entry = {
+        "commentId": f"CMT-{uuid.uuid4().hex[:10].upper()}",
+        "authorUserId": author_user_id,
+        "author": str(author_name or "").strip()[:120],
+        "text": clean_text,
+        "createdAt": str(created_at or "").strip()[:64],
+    }
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        comments_map = dict(existing.get("submissionComments") or {})
+        thread = list(comments_map.get(sid) or [])
+        thread.append(entry)
+        comments_map[sid] = thread[-50:]
+        _resave_request_metadata(
+            request_id,
+            database_path=database_path,
+            submission_comments=comments_map,
+        )
+        return list(comments_map[sid])
+
+
+def add_process_operator_note(request_id, user_id, author_name, text, now, database_path=None):
+    """Atomically append a new Operator note below any existing notes on a process."""
+    clean_text = _clean_note_text(text)
+    if not clean_text:
+        raise ValueError("Operator note cannot be empty.")
+    new_entry = {
+        "noteId": f"NOTE-{uuid.uuid4().hex[:10].upper()}",
+        "authorUserId": user_id,
+        "author": str(author_name or "").strip()[:120],
+        "text": clean_text,
+        "createdAt": str(now or "").strip()[:64],
+        "updatedAt": str(now or "").strip()[:64],
+    }
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
     with _METADATA_LOCK:
         metadata = load_request_metadata(request_id, database_path=database_path)
-        notes = metadata["operatorNotes"]
-        key = str(user_id)
-        existing = notes.get(key, {})
-        if existing.get("text") == note["text"]:
+        notes = normalize_operator_notes(metadata.get("operatorNotes"))
+        notes.append(new_entry)
+        _resave_request_metadata(request_id, database_path=database_path, operator_notes=notes)
+        return notes
+
+
+def save_process_operator_note(
+    request_id,
+    user_id,
+    note,
+    expected_updated_at,
+    database_path,
+    note_id=None,
+):
+    with _METADATA_LOCK:
+        metadata = load_request_metadata(request_id, database_path=database_path)
+        notes = normalize_operator_notes(metadata.get("operatorNotes"))
+        clean_note_id = str(note_id or "").strip()
+        if clean_note_id:
+            target = next((item for item in notes if item.get("noteId") == clean_note_id), None)
+            if target is None:
+                return "NOT_FOUND"
+            if str(target.get("authorUserId")) != str(user_id):
+                return "FORBIDDEN"
+            if target.get("updatedAt") != expected_updated_at:
+                return None
+            if target.get("text") != note["text"]:
+                target["text"] = note["text"]
+                target["author"] = note["author"]
+                target["updatedAt"] = note["updatedAt"]
+                _resave_request_metadata(request_id, database_path=database_path, operator_notes=notes)
             return notes
-        if existing.get("updatedAt") != expected_updated_at:
-            return None
-        notes[key] = note
+
+        own_matches = [item for item in notes if str(item.get("authorUserId")) == str(user_id)]
+        target = own_matches[-1] if own_matches else None
+        if target is not None:
+            if target.get("text") == note["text"]:
+                return notes
+            if target.get("updatedAt") != expected_updated_at:
+                return None
+            target["text"] = note["text"]
+            target["author"] = note["author"]
+            target["updatedAt"] = note["updatedAt"]
+        else:
+            if expected_updated_at is not None:
+                return None
+            notes.append({
+                "noteId": f"NOTE-{uuid.uuid4().hex[:10].upper()}",
+                "authorUserId": user_id,
+                "author": note["author"],
+                "text": note["text"],
+                "createdAt": note["updatedAt"],
+                "updatedAt": note["updatedAt"],
+            })
         _resave_request_metadata(request_id, database_path=database_path, operator_notes=notes)
         return notes
 

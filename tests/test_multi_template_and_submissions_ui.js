@@ -123,6 +123,87 @@ function escapeHtml(value) {
   assert.match(bodyEl.innerHTML, /Summary/);
   assert.match(bodyEl.innerHTML, /F35: =MIN\(F4:F33\)/);
   assert.equal(saveBtn.disabled, false);
+
+  // 3. Submitted file comment thread + Owner comment form + Replace/Delete controls & XSS guard
+  const subCtx = {
+    document: {addEventListener() {}},
+    window: {},
+    previewReturnHtml: null,
+    currentSubmission: null,
+    selection: null,
+    loadCurrentUser() {},
+    formatSubmissionTimestamp: v => v || "",
+    E: escapeHtml,
+    J: value => escapeHtml(JSON.stringify(value ?? "")),
+  };
+  vm.createContext(subCtx);
+  vm.runInContext(fs.readFileSync("static/js/submissions.js", "utf8"), subCtx);
+
+  const ownerHtml = subCtx.submissionFileListMarkup(
+    [{
+      submission_id: "SUB-10",
+      original_name: "result.xlsx",
+      version: 1,
+      status: "SUBMITTED",
+      comments: [{
+        commentId: "CMT-1",
+        author: "Owner One",
+        text: "Fix <script>xss()</script> row 3",
+        createdAt: "2026-12-16T08:00:00Z",
+      }],
+    }],
+    "REQ-10",
+    "uploadResult",
+    true,
+    false,
+    {canReplace: false, canCommentSubmitted: true},
+  );
+  assert.doesNotMatch(ownerHtml, /<script>/);
+  assert.match(ownerHtml, /Fix &lt;script&gt;xss\(\)&lt;\/script&gt; row 3/);
+  assert.match(ownerHtml, /submitSubmissionComment/);
+  assert.doesNotMatch(ownerHtml, /triggerReplaceSubmission/);
+
+  const opEditHtml = subCtx.submissionFileListMarkup(
+    [{submission_id: "SUB-10", original_name: "result.xlsx", version: 1, status: "SUBMITTED", comments: []}],
+    "REQ-10",
+    "uploadResult",
+    true,
+    true,
+    {canReplace: true, canCommentSubmitted: false},
+  );
+  assert.match(opEditHtml, /triggerReplaceSubmission/);
+  assert.match(opEditHtml, /removePendingSubmission\(&quot;SUB-10&quot;, &quot;REQ-10&quot;, &quot;uploadResult&quot;, true, true\)/);
+  assert.doesNotMatch(opEditHtml, /submitSubmissionComment/);
+
+  // 4. Operator Notes render per-note Edit Note on own notes and Add Note below existing notes
+  const combCtx = {
+    role: "operator",
+    currentUser: {userId: 4},
+    formatSubmissionTimestamp: v => v || "",
+    E: escapeHtml,
+    J: value => escapeHtml(JSON.stringify(value ?? "")),
+  };
+  vm.createContext(combCtx);
+  vm.runInContext(fs.readFileSync("static/js/combined-requests.js", "utf8"), combCtx);
+
+  const notesHtml = combCtx.renderProcessOperatorNotes(
+    "GRP-1",
+    {
+      request_id: "REQ-1",
+      process_name: "Saw",
+      operator_notes: [
+        {noteId: "N1", authorUserId: 4, author: "Op One", text: "Note A <ok>", updatedAt: "2026-12-16T08:00:00Z"},
+        {noteId: "N2", authorUserId: 5, author: "Op Two", text: "Peer Note", updatedAt: "2026-12-16T08:01:00Z"},
+      ],
+    },
+    true,
+  );
+  assert.match(notesHtml, /Note A &lt;ok&gt;/);
+  assert.match(notesHtml, /data-mode="edit"[^>]*data-note-id="N1"/);
+  assert.doesNotMatch(notesHtml, /data-note-id="N2"/);
+  assert.match(notesHtml, /<summary>Add Note<\/summary>/);
+  assert.match(notesHtml, /data-mode="add"/);
+
   console.log("Multi-template and multi-file UI tests passed.");
 })().catch(error => {
   console.error(error);

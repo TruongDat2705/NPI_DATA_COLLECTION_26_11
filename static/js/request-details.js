@@ -343,15 +343,23 @@ async function openRequest(
       && latestSubmission
     );
     const canRemoveSingleSub = role === "operator"
-      && ["PENDING_REQUEST", "REJECTED"].includes(requestData.status);
+      && ["PENDING_REQUEST", "REJECTED", "PENDING_REVIEW"].includes(requestData.status);
+    const canCommentSingleSub = role === "owner" && requestData.can_edit_request !== false;
 
     const submissionActions = `
       ${excelRequired && (role === "operator" || role === "admin" || latestSubmission?.status === "SUBMITTED")
         ? `
           <div id="${submissionActionsId(requestData.request_id)}" class="actions">
             ${showStoredSubmissionActions
-              ? (typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || activeSubmissionsList[0]?.matched_template)
-                  ? submissionFileListMarkup(activeSubmissionsList, requestData.request_id, "uploadResult", false, canRemoveSingleSub)
+              ? (typeof submissionFileListMarkup === "function" && (activeSubmissionsList.length > 1 || canRemoveSingleSub || canCommentSingleSub || activeSubmissionsList.some(s => (s?.comments || []).length > 0) || activeSubmissionsList[0]?.matched_template)
+                  ? submissionFileListMarkup(
+                      activeSubmissionsList,
+                      requestData.request_id,
+                      "uploadResult",
+                      false,
+                      canRemoveSingleSub,
+                      {canReplace: canRemoveSingleSub, canCommentSubmitted: canCommentSingleSub},
+                    )
                   : submissionActionButtons(latestSubmission.submission_id))
               : ""}
           </div>

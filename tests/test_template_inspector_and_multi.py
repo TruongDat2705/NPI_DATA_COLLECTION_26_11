@@ -324,12 +324,19 @@ class TemplateInspectorAndMultiFlowTests(unittest.TestCase):
         self.assertEqual(submit_res.status_code, 200, submit_res.get_json())
         self.assertEqual(submit_res.get_json()["status"], "PENDING_REVIEW")
 
-        # Removing after submit is forbidden (409)
-        self.assertEqual(op1.delete(f"/api/submissions/{sub_ids[0]}").status_code, 409)
+        # Assigned operator can remove/replace submitted files while PENDING_REVIEW; unassigned op2 cannot
+        self.assertEqual(op2.delete(f"/api/submissions/{sub_ids[0]}").status_code, 403)
+        del_submitted = op1.delete(f"/api/submissions/{sub_ids[0]}")
+        self.assertEqual(del_submitted.status_code, 200)
+        self.assertEqual([s["submission_id"] for s in del_submitted.get_json()["activeSubmissions"]], [sub_ids[1]])
 
-        # Owner now sees both submitted files
+        # Owner now sees the remaining submitted file
         owner_after = owner.get(f"/api/request-groups/{group_id}").get_json()
-        self.assertEqual(len(owner_after["processes"][0]["submissions"]), 2)
+        self.assertEqual(len(owner_after["processes"][0]["submissions"]), 1)
+
+        # Removing after Owner approval is forbidden (409)
+        self.assertEqual(owner.post(f"/api/request-groups/{group_id}/review", json={"decision": "APPROVED"}).status_code, 200)
+        self.assertEqual(op1.delete(f"/api/submissions/{sub_ids[1]}").status_code, 409)
 
     def test_template_visibility_is_strictly_per_process_even_within_same_group(self):
         owner = self._client_as(2)

@@ -230,36 +230,40 @@ async function openCombinedRequestBuilder() {
           </table></div>
           <button type="button" onclick="addCombinedCustomItem(${processIndex})">Add custom Data</button>
           <div class="combined-process-meta-fields">
-            <label class="combined-process-due-field">
-              Due Date (optional)
-              <input type="date" class="combined-process-due-date" data-process-index="${processIndex}">
-            </label>
-            <label class="combined-process-priority-field">
-              Priority
-              <select class="combined-process-priority" data-process-index="${processIndex}">
-                <option value="High">High</option>
-                <option value="Medium" selected>Medium</option>
-                <option value="Low">Low</option>
-              </select>
-            </label>
+            <div class="combined-process-meta-left">
+              <div class="combined-process-due-priority">
+                <label class="combined-process-due-field">
+                  Due Date (optional)
+                  <input type="date" class="combined-process-due-date" data-process-index="${processIndex}">
+                </label>
+                <label class="combined-process-priority-field">
+                  Priority
+                  <select class="combined-process-priority" data-process-index="${processIndex}">
+                    <option value="High">High</option>
+                    <option value="Medium" selected>Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </label>
+              </div>
+              <fieldset class="operator-checkbox-field combined-process-operators-field">
+                <legend>Assigned Operators</legend>
+                <div class="operator-checkbox-list">
+                  ${activeOperators.map(operator => `
+                    <label>
+                      <input type="checkbox" class="combined-operator-check"
+                        data-process-operator="1" data-process-index="${processIndex}" value="${Number(operator.user_id)}">
+                      <span>${E(operator.display_name) || E(operator.username)}</span>
+                    </label>
+                  `).join("")}
+                </div>
+              </fieldset>
+            </div>
             <label class="combined-process-note-field">
               Process Note (optional)
-              <textarea class="combined-process-note" data-process-index="${processIndex}" rows="2" maxlength="1000"
+              <textarea class="combined-process-note" data-process-index="${processIndex}" rows="6" maxlength="1000"
                 placeholder="Optional note or instruction for this process"></textarea>
             </label>
           </div>
-          <fieldset class="operator-checkbox-field combined-process-operators-field">
-            <legend>Assigned Operators</legend>
-            <div class="operator-checkbox-list">
-              ${activeOperators.map(operator => `
-                <label>
-                  <input type="checkbox" class="combined-operator-check"
-                    data-process-operator="1" data-process-index="${processIndex}" value="${Number(operator.user_id)}">
-                  <span>${E(operator.display_name) || E(operator.username)}</span>
-                </label>
-              `).join("")}
-            </div>
-          </fieldset>
         </div>
       </section>
     `;
@@ -1434,9 +1438,19 @@ async function openRequestGroup(groupId, targetId = null) {
         const procOverdueDays = requestOverdueDays(process.due_date, process.status);
         const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
         const canOperatorAccessFiles = canOperatorActOnProcess || canContributeRequestFiles;
-        const canImport = canOperatorAccessFiles && process.requires_excel && openProcesses.includes(process);
+        const canEditPostSubmitFiles = (
+          process.requires_excel
+          && process.status === "PENDING_REVIEW"
+          && (canOperatorActOnProcess || role === "admin")
+        );
+        const canImport = (
+          canOperatorAccessFiles
+          && process.requires_excel
+          && openProcesses.includes(process)
+        ) || canEditPostSubmitFiles;
         const processUploadedIds = currentCombinedActiveSubmissionIds[process.request_id] || [];
         const canSubmitProcess = isCombinedRequest && canContributeRequestFiles && openProcesses.includes(process);
+        const canCommentSubmitted = role === "owner" && canEditRequest;
         const submissionActions = (
             process.requires_excel
             || (Array.isArray(process.submissions) && process.submissions.length > 0)
@@ -1450,7 +1464,8 @@ async function openRequestGroup(groupId, targetId = null) {
                     process.request_id,
                     `uploadResult-group-${String(process.request_id).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`,
                     isCombinedRequest,
-                    canImport
+                    canImport,
+                    {canReplace: canImport, canCommentSubmitted},
                   )
                 : process.submission_id ? submissionActionButtons(process.submission_id) : ""}
             </div>`
@@ -1699,37 +1714,53 @@ function toggleProcessSpecEditor(panelId, forceOpen = null) {
   else panel.classList.toggle("hide", !forceOpen);
 }
 
-function processOperatorNoteEntries(notes) {
-  return notes.map(note => `
+function processOperatorNoteEntries(groupId, requestId, notes, canEdit = false) {
+  const currentId = typeof currentUser !== "undefined" ? currentUser?.userId : null;
+  return (Array.isArray(notes) ? notes : []).map(note => {
+    const canEditEntry = canEdit && currentId != null && String(note.authorUserId) === String(currentId);
+    const ts = typeof formatSubmissionTimestamp === "function"
+      ? formatSubmissionTimestamp(note.updatedAt)
+      : String(note.updatedAt || "");
+    return `
     <div class="process-operator-note-box">
       <div class="process-operator-note-meta">
         <b>${E(note.author)}</b>
-        <time class="muted" datetime="${E(note.updatedAt)}">${E(formatSubmissionTimestamp(note.updatedAt))}</time>
+        <time class="muted" datetime="${E(note.updatedAt)}">${E(ts)}</time>
       </div>
       <div class="request-note-content">${E(note.text)}</div>
-    </div>`
-  ).join("");
+      ${canEditEntry ? `
+        <details class="process-operator-note-editor">
+          <summary>Edit Note</summary>
+          <form class="request-note-form" data-mode="edit" data-group-id="${E(groupId)}" data-request-id="${E(requestId)}"
+            data-note-id="${E(note.noteId || "")}" data-updated-at="${E(note.updatedAt || "")}"
+            onsubmit="event.preventDefault(); saveProcessOperatorNote(this)">
+            <textarea name="note" aria-label="Edit Operator note" maxlength="1000" rows="2"
+              placeholder="Edit note" required>${E(note.text || "")}</textarea>
+            <button type="submit" class="primary">Save Note</button>
+          </form>
+        </details>
+      ` : ""}
+    </div>`;
+  }).join("");
 }
 
 function renderProcessOperatorNotes(groupId, process, canEdit) {
   const notes = process.operator_notes || [];
   canEdit = role === "operator" && canEdit;
   if (!notes.length && !canEdit) return "";
-  const ownNote = canEdit ? notes.find(note => String(note.authorUserId) === String(currentUser.userId)) : null;
   return `
     <section class="process-operator-notes" aria-label="Operator notes for ${E(process.process_name)}">
       <h4>Operator Notes</h4>
-      <div class="process-operator-note-list">${processOperatorNoteEntries(notes)}</div>
+      <div class="process-operator-note-list">${processOperatorNoteEntries(groupId, process.request_id, notes, canEdit)}</div>
       ${canEdit ? `
-        <details class="process-operator-note-editor">
-          <summary>${ownNote ? "Edit Note" : "Add Note"}</summary>
-          <form class="request-note-form" data-group-id="${E(groupId)}" data-request-id="${E(process.request_id)}"
-            data-updated-at="${E(ownNote?.updatedAt || "")}"
+        <details class="process-operator-note-editor process-operator-note-add">
+          <summary>Add Note</summary>
+          <form class="request-note-form" data-mode="add" data-group-id="${E(groupId)}" data-request-id="${E(process.request_id)}"
             onsubmit="event.preventDefault(); saveProcessOperatorNote(this)">
             <textarea id="operatorProcessNote-${E(process.request_id)}" name="note"
               aria-label="Operator note for ${E(process.process_name)}" maxlength="1000" rows="2"
-              placeholder="Write a note" required>${E(ownNote?.text || "")}</textarea>
-            <button type="submit" class="primary">Save Note</button>
+              placeholder="Write a new note" required></textarea>
+            <button type="submit" class="primary">Add Note</button>
           </form>
         </details>
         <div class="process-operator-note-message muted" role="status"></div>
@@ -1739,42 +1770,58 @@ function renderProcessOperatorNotes(groupId, process, canEdit) {
 }
 
 async function saveProcessOperatorNote(form) {
-  const editor = form.parentElement;
-  const section = editor.parentElement;
-  const message = section.querySelector('[role="status"]');
+  const editor = form.closest("details");
+  const section = form.closest(".process-operator-notes");
+  const message = section?.querySelector('[role="status"]');
   const button = form.querySelector('button[type="submit"]');
   const input = form.elements.note;
   const note = input.value.trim();
   if (button.disabled) return;
   if (!note) {
-    message.textContent = "Enter a note before saving.";
+    if (message) message.textContent = "Enter a note before saving.";
     input.focus();
     return;
   }
-  const {groupId, requestId, updatedAt} = form.dataset;
+  const mode = form.dataset.mode === "add" ? "add" : "edit";
+  const {groupId, requestId, noteId, updatedAt} = form.dataset;
   button.disabled = true;
   input.readOnly = true;
-  message.textContent = "";
+  if (message) message.textContent = "";
   try {
     const result = await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/operator-note`,
-      {
-        method: "PUT",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({note, expectedUpdatedAt: updatedAt || null}),
-      }
+      mode === "add"
+        ? {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({note}),
+          }
+        : {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              note,
+              noteId: noteId || null,
+              expectedUpdatedAt: updatedAt || null,
+            }),
+          },
     );
-    const saved = result.operatorNotes.find(entry => String(entry.authorUserId) === String(currentUser.userId));
-    form.dataset.updatedAt = saved.updatedAt;
-    input.value = saved.text;
-    section.querySelector(".process-operator-note-list").innerHTML = processOperatorNoteEntries(result.operatorNotes);
-    editor.open = false;
-    const summary = editor.querySelector("summary");
-    summary.textContent = "Edit Note";
-    summary.focus();
-    message.textContent = "Note saved.";
+    const listEl = section?.querySelector(".process-operator-note-list");
+    if (listEl) {
+      listEl.innerHTML = processOperatorNoteEntries(groupId, requestId, result.operatorNotes, true);
+    }
+    if (mode === "add") {
+      input.value = "";
+    }
+    if (editor) editor.open = false;
+    const summary = editor?.querySelector("summary");
+    if (summary) {
+      summary.textContent = mode === "add" ? "Add Note" : "Edit Note";
+      summary.focus();
+    }
+    if (message) message.textContent = mode === "add" ? "Note added." : "Note saved.";
   } catch (error) {
-    message.textContent = error.message;
+    if (message) message.textContent = error.message;
   } finally {
     input.readOnly = false;
     button.disabled = false;

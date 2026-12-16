@@ -42,6 +42,7 @@ from src.process_template_engine import (
     is_image_sheet,
 )
 from src.request_metadata_store import (
+    add_submission_comment,
     load_request_metadata,
     update_group_operator_note,
     update_request_active_submissions,
@@ -93,9 +94,11 @@ def _active_submissions_for_request(connection, request_id, role="OPERATOR"):
     if role == "OWNER":
         all_rows = [row for row in all_rows if row["status"] == "SUBMITTED"]
     matches = meta.get("submissionTemplates") or {}
+    comments_map = meta.get("submissionComments") or {}
     for row in all_rows:
         match_info = matches.get(row["submission_id"])
         row["matched_template"] = dict(match_info) if isinstance(match_info, dict) else None
+        row["comments"] = list(comments_map.get(row["submission_id"]) or [])
     return all_rows
 
 
@@ -612,11 +615,17 @@ def upload_submission(request_id):
                 "message": "Only Operators assigned to this Request can upload files.",
             }), 403
 
-    if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+    is_post_submit = request_row["status"] == "PENDING_REVIEW"
+    if request_row["status"] not in ("PENDING_REQUEST", "REJECTED", "PENDING_REVIEW"):
         return jsonify({
             "status": "UPLOAD_NOT_ALLOWED",
-            "message": "A file can only be uploaded before the request is submitted for review.",
+            "message": "Files can no longer be uploaded after approval or cancellation.",
         }), 409
+    if is_post_submit and not can_replace:
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "Only Operators assigned to this process can edit submitted files.",
+        }), 403
 
     uploaded_files = [
         f for f in (request.files.getlist("files") or request.files.getlist("file"))
@@ -681,19 +690,47 @@ def upload_submission(request_id):
             "status": "FORBIDDEN",
             "message": "Only an Operator assigned to this process can replace an existing file.",
         }), 403
+    if replace_submission_id and len(prepared_uploads) != 1:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Replacing a file requires exactly one uploaded replacement file.",
+        }), 400
     uploader_name = current_user.display_name or current_user.username
     uploaded_results = []
+    initial_sub_status = "SUBMITTED" if is_post_submit else "UPLOADED"
+    now = utc_now_text()
     try:
-        for original_file_name, file_bytes in prepared_uploads:
-            uploaded_results.append(
-                submission_engine.upload(
-                    request_id,
-                    original_file_name,
-                    file_bytes,
-                    uploader_name,
-                )
+        if replace_submission_id:
+            original_file_name, file_bytes = prepared_uploads[0]
+            replaced_res = submission_engine.replace_submission(
+                request_id,
+                replace_submission_id,
+                original_file_name,
+                file_bytes,
+                uploader_name,
+                initial_status=initial_sub_status,
+                submitted_at=(now if is_post_submit else None),
             )
-            uploaded_results[-1]["uploadedBy"] = uploader_name
+            replaced_res["uploadedBy"] = uploader_name
+            uploaded_results.append(replaced_res)
+        else:
+            for original_file_name, file_bytes in prepared_uploads:
+                uploaded_results.append(
+                    submission_engine.upload(
+                        request_id,
+                        original_file_name,
+                        file_bytes,
+                        uploader_name,
+                        initial_status=initial_sub_status,
+                        submitted_at=(now if is_post_submit else None),
+                    )
+                )
+                uploaded_results[-1]["uploadedBy"] = uploader_name
+    except LookupError as error:
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": str(error),
+        }), 404
     except ValueError as error:
         return jsonify({
             "status": "UPLOAD_NOT_ALLOWED",
@@ -703,7 +740,6 @@ def upload_submission(request_id):
     result = dict(uploaded_results[-1])
     result.setdefault("fileName", prepared_uploads[-1][0])
     db_path = _db_path_or_none()
-    now = utc_now_text()
     active_submissions = []
     with database.connect() as connection:
         request_row = connection.execute(
@@ -719,7 +755,7 @@ def upload_submission(request_id):
                         """
                         SELECT submission_id, status
                         FROM submissions
-                        WHERE request_id = ? AND status = 'UPLOADED'
+                        WHERE request_id = ? AND status IN ('UPLOADED', 'SUBMITTED')
                         ORDER BY version DESC
                         """,
                         (request_id,),
@@ -739,7 +775,7 @@ def upload_submission(request_id):
                 uploaded_in_db = {
                     row["submission_id"]
                     for row in connection.execute(
-                        "SELECT submission_id FROM submissions WHERE request_id = ? AND status = 'UPLOADED'",
+                        "SELECT submission_id FROM submissions WHERE request_id = ? AND status IN ('UPLOADED', 'SUBMITTED')",
                         (request_id,),
                     ).fetchall()
                 }
@@ -796,19 +832,40 @@ def upload_submission(request_id):
         record_audit(
             connection,
             current_user.user_id,
-            "SUBMISSION_UPLOADED",
+            "SUBMISSION_REPLACED" if replace_submission_id else "SUBMISSION_UPLOADED",
             "REQUEST",
             request_id,
             {
                 "submissionId": result["submissionId"],
                 "submissionIds": [item["submissionId"] for item in uploaded_results],
+                "replacedSubmissionId": replace_submission_id or None,
                 "fileName": result.get("fileName") or prepared_uploads[-1][0],
             },
             now,
         )
         request_dict = dict(request_row) if request_row is not None else {}
         group_id = request_dict.get("request_group_id")
-        if group_id:
+        names_summary = ", ".join(
+            item.get("fileName") or item["submissionId"]
+            for item in uploaded_results[:3]
+        )
+        if is_post_submit:
+            action_text = "replaced a submitted file with" if replace_submission_id else "added submitted file(s)"
+            notify_request_participants(
+                connection,
+                {**request_dict, "request_id": group_id or request_id},
+                "SUBMISSION_UPLOADED",
+                "Submitted file updated",
+                (
+                    f"{uploader_name} {action_text} {names_summary} "
+                    f"for {request_dict.get('process_name') or request_id}."
+                ),
+                exclude_user_id=current_user.user_id,
+                include_owner=True,
+                include_operator=bool(group_id),
+                created_at=now,
+            )
+        elif group_id:
             co_operator = connection.execute(
                 """
                 SELECT 1
@@ -819,10 +876,6 @@ def upload_submission(request_id):
                 (group_id, current_user.user_id),
             ).fetchone()
             if co_operator is not None:
-                names_summary = ", ".join(
-                    item.get("fileName") or item["submissionId"]
-                    for item in uploaded_results[:3]
-                )
                 notify_request_participants(
                     connection,
                     {**request_dict, "request_id": group_id},
@@ -841,23 +894,34 @@ def upload_submission(request_id):
 
     result["uploaded"] = uploaded_results
     result["activeSubmissions"] = active_submissions
-    result["canRemove"] = authorized
+    result["canRemove"] = can_replace if is_post_submit else authorized
+    result["canReplace"] = can_replace
     return jsonify(result), 201
 
 
 @submission_blueprint.delete("/api/submissions/<string:submission_id>")
 @require_role("OPERATOR", "ADMIN")
 def delete_uploaded_submission(submission_id):
-    """Remove a pending uploaded submission before the request is submitted."""
+    """Remove an uploaded or pending-review submitted file before approval."""
     submission = submission_engine.get(submission_id)
     if submission is None:
         return jsonify({
             "status": "NOT_FOUND",
             "message": "Submission was not found.",
         }), 404
-    _, access_error = get_authorized_submission_request(submission)
+    request_row, access_error = get_authorized_submission_request(submission)
     if access_error:
         return access_error
+    if (
+        request_row["status"] == "PENDING_REVIEW"
+        and current_user.approved_role == "OPERATOR"
+    ):
+        with database.connect() as connection:
+            if not operator_assigned_to_request(connection, dict(request_row), current_user.user_id):
+                return jsonify({
+                    "status": "FORBIDDEN",
+                    "message": "Only Operators assigned to this process can delete submitted files.",
+                }), 403
     try:
         removed = submission_engine.remove_uploaded_submission(
             submission_id,
@@ -912,6 +976,109 @@ def delete_uploaded_submission(submission_id):
         "removedSubmissionId": submission_id,
         "activeSubmissions": active_submissions,
     }), 200
+
+
+@submission_blueprint.post("/api/submissions/<string:submission_id>/comments")
+@require_role("OWNER")
+def add_submitted_file_comment(submission_id):
+    """Allow the Request Owner to comment on a submitted file and notify assigned Operators."""
+    submission = submission_engine.get(submission_id)
+    if submission is None or submission.get("status") == "REMOVED":
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "Submission was not found.",
+        }), 404
+    request_row, access_error = get_authorized_submission_request(submission)
+    if access_error:
+        return access_error
+    if str(request_row["created_by_user_id"]) != str(current_user.user_id):
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "Only the Request Owner can comment on submitted files.",
+        }), 403
+    if submission.get("status") != "SUBMITTED":
+        return jsonify({
+            "status": "INVALID_STATE",
+            "message": "Comments can only be added to submitted files.",
+        }), 409
+
+    payload = request.get_json(silent=True)
+    raw_comment = payload.get("comment") if isinstance(payload, dict) else None
+    if not isinstance(raw_comment, str) or not 1 <= len(raw_comment.strip()) <= 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Enter a comment of 1 to 1000 characters.",
+        }), 400
+    clean_comment = raw_comment.strip()
+    now = utc_now_text()
+    owner_name = current_user.display_name or current_user.username
+    request_id = submission["request_id"]
+    db_path = _db_path_or_none()
+    comments = add_submission_comment(
+        request_id,
+        submission_id,
+        current_user.user_id,
+        owner_name,
+        clean_comment,
+        now,
+        database_path=db_path,
+    )
+    meta = load_request_metadata(request_id, database_path=db_path) if db_path is not None else {}
+    proc_op_ids = meta.get("assignedOperatorUserIds") or []
+
+    request_dict = dict(request_row)
+    group_id = request_dict.get("request_group_id")
+    file_name = submission.get("original_name") or submission_id
+    process_label = request_dict.get("process_name") or request_id
+    preview_text = clean_comment[:160] + ("..." if len(clean_comment) > 160 else "")
+
+    with database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO history (request_id, old_status, new_status, changed_by, changed_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                request_id,
+                request_dict["status"],
+                request_dict["status"],
+                owner_name,
+                now,
+                f"Comment on {file_name}: {clean_comment}",
+            ),
+        )
+        record_audit(
+            connection,
+            current_user.user_id,
+            "SUBMISSION_COMMENT_ADDED",
+            "REQUEST",
+            request_id,
+            {
+                "submissionId": submission_id,
+                "fileName": file_name,
+                "comment": clean_comment,
+            },
+            now,
+        )
+        notify_request_participants(
+            connection,
+            {**request_dict, "request_id": group_id or request_id},
+            "SUBMISSION_COMMENT_ADDED",
+            "Owner commented on submitted file",
+            f"{owner_name} commented on {file_name} ({process_label}): {preview_text}",
+            exclude_user_id=current_user.user_id,
+            include_owner=False,
+            include_operator=not bool(proc_op_ids),
+            extra_user_ids=proc_op_ids,
+            created_at=now,
+        )
+        connection.commit()
+
+    return jsonify({
+        "status": "CREATED",
+        "submissionId": submission_id,
+        "comments": comments,
+    }), 201
 @submission_blueprint.post(
     "/api/submissions/"
     "<string:submission_id>/submit"

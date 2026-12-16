@@ -1,25 +1,95 @@
+function _applyUploadResult(result, requestId, resultId, isCombined, fileCount = 1) {
+  currentSubmission = result.submissionId;
+  if (isCombined && currentCombinedGroupId) {
+    currentCombinedSubmissionIds[requestId] = result.submissionId;
+    updateCombinedSubmitButton();
+    const uploadedCounter = document.getElementById("combinedUploadProgressCount");
+    if (uploadedCounter && currentCombinedRequestIds.length) {
+      const uploadedCount = Object.keys(currentCombinedSubmissionIds).length;
+      uploadedCounter.textContent = String(uploadedCount);
+    }
+  }
+  if (!isCombined) {
+    const submitButton = document.getElementById(`${resultId}-submit-button`);
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.dataset.submissionId = result.submissionId;
+    }
+  }
+
+  const resultContainer = document.getElementById(resultId);
+  const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
+  const uploadedName = result.fileName || "";
+  const activeList = Array.isArray(result.activeSubmissions) && result.activeSubmissions.length
+    ? result.activeSubmissions
+    : (Array.isArray(result.uploaded) && result.uploaded.length
+        ? result.uploaded.map(item => ({
+            submission_id: item.submissionId,
+            original_name: item.fileName,
+            uploaded_by: item.uploadedBy,
+            version: item.version,
+            status: item.status || result.status || "UPLOADED",
+            matched_template: item.matchedTemplate || null,
+            comments: [],
+          }))
+        : [{
+            submission_id: result.submissionId,
+            original_name: uploadedName,
+            uploaded_by: result.uploadedBy,
+            version: result.version,
+            status: result.status || "UPLOADED",
+            matched_template: result.matchedTemplate || null,
+            comments: [],
+          }]);
+  const uploadedIds = activeList
+    .filter(item => String(item.status || "UPLOADED") === "UPLOADED")
+    .map(item => item.submission_id || item.submissionId)
+    .filter(Boolean);
+  if (isCombined && currentCombinedGroupId && typeof updateProcessSubmitButton === "function") {
+    updateProcessSubmitButton(requestId, uploadedIds);
+  }
+  const canEditFiles = result.canRemove !== false;
+  const listMarkup = submissionFileListMarkup(
+    activeList,
+    requestId,
+    resultId,
+    isCombined,
+    canEditFiles,
+    {canReplace: result.canReplace ?? canEditFiles, canCommentSubmitted: false},
+  );
+  if (actions) {
+    actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId);
+    if (resultContainer) {
+      const statusText = result.replacedSubmissionId
+        ? `Replaced file with ${uploadedName || result.submissionId}.`
+        : `${fileCount} file(s) uploaded. Total active: ${activeList.length}.`;
+      resultContainer.innerHTML = `<span class="tag upload-status-tag">${E(statusText)}</span>`;
+    }
+  } else if (resultContainer) {
+    resultContainer.innerHTML = `
+      <div id="${submissionActionsId(requestId)}" class="actions">
+        ${listMarkup || submissionActionButtons(result.submissionId)}
+      </div>
+      <span class="tag upload-status-tag">${fileCount} file(s) uploaded.</span>
+    `;
+  }
+}
+
 async function uploadExcel(
   requestId,
   fileId = "excelFile",
   resultId = "uploadResult",
   isCombined = false
 ) {
-  const fileInput =
-    document.getElementById(
-      fileId
-    );
-
+  const fileInput = document.getElementById(fileId);
   const files = [...(fileInput?.files || [])];
-
   if (!files.length) {
     alert("Choose a file to upload.");
     return;
   }
 
   try {
-    const formData =
-      new FormData();
-
+    const formData = new FormData();
     if (files.length === 1) {
       formData.append("file", files[0]);
     } else {
@@ -28,86 +98,45 @@ async function uploadExcel(
 
     const result = await fetchJson(
       `/api/requests/${encodeURIComponent(requestId)}/upload`,
-      {
-        method: "POST",
-        body: formData,
-      }
+      {method: "POST", body: formData},
     );
-
-    currentSubmission =
-      result.submissionId;
-    if (isCombined && currentCombinedGroupId) {
-      currentCombinedSubmissionIds[requestId] = result.submissionId;
-      updateCombinedSubmitButton();
-      const uploadedCounter = document.getElementById("combinedUploadProgressCount");
-      if (uploadedCounter && currentCombinedRequestIds.length) {
-        const uploadedCount = Object.keys(currentCombinedSubmissionIds).length;
-        uploadedCounter.textContent = String(uploadedCount);
-      }
+    if (!result.fileName) {
+      result.fileName = files[files.length - 1]?.name || "";
     }
-    if (!isCombined) {
-      const submitButton = document.getElementById(
-        `${resultId}-submit-button`
-      );
-      if (submitButton) {
-        submitButton.disabled = false;
-        submitButton.dataset.submissionId = result.submissionId;
-      }
-    }
-
-    const resultContainer = document.getElementById(resultId);
-    const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
-    const uploadedName = result.fileName || files[files.length - 1]?.name || "";
-    const activeList = Array.isArray(result.activeSubmissions) && result.activeSubmissions.length
-      ? result.activeSubmissions
-      : (Array.isArray(result.uploaded) && result.uploaded.length
-          ? result.uploaded.map(item => ({
-              submission_id: item.submissionId,
-              original_name: item.fileName,
-              uploaded_by: item.uploadedBy,
-              version: item.version,
-              status: "UPLOADED",
-              matched_template: item.matchedTemplate || null,
-            }))
-          : [{
-              submission_id: result.submissionId,
-              original_name: uploadedName,
-              uploaded_by: result.uploadedBy,
-              version: result.version,
-              status: "UPLOADED",
-              matched_template: result.matchedTemplate || null,
-            }]);
-    const uploadedIds = activeList
-      .filter(item => String(item.status || "UPLOADED") === "UPLOADED")
-      .map(item => item.submission_id || item.submissionId)
-      .filter(Boolean);
-    if (isCombined && currentCombinedGroupId && typeof updateProcessSubmitButton === "function") {
-      updateProcessSubmitButton(requestId, uploadedIds);
-    }
-    const listMarkup = submissionFileListMarkup(
-      activeList,
-      requestId,
-      resultId,
-      isCombined,
-      result.canRemove !== false,
-    );
-    if (actions) {
-      actions.innerHTML = listMarkup || submissionActionButtons(result.submissionId);
-      if (resultContainer) {
-        resultContainer.innerHTML = `<span class="tag upload-status-tag">${files.length} file(s) uploaded. Total active: ${activeList.length}.</span>`;
-      }
-    } else if (resultContainer) {
-      resultContainer.innerHTML = `
-        <div id="${submissionActionsId(requestId)}" class="actions">
-          ${listMarkup || submissionActionButtons(result.submissionId)}
-        </div>
-        <span class="tag upload-status-tag">${files.length} file(s) uploaded.</span>
-      `;
-    }
+    _applyUploadResult(result, requestId, resultId, isCombined, files.length);
     if (fileInput) fileInput.value = "";
   } catch (error) {
     alert(error.message);
   }
+}
+
+function triggerReplaceSubmission(
+  submissionId,
+  requestId,
+  resultId = "uploadResult",
+  isCombined = false,
+) {
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.accept = ".xlsx,.xlsm,.xls,.csv,.txt,.pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.doc,.docx,.ppt,.pptx";
+  picker.onchange = async () => {
+    const replacement = picker.files?.[0];
+    if (!replacement) return;
+    try {
+      const formData = new FormData();
+      formData.append("file", replacement);
+      formData.append("replaceSubmissionId", submissionId);
+      const result = await fetchJson(
+        `/api/requests/${encodeURIComponent(requestId)}/upload`,
+        {method: "POST", body: formData},
+      );
+      if (!result.fileName) result.fileName = replacement.name;
+      _applyUploadResult(result, requestId, resultId, isCombined, 1);
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+  picker.click();
 }
 
 function isExcelFileName(fileName = "") {
@@ -174,16 +203,46 @@ function submissionTemplateBadge(matchedTemplate, fileName = "") {
   return '<span class="tag template-match-tag template-match-unmatched">Template: Unmatched</span>';
 }
 
+function submissionCommentItemsMarkup(comments) {
+  const entries = Array.isArray(comments) ? comments : [];
+  return entries.map(comment => {
+    const timeText = typeof formatSubmissionTimestamp === "function"
+      ? formatSubmissionTimestamp(comment.createdAt)
+      : String(comment.createdAt || "");
+    return `
+      <div class="submission-comment-item">
+        <div class="submission-comment-meta">
+          <b>${E(comment.author || "Owner")}</b>
+          ${timeText ? `<time class="muted" datetime="${E(comment.createdAt || "")}">${E(timeText)}</time>` : ""}
+        </div>
+        <div class="request-note-content">${E(comment.text || "")}</div>
+      </div>
+    `;
+  }).join("");
+}
+
 function submissionFileListMarkup(
   submissions,
   requestId,
   resultId = "uploadResult",
   isCombined = false,
   canRemove = false,
+  options = {},
 ) {
   const items = Array.isArray(submissions) ? submissions : [];
   if (!items.length) return "";
-  if (items.length === 1 && !canRemove && !items[0]?.matched_template && !items[0]?.uploaded_by) {
+  const canCommentSubmitted = Boolean(options?.canCommentSubmitted);
+  const allowReplace = options?.canReplace ?? canRemove;
+  const hasComments = items.some(item => Array.isArray(item?.comments) && item.comments.length > 0);
+  if (
+    items.length === 1
+    && !canRemove
+    && !allowReplace
+    && !canCommentSubmitted
+    && !hasComments
+    && !items[0]?.matched_template
+    && !items[0]?.uploaded_by
+  ) {
     return submissionActionButtons(items[0].submission_id || items[0].submissionId);
   }
   return `
@@ -191,7 +250,12 @@ function submissionFileListMarkup(
       ${items.map(item => {
         const sid = item.submission_id || item.submissionId || "";
         const fname = item.original_name || item.fileName || sid;
-        const canDrop = canRemove && String(item.status || "UPLOADED") === "UPLOADED";
+        const statusCode = String(item.status || "UPLOADED").toUpperCase();
+        const editableState = ["UPLOADED", "SUBMITTED"].includes(statusCode);
+        const canDrop = canRemove && editableState;
+        const canSwap = Boolean(allowReplace) && editableState;
+        const canComment = canCommentSubmitted && statusCode === "SUBMITTED";
+        const comments = Array.isArray(item.comments) ? item.comments : [];
         const matchBadge = submissionTemplateBadge(item.matched_template, fname);
         return `
           <div class="submission-file-item" data-submission-id="${E(sid)}">
@@ -203,13 +267,37 @@ function submissionFileListMarkup(
             </div>
             <div class="submission-file-actions">
               ${submissionActionButtons(sid)}
+              ${canSwap ? `
+                <button type="button"
+                  onclick="triggerReplaceSubmission(${J(sid)}, ${J(requestId)}, ${J(resultId)}, ${isCombined ? "true" : "false"})">
+                  Replace
+                </button>
+              ` : ""}
               ${canDrop ? `
                 <button type="button" class="danger"
-                  onclick="removePendingSubmission(${J(sid)}, ${J(requestId)}, ${J(resultId)}, ${isCombined ? "true" : "false"})">
+                  onclick="removePendingSubmission(${J(sid)}, ${J(requestId)}, ${J(resultId)}, ${isCombined ? "true" : "false"}, ${statusCode === "SUBMITTED" ? "true" : "false"})">
                   Delete
                 </button>
               ` : ""}
             </div>
+            ${comments.length || canComment ? `
+              <div class="submission-comments-wrap">
+                <div class="submission-comments" data-comments-for="${E(sid)}">
+                  ${submissionCommentItemsMarkup(comments)}
+                </div>
+                ${canComment ? `
+                  <details class="submission-comment-editor">
+                    <summary>Comment</summary>
+                    <form class="request-note-form" onsubmit="event.preventDefault(); submitSubmissionComment(this, ${J(sid)})">
+                      <textarea name="comment" aria-label="Comment for ${E(fname)}" maxlength="1000" rows="2"
+                        placeholder="Write a comment for this submitted file" required></textarea>
+                      <button type="submit" class="primary">Send Comment</button>
+                      <span class="muted" role="status"></span>
+                    </form>
+                  </details>
+                ` : ""}
+              </div>
+            ` : ""}
           </div>
         `;
       }).join("")}
@@ -217,12 +305,56 @@ function submissionFileListMarkup(
   `;
 }
 
+async function submitSubmissionComment(form, submissionId) {
+  const editor = form.closest("details");
+  const wrap = form.closest(".submission-comments-wrap");
+  const statusEl = form.querySelector('[role="status"]');
+  const button = form.querySelector('button[type="submit"]');
+  const input = form.elements.comment;
+  const comment = input.value.trim();
+  if (button.disabled) return;
+  if (!comment) {
+    if (statusEl) statusEl.textContent = "Enter a comment before sending.";
+    input.focus();
+    return;
+  }
+  button.disabled = true;
+  input.readOnly = true;
+  if (statusEl) statusEl.textContent = "";
+  try {
+    const result = await fetchJson(
+      `/api/submissions/${encodeURIComponent(submissionId)}/comments`,
+      {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({comment}),
+      },
+    );
+    const listEl = wrap?.querySelector(".submission-comments");
+    if (listEl && Array.isArray(result.comments)) {
+      listEl.innerHTML = submissionCommentItemsMarkup(result.comments);
+    }
+    input.value = "";
+    if (editor) editor.open = false;
+    if (statusEl) statusEl.textContent = "Comment sent.";
+  } catch (error) {
+    if (statusEl) statusEl.textContent = error.message;
+  } finally {
+    input.readOnly = false;
+    button.disabled = false;
+  }
+}
+
 async function removePendingSubmission(
   submissionId,
   requestId,
   resultId = "uploadResult",
   isCombined = false,
+  isSubmitted = false,
 ) {
+  if (isSubmitted && typeof window !== "undefined" && typeof window.confirm === "function") {
+    if (!window.confirm("Delete this submitted file?")) return;
+  }
   try {
     const result = await fetchJson(
       `/api/submissions/${encodeURIComponent(submissionId)}`,
@@ -233,7 +365,7 @@ async function removePendingSubmission(
     const actions = _ensureSubmissionActionsContainer(requestId, resultContainer);
     if (actions) {
       actions.innerHTML = activeList.length
-        ? submissionFileListMarkup(activeList, requestId, resultId, isCombined, true)
+        ? submissionFileListMarkup(activeList, requestId, resultId, isCombined, true, {canReplace: true, canCommentSubmitted: false})
         : '<span class="muted">No files uploaded yet.</span>';
     }
     if (isCombined && currentCombinedGroupId) {

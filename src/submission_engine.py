@@ -144,9 +144,11 @@ class SubmissionEngine:
                         pass
             raise FileNotFoundError("Submission file is outside allowed storage.") from error
 
-    def upload(self, rid, name, data, user):
+    def upload(self, rid, name, data, user, initial_status="UPLOADED", submitted_at=None):
         from app.security import resolve_path_within
 
+        if initial_status not in ("UPLOADED", "SUBMITTED"):
+            raise ValueError("Invalid submission status.")
         if isinstance(data, (bytes, bytearray)):
             file_bytes = bytes(data)
         else:
@@ -162,6 +164,7 @@ class SubmissionEngine:
             raise ValueError("Invalid request identifier.")
         sid = "SUB-" + uuid.uuid4().hex[:8].upper()
         now = datetime.now().isoformat(timespec="seconds")
+        sub_at = (submitted_at or now) if initial_status == "SUBMITTED" else None
         with self.db.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             request_row = c.execute(
@@ -170,9 +173,13 @@ class SubmissionEngine:
             ).fetchone()
             if not request_row:
                 raise ValueError("Request was not found.")
-            if request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+            if initial_status == "UPLOADED" and request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
                 raise ValueError(
                     "A file can only be uploaded before submission or after rejection."
+                )
+            if initial_status == "SUBMITTED" and request_row["status"] != "PENDING_REVIEW":
+                raise ValueError(
+                    "Files can no longer be uploaded after approval or cancellation."
                 )
             v = c.execute(
                 "SELECT COALESCE(MAX(version),0)+1 v FROM submissions WHERE request_id=?",
@@ -189,10 +196,11 @@ class SubmissionEngine:
             c.execute(
                 "INSERT INTO submissions("
                 "submission_id,request_id,version,original_name,"
-                "stored_path,uploaded_by,uploaded_at,status"
-                ") VALUES(?,?,?,?,?,?,?,?)",
-                (sid, rid, v, safe_name, relative_stored_path, user, now, "UPLOADED"),
+                "stored_path,uploaded_by,uploaded_at,submitted_at,status"
+                ") VALUES(?,?,?,?,?,?,?,?,?)",
+                (sid, rid, v, safe_name, relative_stored_path, user, now, sub_at, initial_status),
             )
+            action_verb = "Added submitted file" if initial_status == "SUBMITTED" else "Uploaded"
             c.execute(
                 "INSERT INTO history("
                 "request_id,old_status,new_status,changed_by,changed_at,note"
@@ -203,10 +211,106 @@ class SubmissionEngine:
                     request_row["status"],
                     user,
                     now,
-                    f"Uploaded {safe_name} (version {v}).",
+                    f"{action_verb} {safe_name} (version {v}).",
                 ),
             )
-        return {"submissionId": sid, "version": v, "fileName": safe_name}
+        return {"submissionId": sid, "version": v, "fileName": safe_name, "status": initial_status}
+
+    def replace_submission(
+        self,
+        rid,
+        old_sid,
+        name,
+        data,
+        user,
+        initial_status="UPLOADED",
+        submitted_at=None,
+    ):
+        from app.security import resolve_path_within
+
+        if initial_status not in ("UPLOADED", "SUBMITTED"):
+            raise ValueError("Invalid submission status.")
+        if isinstance(data, (bytes, bytearray)):
+            file_bytes = bytes(data)
+        else:
+            encoded = str(data).split(",")[-1]
+            file_bytes = base64.b64decode(encoded, validate=True)
+        safe_name, ext = validate_submission_file(name, file_bytes)
+        if (
+            not rid
+            or "/" in str(rid)
+            or "\\" in str(rid)
+            or ".." in Path(str(rid)).parts
+        ):
+            raise ValueError("Invalid request identifier.")
+        sid = "SUB-" + uuid.uuid4().hex[:8].upper()
+        now = datetime.now().isoformat(timespec="seconds")
+        sub_at = (submitted_at or now) if initial_status == "SUBMITTED" else None
+        with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            old = c.execute(
+                "SELECT * FROM submissions WHERE submission_id=? AND request_id=?",
+                (old_sid, rid),
+            ).fetchone()
+            if not old:
+                raise LookupError("Submission to replace was not found.")
+            if old["status"] not in ("UPLOADED", "SUBMITTED"):
+                raise ValueError("Only active files can be replaced.")
+            request_row = c.execute(
+                "SELECT status FROM requests WHERE request_id=?",
+                (rid,),
+            ).fetchone()
+            if not request_row or (
+                (initial_status == "UPLOADED" and request_row["status"] not in ("PENDING_REQUEST", "REJECTED"))
+                or (initial_status == "SUBMITTED" and request_row["status"] != "PENDING_REVIEW")
+            ):
+                raise ValueError("Files can no longer be edited on this request.")
+            v = c.execute(
+                "SELECT COALESCE(MAX(version),0)+1 v FROM submissions WHERE request_id=?",
+                (rid,),
+            ).fetchone()["v"]
+            folder = resolve_path_within(
+                self.storage,
+                self.storage / str(rid) / f"version_{v:03d}",
+            )
+            folder.mkdir(parents=True, exist_ok=True)
+            path = resolve_path_within(folder, folder / ("original" + ext))
+            path.write_bytes(file_bytes)
+            relative_stored_path = path.relative_to(self.storage.resolve()).as_posix()
+            c.execute(
+                "INSERT INTO submissions("
+                "submission_id,request_id,version,original_name,"
+                "stored_path,uploaded_by,uploaded_at,submitted_at,status"
+                ") VALUES(?,?,?,?,?,?,?,?,?)",
+                (sid, rid, v, safe_name, relative_stored_path, user, now, sub_at, initial_status),
+            )
+            updated = c.execute(
+                "UPDATE submissions SET status='REMOVED' "
+                "WHERE submission_id=? AND status IN ('UPLOADED', 'SUBMITTED')",
+                (old_sid,),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("Submission changed concurrently; refresh and try again.")
+            c.execute(
+                "INSERT INTO history("
+                "request_id,old_status,new_status,changed_by,changed_at,note"
+                ") VALUES(?,?,?,?,?,?)",
+                (
+                    rid,
+                    request_row["status"],
+                    request_row["status"],
+                    user,
+                    now,
+                    f"Replaced {old['original_name']} ({old_sid}) with {safe_name} (version {v}).",
+                ),
+            )
+        return {
+            "submissionId": sid,
+            "replacedSubmissionId": old_sid,
+            "version": v,
+            "fileName": safe_name,
+            "status": initial_status,
+        }
 
     def remove_uploaded_submission(self, sid, user):
         now = datetime.now().isoformat(timespec="seconds")
@@ -222,16 +326,20 @@ class SubmissionEngine:
                 "SELECT status FROM requests WHERE request_id=?",
                 (s["request_id"],),
             ).fetchone()
-            if not request_row or request_row["status"] not in ("PENDING_REQUEST", "REJECTED"):
+            if not request_row or request_row["status"] not in ("PENDING_REQUEST", "REJECTED", "PENDING_REVIEW"):
                 raise ValueError(
-                    "Files can only be removed before the request is submitted for review."
+                    "Files can no longer be removed after approval or cancellation."
                 )
-            if s["status"] != "UPLOADED":
-                raise ValueError("Only pending uploaded files can be removed.")
-            c.execute(
-                "UPDATE submissions SET status='REMOVED' WHERE submission_id=? AND status='UPLOADED'",
+            if s["status"] not in ("UPLOADED", "SUBMITTED"):
+                raise ValueError("Only active uploaded or submitted files can be removed.")
+            removed_verb = "Removed submitted file" if s["status"] == "SUBMITTED" else "Removed pending file"
+            updated = c.execute(
+                "UPDATE submissions SET status='REMOVED' "
+                "WHERE submission_id=? AND status IN ('UPLOADED', 'SUBMITTED')",
                 (sid,),
             )
+            if updated.rowcount != 1:
+                raise ValueError("Submission changed concurrently; refresh and try again.")
             c.execute(
                 "INSERT INTO history(request_id,old_status,new_status,changed_by,changed_at,note) VALUES(?,?,?,?,?,?)",
                 (
@@ -240,7 +348,7 @@ class SubmissionEngine:
                     request_row["status"],
                     user,
                     now,
-                    f"Removed pending file {s['original_name']} ({sid}).",
+                    f"{removed_verb} {s['original_name']} ({sid}).",
                 ),
             )
         return dict(s)

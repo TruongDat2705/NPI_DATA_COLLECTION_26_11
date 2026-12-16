@@ -16,8 +16,10 @@ from src.process_group_engine import (
 )
 from src.process_template_engine import load_template_metadata
 from src.request_metadata_store import (
+    add_process_operator_note,
     load_group_metadata,
     load_request_metadata,
+    normalize_operator_notes,
     save_group_metadata,
     save_process_operator_note,
     save_request_metadata,
@@ -254,6 +256,7 @@ def _load_process_submissions(
     request_id,
     active_ids=None,
     submission_templates=None,
+    submission_comments=None,
 ):
     """Fetch active submissions for a process (respecting activeSubmissionIds and Owner gate)."""
     rows = [
@@ -283,9 +286,11 @@ def _load_process_submissions(
     if getattr(current_user, "approved_role", None) == "OWNER":
         rows = [row for row in rows if row["status"] == "SUBMITTED"]
     matches = submission_templates if isinstance(submission_templates, dict) else {}
+    comments_map = submission_comments if isinstance(submission_comments, dict) else {}
     for row in rows:
         match_info = matches.get(row["submission_id"])
         row["matched_template"] = dict(match_info) if isinstance(match_info, dict) else None
+        row["comments"] = list(comments_map.get(row["submission_id"]) or [])
     return rows
 
 
@@ -682,6 +687,7 @@ def get_request_group(group_id):
                 group_id,
                 active_ids=req_meta.get("activeSubmissionIds"),
                 submission_templates=req_meta.get("submissionTemplates"),
+                submission_comments=req_meta.get("submissionComments"),
             )
             submission_row = active_subs[0] if active_subs else None
             selected_templates = _build_selected_templates(
@@ -863,7 +869,7 @@ def get_request_group(group_id):
             process["process_note"] = proc_meta.get("processNote") or ""
             process["operator_note"] = proc_meta.get("operatorNote") or ""
             if not is_operator or result["can_edit_operator_note"]:
-                process["operator_notes"] = list((proc_meta.get("operatorNotes") or {}).values())
+                process["operator_notes"] = normalize_operator_notes(proc_meta.get("operatorNotes"))
             proc_group = resolve_group_for_process(process.get("process_code"), config=group_config)
             process["process_group_code"] = proc_group["groupCode"]
             process["process_group_name"] = proc_group["groupName"]
@@ -926,6 +932,7 @@ def get_request_group(group_id):
                 process.get("request_id"),
                 active_ids=proc_meta.get("activeSubmissionIds"),
                 submission_templates=proc_meta.get("submissionTemplates"),
+                submission_comments=proc_meta.get("submissionComments"),
             )
             submission_row = active_subs[0] if active_subs else None
             process["selected_templates"] = _build_selected_templates(
@@ -3562,6 +3569,48 @@ def update_request_process_templates(group_id, request_id):
     }), 200
 
 
+@request_blueprint.post(
+    "/api/request-groups/<string:group_id>/processes/<string:request_id>/operator-note"
+)
+@require_role("OPERATOR")
+def add_request_group_operator_note(group_id, request_id):
+    payload = request.get_json(silent=True)
+    note = payload.get("note") if isinstance(payload, dict) else None
+    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Enter an Operator note of 1 to 1000 characters.",
+        }), 400
+    user_id = current_user.user_id
+    author_name = current_user_display_name()
+    now = utc_now_text()
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not operator_assigned_to_group(connection, group_id, user_id):
+            return jsonify({
+                "status": "FORBIDDEN",
+                "message": "Only Operators assigned to this Request can add process notes.",
+            }), 403
+        process = connection.execute(
+            "SELECT 1 FROM request_group_processes WHERE group_id=? AND request_id=?",
+            (group_id, request_id),
+        ).fetchone()
+        if process is None:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "message": "The process was not found in this Request.",
+            }), 404
+        notes = add_process_operator_note(
+            request_id,
+            user_id,
+            author_name,
+            note.strip(),
+            now,
+            database_path=database.database_path,
+        )
+    return jsonify({"operatorNotes": notes}), 201
+
+
 @request_blueprint.put(
     "/api/request-groups/<string:group_id>/processes/<string:request_id>/operator-note"
 )
@@ -3579,6 +3628,12 @@ def save_request_group_operator_note(group_id, request_id):
         return jsonify({
             "status": "INVALID_REQUEST",
             "message": "Invalid note version.",
+        }), 400
+    note_id = payload.get("noteId")
+    if note_id is not None and not isinstance(note_id, str):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Invalid note identifier.",
         }), 400
 
     user_id = current_user.user_id
@@ -3605,14 +3660,29 @@ def save_request_group_operator_note(group_id, request_id):
                 "message": "The process was not found in this Request.",
             }), 404
         notes = save_process_operator_note(
-            request_id, user_id, saved_note, expected_updated_at, database.database_path,
+            request_id,
+            user_id,
+            saved_note,
+            expected_updated_at,
+            database.database_path,
+            note_id=note_id,
         )
+    if notes == "FORBIDDEN":
+        return jsonify({
+            "status": "FORBIDDEN",
+            "message": "You can only edit your own process notes.",
+        }), 403
+    if notes == "NOT_FOUND":
+        return jsonify({
+            "status": "NOT_FOUND",
+            "message": "The requested note was not found.",
+        }), 404
     if notes is None:
         return jsonify({
             "status": "CONFLICT",
             "message": "Your note changed. Reopen the Request to see the latest version.",
         }), 409
-    return jsonify({"operatorNotes": list(notes.values())}), 200
+    return jsonify({"operatorNotes": notes}), 200
 
 
 @request_blueprint.post(
