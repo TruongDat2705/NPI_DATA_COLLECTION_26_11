@@ -264,3 +264,82 @@ test("workspaceReplaceRequest filters operator New Assignments by that operator'
   });
   assert.match(elements.requestHistorySummary.textContent, /Showing 0 of 0/);
 });
+
+test("workspaceRequestTable shows per-process status and due date only when operator has 2+ assigned processes", () => {
+  const esc = v => String(v ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+  const ctx = {
+    E: esc,
+    J: v => JSON.stringify(v),
+    requestOverdueDays: (due, status) => (status === "PENDING_REQUEST" && due === "2026-12-10" ? 2 : 0),
+    formatSubmissionTimestamp: v => v || "",
+    workflowStatusLabel: v => ({
+      PENDING_REQUEST: "Pending Request",
+      PENDING_REVIEW: "Pending Review",
+    }[v] || v),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync("static/js/workspace-requests.js", "utf8"), ctx);
+
+  const multiGroup = {
+    group_id: "GRP-MULTI-OP",
+    group_name: "Wafer Prep",
+    status: "PENDING_REQUEST",
+    waiting_for_process_submissions: true,
+    due_date: "2026-12-20",
+    priority: "High",
+    assigned_operators: "Op A, Op B",
+    processes: [
+      {
+        request_id: "P1",
+        process_name: "Saw <Wash>",
+        status: "PENDING_REQUEST",
+        due_date: "2026-12-10",
+        assigned_operator_user_ids: [10],
+      },
+      {
+        request_id: "P2",
+        process_name: "OCR Label",
+        status: "PENDING_REVIEW",
+        due_date: "2026-12-18",
+        assigned_operator_user_ids: [10],
+      },
+      {
+        request_id: "P3",
+        process_name: "Final AOI",
+        status: "PENDING_REQUEST",
+        due_date: "2026-12-25",
+        assigned_operator_user_ids: [11],
+      },
+    ],
+  };
+
+  // Operator 10 (assigned 2 of 3 processes) sees per-process status & due date for Saw <Wash> and OCR Label only
+  const opHtml = ctx.workspaceRequestTable([multiGroup], null, "operator", false, 10);
+  assert.match(opHtml, /operator-process-lines/);
+  assert.match(opHtml, /Saw &lt;Wash&gt;/);
+  assert.doesNotMatch(opHtml, /Saw <Wash>/);
+  assert.match(opHtml, /OCR Label/);
+  assert.doesNotMatch(opHtml, /Final AOI/);
+  assert.match(opHtml, /Pending Request/);
+  assert.match(opHtml, /Pending Review/);
+  assert.match(opHtml, /2026-12-10/);
+  assert.match(opHtml, /Overdue 2d/);
+  assert.match(opHtml, /2026-12-18/);
+  assert.doesNotMatch(opHtml, /2026-12-25/);
+
+  // Operator 11 (assigned only 1 process) keeps single group-level cells
+  const opSingleHtml = ctx.workspaceRequestTable([multiGroup], null, "operator", false, 11);
+  assert.doesNotMatch(opSingleHtml, /operator-process-lines/);
+
+  // Owner and Admin keep single group-level cells
+  const ownerHtml = ctx.workspaceRequestTable([multiGroup], null, "owner", true, 1);
+  assert.doesNotMatch(ownerHtml, /operator-process-lines/);
+  assert.match(ownerHtml, /Waiting for remaining processes/);
+
+  const adminHtml = ctx.workspaceRequestTable([multiGroup], null, "admin", false, 1);
+  assert.doesNotMatch(adminHtml, /operator-process-lines/);
+});

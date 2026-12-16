@@ -1590,6 +1590,10 @@ body.workspace-app:has(#mainNavigation) .request-history-table td{padding:12px 1
 body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr{cursor:pointer}
 body.workspace-app:has(#mainNavigation) .request-history-table tbody tr.request-history-tr:hover td{background:var(--npi-surface-hover)}
 body.workspace-app:has(#mainNavigation) .request-history-table td small{display:block;font-size:11px;color:var(--npi-muted);margin-top:4px}
+body.workspace-app:has(#mainNavigation) .operator-process-lines{display:flex;flex-direction:column;gap:6px}
+body.workspace-app:has(#mainNavigation) .operator-process-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;line-height:1.35}
+body.workspace-app:has(#mainNavigation) .operator-process-name{font-weight:600;color:var(--npi-ink)}
+body.workspace-app:has(#mainNavigation) .operator-process-line small.dashboard-overdue{display:inline-block;margin-top:0;padding:1px 6px;border-radius:4px}
 body.workspace-app:has(#mainNavigation) .request-history-row{border:0;box-shadow:none;background:none;padding:0;border-radius:3px;width:auto;max-width:100%;white-space:normal;text-align:left;color:var(--npi-brand);min-height:30px}
 body.workspace-app:has(#mainNavigation) .request-history-row[aria-pressed="true"]{background:var(--npi-brand-soft);outline:2px solid var(--npi-brand-line)}
 body.workspace-app:has(#mainNavigation) .request-history-table-wrap{overflow:auto;min-height:0}

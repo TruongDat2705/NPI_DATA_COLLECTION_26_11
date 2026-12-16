@@ -95,16 +95,39 @@ function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false, 
         ? `Overdue ${overdue}d · ${overdueNames.join(", ")}`
         : `Overdue ${overdue}d`;
       const priority = workspaceRolePriority(group, viewRole, userId);
+      const myAssignedProcesses = viewRole === "operator" && userId != null && Array.isArray(group.processes)
+        ? group.processes.filter(p =>
+            Array.isArray(p?.assigned_operator_user_ids)
+            && p.assigned_operator_user_ids.some(uid => uid != null && String(uid) === String(userId))
+          )
+        : [];
+      const showPerProcessOperatorCells = viewRole === "operator" && myAssignedProcesses.length >= 2;
+      const statusCellMarkup = showPerProcessOperatorCells
+        ? `<div class="operator-process-lines">${myAssignedProcesses.map(p => {
+            const pName = p.process_name || p.process_code || p.request_id || "Process";
+            const pStatus = p.status || group.status;
+            return `<div class="operator-process-line"><span class="operator-process-name">${E(pName)}</span><span class="tag" data-workflow-status="${E(pStatus)}">${E(workflowStatusLabel(pStatus))}</span></div>`;
+          }).join("")}</div><small data-priority="${E(priority)}">${E(priority || "No")} priority</small>`
+        : `<span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
+          ? "Waiting for remaining processes"
+          : workflowStatusLabel(group.status))}</span><small data-priority="${E(priority)}">${E(priority || "No")} priority</small>`;
+      const dueCellMarkup = showPerProcessOperatorCells
+        ? `<div class="operator-process-lines">${myAssignedProcesses.map(p => {
+            const pName = p.process_name || p.process_code || p.request_id || "Process";
+            const pStatus = p.status || group.status;
+            const pDue = p.due_date || group.due_date || "";
+            const pOverdue = requestOverdueDays(pDue, pStatus);
+            return `<div class="operator-process-line"><span class="operator-process-name">${E(pName)}:</span> <span>${E(pDue || "No due date")}</span>${pOverdue > 0 ? `<small class="dashboard-overdue">Overdue ${pOverdue}d</small>` : ""}</div>`;
+          }).join("")}</div>`
+        : `${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}`;
       return `<tr class="request-history-tr" onclick="openWorkspaceRequestRow(event, ${J(group.group_id)})"><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>
         <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small>
         ${group.created_at ? `<small>Created: <time datetime="${E(group.created_at)}">${E(formatSubmissionTimestamp(group.created_at))}</time></small>` : ""}</td>
-        <td><span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
-          ? "Waiting for remaining processes"
-          : workflowStatusLabel(group.status))}</span><small data-priority="${E(priority)}">${E(priority || "No")} priority</small></td>
-        <td>${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}</td>
+        <td>${statusCellMarkup}</td>
+        <td>${dueCellMarkup}</td>
         ${showOwner ? `<td>${E(group.created_by || "-")}</td>` : ""}
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
