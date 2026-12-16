@@ -106,8 +106,9 @@ function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false, 
         ? `<div class="operator-process-lines">${myAssignedProcesses.map(p => {
             const pName = p.process_name || p.process_code || p.request_id || "Process";
             const pStatus = p.status || group.status;
-            return `<div class="operator-process-line"><span class="operator-process-name">${E(pName)}</span><span class="tag" data-workflow-status="${E(pStatus)}">${E(workflowStatusLabel(pStatus))}</span></div>`;
-          }).join("")}</div><small data-priority="${E(priority)}">${E(priority || "No")} priority</small>`
+            const pPriority = p.priority || group.priority || "";
+            return `<div class="operator-process-line"><span class="operator-process-name">${E(pName)}</span><span class="tag" data-workflow-status="${E(pStatus)}">${E(workflowStatusLabel(pStatus))}</span><small class="operator-process-priority" data-priority="${E(pPriority)}">${E(pPriority || "No")} priority</small></div>`;
+          }).join("")}</div>`
         : `<span class="tag" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">${E(group.waiting_for_process_submissions
           ? "Waiting for remaining processes"
           : workflowStatusLabel(group.status))}</span><small data-priority="${E(priority)}">${E(priority || "No")} priority</small>`;

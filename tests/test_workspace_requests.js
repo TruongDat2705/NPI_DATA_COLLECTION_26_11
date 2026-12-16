@@ -297,6 +297,7 @@ test("workspaceRequestTable shows per-process status and due date only when oper
         request_id: "P1",
         process_name: "Saw <Wash>",
         status: "PENDING_REQUEST",
+        priority: "High",
         due_date: "2026-12-10",
         assigned_operator_user_ids: [10],
       },
@@ -304,6 +305,7 @@ test("workspaceRequestTable shows per-process status and due date only when oper
         request_id: "P2",
         process_name: "OCR Label",
         status: "PENDING_REVIEW",
+        priority: "Low",
         due_date: "2026-12-18",
         assigned_operator_user_ids: [10],
       },
@@ -311,13 +313,14 @@ test("workspaceRequestTable shows per-process status and due date only when oper
         request_id: "P3",
         process_name: "Final AOI",
         status: "PENDING_REQUEST",
+        priority: "Medium",
         due_date: "2026-12-25",
         assigned_operator_user_ids: [11],
       },
     ],
   };
 
-  // Operator 10 (assigned 2 of 3 processes) sees per-process status & due date for Saw <Wash> and OCR Label only
+  // Operator 10 (assigned 2 of 3 processes) sees per-process status, priority & due date for Saw <Wash> and OCR Label only
   const opHtml = ctx.workspaceRequestTable([multiGroup], null, "operator", false, 10);
   assert.match(opHtml, /operator-process-lines/);
   assert.match(opHtml, /Saw &lt;Wash&gt;/);
@@ -326,6 +329,10 @@ test("workspaceRequestTable shows per-process status and due date only when oper
   assert.doesNotMatch(opHtml, /Final AOI/);
   assert.match(opHtml, /Pending Request/);
   assert.match(opHtml, /Pending Review/);
+  assert.match(opHtml, /class="operator-process-priority" data-priority="High">High priority<\/small>/);
+  assert.match(opHtml, /class="operator-process-priority" data-priority="Low">Low priority<\/small>/);
+  assert.doesNotMatch(opHtml, /Medium priority/);
+  assert.doesNotMatch(opHtml, /<\/div><small data-priority=/);
   assert.match(opHtml, /2026-12-10/);
   assert.match(opHtml, /Overdue 2d/);
   assert.match(opHtml, /2026-12-18/);
