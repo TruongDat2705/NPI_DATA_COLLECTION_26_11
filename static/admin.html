@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/static/css/reference-ui.css">
 <link rel="stylesheet" href="/static/css/ticket-attachments.css">
 <link rel="stylesheet" href="/static/css/admin-updates.css">
-<link rel="stylesheet" href="/static/css/product-refresh.css?v=12">
+<link rel="stylesheet" href="/static/css/product-refresh.css?v=13">
 
 
 
@@ -59,7 +59,7 @@
     <div class="actions"><button id="updatesResolveCancel" type="button">Cancel</button><button id="updatesResolveConfirm" class="primary" type="button">Confirm retry</button></div>
   </dialog>
 </section>
-<section id="users" class="admin-view"><div class="panel"><div class="toolbar"><div><b>Pending Accounts</b><div id="pendingSummary" class="muted">Loading...</div></div><button type="button" onclick="loadPendingUsers()">Refresh</button></div><div id="messageArea"></div><div id="userList"></div></div><div class="panel"><div class="toolbar"><div><b>All Accounts</b><div id="accountSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAllUsers()">Refresh</button></div><div id="allUserList"></div></div></section>
+<section id="users" class="admin-view"><div class="panel"><div class="toolbar"><div><b>Pending Accounts</b><div id="pendingSummary" class="muted">Loading...</div></div><button type="button" onclick="loadPendingUsers()">Refresh</button></div><div id="messageArea"></div><div id="userList"></div></div><div class="panel"><div class="toolbar"><div><b>All Accounts</b><div id="accountSummary" class="muted">Loading...</div></div><div class="admin-toolbar-controls"><label class="admin-role-filter" for="accountRoleFilter"><span>Role</span><select id="accountRoleFilter"><option value="ALL">All roles</option><option value="ADMIN">Admin</option><option value="OWNER">Owner</option><option value="OPERATOR">Operator</option></select></label><button type="button" onclick="loadAllUsers()">Refresh</button></div></div><div id="allUserList"></div></div></section>
 <section id="accountChanges" class="admin-view hide"><div class="panel"><div class="toolbar"><div><b>Pending Account Changes</b><div id="accountChangeSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAccountChangeRequests()">Refresh</button></div><div id="accountChangeList"></div></div></section>
 <section id="audit" class="admin-view hide"><div class="panel"><div class="toolbar"><div><b>System Audit History</b><div id="auditSummary" class="muted">Loading...</div></div><button type="button" onclick="loadAuditHistory()">Refresh</button></div><div id="auditList"></div></div></section>
 <section id="tickets" class="admin-view hide"><div class="panel"><div class="toolbar"><div><b>Request Tickets</b><div id="ticketSummary" class="muted">Loading...</div></div><button type="button" onclick="loadTickets()">Refresh</button></div><div id="ticketList"></div></div></section>
@@ -73,6 +73,6 @@
 <script src="/static/js/template-download.js?v=5"></script>
 <script src="/static/js/admin-updates.js"></script>
 <script src="/static/js/app-version.js"></script>
-<script src="/static/js/admin.js?v=7"></script>
+<script src="/static/js/admin.js?v=8"></script>
 </body>
 </html>

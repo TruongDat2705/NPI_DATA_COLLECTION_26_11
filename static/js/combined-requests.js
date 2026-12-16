@@ -1495,7 +1495,7 @@ async function openRequestGroup(groupId, targetId = null) {
                     Excel file required
                   </label>
                   <button type="button" onclick="updateProcessExcelRequired(${J(group.group_id)}, ${J(process.request_id)}, ${J(targetId)})">
-                    Update File Requirement
+                    Update
                   </button>
                 </div>`
               : ""

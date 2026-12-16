@@ -164,13 +164,22 @@ function escapeHtml(value) {
   assert.doesNotMatch(ownerHtml, /triggerReplaceSubmission/);
 
   const opEditHtml = subCtx.submissionFileListMarkup(
-    [{submission_id: "SUB-10", original_name: "result.xlsx", version: 1, status: "SUBMITTED", comments: []}],
+    [{
+      submission_id: "SUB-10",
+      original_name: "result.xlsx",
+      version: 1,
+      status: "SUBMITTED",
+      uploaded_by: "Operator 1 Test",
+      uploaded_at: "2026-12-16T09:15:30",
+      comments: [],
+    }],
     "REQ-10",
     "uploadResult",
     true,
     true,
     {canReplace: true, canCommentSubmitted: false},
   );
+  assert.match(opEditHtml, /Uploaded by Operator 1 Test · 2026-12-16T09:15:30/);
   assert.match(opEditHtml, /triggerReplaceSubmission/);
   assert.match(opEditHtml, /removePendingSubmission\(&quot;SUB-10&quot;, &quot;REQ-10&quot;, &quot;uploadResult&quot;, true, true\)/);
   assert.doesNotMatch(opEditHtml, /submitSubmissionComment/);

@@ -2143,12 +2143,16 @@ body:has(#mainNavigation) .template-pending-tag {
   padding: 8px 10px;
 }
 .combined-process-operators-field .operator-checkbox-list {
-  height: auto;
-  min-height: 76px;
+  height: 112px;
   max-height: 112px;
   gap: 6px;
-  overflow-y: auto;
+  padding-right: 6px;
+  overflow-y: scroll;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   align-content: start;
+  overscroll-behavior: contain;
 }
 .process-due-editor-panel {
   margin: 8px 0;
@@ -2156,6 +2160,14 @@ body:has(#mainNavigation) .template-pending-tag {
   border: 1px solid #d7e0ea;
   border-radius: 8px;
   background: #f8fafc;
+}
+.process-due-editor-panel .operator-checkbox-list {
+  height: auto;
+  max-height: 140px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 .process-due-editor-panel > summary {
   cursor: pointer;
@@ -2205,3 +2217,42 @@ body:has(#mainNavigation) .template-pending-tag {
 .process-operator-note-editor > summary { width: fit-content; cursor: pointer; font-weight: 600; }
 .process-operator-note-editor > form { margin-top: 6px; }
 .process-operator-note-message:not(:empty) { margin-top: 6px; }
+
+body:has(.admin-layout) .admin-toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+body:has(.admin-layout) .admin-role-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--npi-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+body:has(.admin-layout) .admin-role-filter select {
+  width: auto;
+  min-width: 132px;
+  min-height: 36px;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  body:has(.admin-layout) .admin-toolbar-controls {
+    width: 100%;
+  }
+
+  body:has(.admin-layout) .admin-role-filter {
+    flex: 1 1 160px;
+  }
+
+  body:has(.admin-layout) .admin-role-filter select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}

@@ -27,6 +27,7 @@ function _applyUploadResult(result, requestId, resultId, isCombined, fileCount =
             submission_id: item.submissionId,
             original_name: item.fileName,
             uploaded_by: item.uploadedBy,
+            uploaded_at: item.uploaded_at || item.uploadedAt || null,
             version: item.version,
             status: item.status || result.status || "UPLOADED",
             matched_template: item.matchedTemplate || null,
@@ -36,6 +37,7 @@ function _applyUploadResult(result, requestId, resultId, isCombined, fileCount =
             submission_id: result.submissionId,
             original_name: uploadedName,
             uploaded_by: result.uploadedBy,
+            uploaded_at: result.uploaded_at || result.uploadedAt || null,
             version: result.version,
             status: result.status || "UPLOADED",
             matched_template: result.matchedTemplate || null,
@@ -242,6 +244,8 @@ function submissionFileListMarkup(
     && !hasComments
     && !items[0]?.matched_template
     && !items[0]?.uploaded_by
+    && !items[0]?.uploaded_at
+    && !items[0]?.uploadedAt
   ) {
     return submissionActionButtons(items[0].submission_id || items[0].submissionId);
   }
@@ -257,13 +261,28 @@ function submissionFileListMarkup(
         const canComment = canCommentSubmitted && statusCode === "SUBMITTED";
         const comments = Array.isArray(item.comments) ? item.comments : [];
         const matchBadge = submissionTemplateBadge(item.matched_template, fname);
+        const uploadedAtRaw = item.uploaded_at || item.uploadedAt || "";
+        const uploadedAtText = uploadedAtRaw
+          ? (typeof formatSubmissionTimestamp === "function"
+            ? formatSubmissionTimestamp(uploadedAtRaw)
+            : typeof formatActivityDate === "function"
+            ? formatActivityDate(uploadedAtRaw)
+            : String(uploadedAtRaw))
+          : "";
+        const uploaderMeta = item.uploaded_by && uploadedAtText
+          ? `<span class="muted">Uploaded by ${E(item.uploaded_by)} · ${E(uploadedAtText)}</span>`
+          : item.uploaded_by
+          ? `<span class="muted">Uploaded by ${E(item.uploaded_by)}</span>`
+          : uploadedAtText
+          ? `<span class="muted">${E(uploadedAtText)}</span>`
+          : "";
         return `
           <div class="submission-file-item" data-submission-id="${E(sid)}">
             <div class="submission-file-meta">
               <b>${E(fname)}</b>
               ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
               ${matchBadge}
-              ${item.uploaded_by ? `<span class="muted">Uploaded by ${E(item.uploaded_by)}</span>` : ""}
+              ${uploaderMeta}
             </div>
             <div class="submission-file-actions">
               ${submissionActionButtons(sid)}

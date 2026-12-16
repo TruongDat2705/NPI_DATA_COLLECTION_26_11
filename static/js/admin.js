@@ -8,6 +8,7 @@ const E = value => String(value ?? "")
 const J = value => E(JSON.stringify(value ?? ""));
 
 let currentAdminId = null;
+let allAccounts = [];
 let adminWorkQueueCounts = {pendingUsers: 0, pendingAccountChanges: 0, openTickets: 0};
 
 async function api(url, options = {}) {
@@ -225,15 +226,31 @@ async function loadPendingUsers() {
   }
 }
 
+function accountRole(user) {
+  return String(user?.approved_role || user?.requested_role || "N/A").toUpperCase();
+}
+
+function renderAllUsers() {
+  const selectedRole = String($("accountRoleFilter")?.value || "ALL").toUpperCase();
+  const filtered = selectedRole === "ALL"
+    ? allAccounts
+    : allAccounts.filter(user => accountRole(user) === selectedRole);
+  $("accountSummary").textContent = selectedRole === "ALL"
+    ? `${allAccounts.length} account(s)`
+    : `Showing ${filtered.length} of ${allAccounts.length} account(s)`;
+  $("allUserList").innerHTML = filtered.length
+    ? filtered.map(accountCard).join("")
+    : allAccounts.length
+    ? '<div class="empty">No accounts match the selected role.</div>'
+    : '<div class="empty">No accounts found.</div>';
+}
+
 async function loadAllUsers() {
   try {
     await verifyAdmin();
     const data = await api("/api/admin/users", {cache: "no-store"});
-    const users = data.users || [];
-    $("accountSummary").textContent = `${users.length} account(s)`;
-    $("allUserList").innerHTML = users.length
-      ? users.map(accountCard).join("")
-      : '<div class="empty">No accounts found.</div>';
+    allAccounts = data.users || [];
+    renderAllUsers();
   } catch (error) {
     $("allUserList").innerHTML = `<div class="message">${E(error.message)}</div>`;
   }
@@ -1311,6 +1328,7 @@ async function signOut() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  $("accountRoleFilter")?.addEventListener("change", () => renderAllUsers());
   $("activeRequirementSearch")?.addEventListener("input", () => applyActiveRequirementFilter(true));
   $("activeRequirementSearchClear")?.addEventListener("click", () => {
     const input = $("activeRequirementSearch");

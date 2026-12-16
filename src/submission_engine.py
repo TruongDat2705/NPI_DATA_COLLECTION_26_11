@@ -214,7 +214,7 @@ class SubmissionEngine:
                     f"{action_verb} {safe_name} (version {v}).",
                 ),
             )
-        return {"submissionId": sid, "version": v, "fileName": safe_name, "status": initial_status}
+        return {"submissionId": sid, "version": v, "fileName": safe_name, "status": initial_status, "uploadedAt": now}
 
     def replace_submission(
         self,
@@ -310,6 +310,7 @@ class SubmissionEngine:
             "version": v,
             "fileName": safe_name,
             "status": initial_status,
+            "uploadedAt": now,
         }
 
     def remove_uploaded_submission(self, sid, user):
