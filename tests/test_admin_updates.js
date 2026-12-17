@@ -115,7 +115,7 @@ test("recommends the checked latest pair and requires confirmation before applyi
   await app.elements.updatesConfirm.fire("click");
   assert.equal(JSON.parse(app.calls[2].options.body).type, "pair");
   assert.equal(JSON.parse(app.calls[2].options.body).checksum, checksum);
-  assert.match(app.elements.updatesJob.textContent, /Release/);
+  assert.match(app.elements.updatesJob.textContent, /App 1\.10\.0.*queued/);
 });
 
 test("warns when newer release descriptors are invalid", async () => {
@@ -317,30 +317,30 @@ const nextPair = {format: 1, version: "1.1.5", checksum: sum,
 const nextSupervisor = {type: "supervisor", version: "1.0.1", checksum: sum, compatible: true, notes: "", reason: ""};
 const supervised = {...status, supervisorUpdateAvailable: true, supervisorVersion: "1.0.0"};
 
-test("Update all installs the supervisor, then the release, after one confirmation", async () => {
-  const first = {id: "j1", type: "supervisor", version: "1.0.1", state: "running"};
+test("Update App installs only the confirmed App even when a supervisor is available", async () => {
+  const first = {id: "j1", type: "pair", version: "1.1.5", state: "running"};
   const app = setup([
     {body: supervised},
     {body: {packages: [nextSupervisor], recommendation: nextPair}},
     {status: 202, body: {jobId: "j1", job: first}},
     {body: {job: {...first, state: "succeeded"}}},
-    {body: {...supervised, supervisorVersion: "1.0.1", lastJob: {...first, state: "succeeded"}}},
-    {body: {packages: [nextSupervisor], recommendation: nextPair}},
-    {status: 202, body: {jobId: "j2", job: {id: "j2", type: "pair", version: "1.1.5", state: "running"}}},
+    {body: {...supervised, active: {ui: "1.1.5", backend: "1.1.5"}, lastJob: {...first, state: "succeeded"}}},
   ]);
   await app.updates.open();
   await app.elements.updatesAll.fire("click");
-  assert.match(app.elements.updatesConfirmText.textContent, /Supervisor 1\.0\.1, then release 1\.1\.5/);
+  assert.equal(app.elements.updatesConfirmText.textContent, "Install App 1.1.5?");
+  assert.deepEqual(JSON.parse(app.calls[1].options.body), {});
   await app.elements.updatesConfirm.fire("click");
   await app.tick();
   const applied = app.calls.filter(call => call.url.endsWith("/apply")).map(call => JSON.parse(call.options.body));
-  assert.deepEqual(applied.map(item => item.type), ["supervisor", "pair"]);
+  assert.deepEqual(applied.map(item => item.type), ["pair"]);
   assert.notEqual(applied[0].idempotencyKey, undefined);
-  assert.match(app.elements.updatesJob.textContent, /Release 1\.1\.5/);
+  assert.match(app.elements.updatesJob.textContent, /App 1\.1\.5/);
+  assert.equal(app.elements.updatesActive.textContent, "App: 1.1.5 · Supervisor: 1.0.0");
 });
 
-test("Update all stops when a step does not succeed", async () => {
-  const first = {id: "j1", type: "supervisor", version: "1.0.1", state: "running"};
+test("Update App stops on rollback", async () => {
+  const first = {id: "j1", type: "pair", version: "1.1.5", state: "running"};
   const app = setup([
     {body: supervised},
     {body: {packages: [nextSupervisor], recommendation: nextPair}},
@@ -357,7 +357,7 @@ test("Update all stops when a step does not succeed", async () => {
   assert.equal(app.storage.size, 0);
 });
 
-test("Update all reports when nothing is newer and does not open the dialog", async () => {
+test("Update App reports when nothing is newer and does not open the dialog", async () => {
   const app = setup([{body: supervised}, {body: {packages: [{...nextSupervisor, version: "1.0.0"}], recommendation: null}}]);
   await app.updates.open();
   await app.elements.updatesAll.fire("click");

@@ -8,6 +8,14 @@ Host Manager là ứng dụng Windows C# WPF quản lý supervisor hiện có. B
 workspace chưa đồng nghĩa với việc đã cài trên host. Theo dõi phiên bản và
 trạng thái phát hành tại [quản lý version](VERSION_TRACKING.md).
 
+Từ mã nguồn Host Manager 1.0.6, host có thể chọn Python local bên ngoài bằng
+file `python-executable.txt` trong thư mục host, chứa đường dẫn tuyệt đối đến
+`python.exe`. Khi không có file này, Manager tiếp tục dùng
+`python_portable\python.exe` trong host. Chỉ cấu hình Python mới sau khi đã
+kiểm thử và chuyển App, tooling và dependencies tương thích; bản 1.1.31 yêu cầu
+Python 3.11 và không thể khởi động với Python 3.15. Giữ Python cũ để phục hồi.
+Tính năng trong mã nguồn chưa đồng nghĩa đã được phát hành hoặc cài trên host.
+
 ## Trước khi cài
 
 - Host Windows x64 dùng runtime portable hiện có, UI **1.0.4** / Backend

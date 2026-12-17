@@ -42,24 +42,10 @@ Hai bước kiểm tra trạng thái/hash và không restore database. Sau các 
 update tiếp theo, không dùng rollback baseline này khi cặp active không còn
 đúng baseline; cần review phương án khôi phục phù hợp.
 
-## Quy trình developer cho các cặp tiếp theo
+## Quy trình thủ công cho các cặp cũ
 
-**Cách nhanh (một lệnh):** chạy `publish_release.bat --notes "Mô tả thay đổi"`.
-Script chạy toàn bộ test JS/Python, lấy version mới nhất trên SMB và tăng
-patch, build UI/Backend tương thích hai chiều với cặp hiện tại, build thêm
-supervisor (khai báo cặp hiện tại và cặp mới) chỉ khi `host_supervisor.py`
-đã đổi, rồi copy lên SMB không ghi đè, đọc lại hash và publish pair cuối cùng.
-Dùng `--build-only` để build local không copy. Sau đó Admin mở Admin → Updates
-và bấm **Update all**: web tự cài supervisor mới (nếu có), rồi cặp UI/Backend;
-bước sau chỉ chạy khi bước trước `succeeded`.
-
-**Publish và cài luôn (không cần mở web):** `publish_release.bat --install --notes "..."`
-hỏi username/mật khẩu Admin (chỉ giữ trong bộ nhớ), publish như trên rồi gọi
-Admin API của host (`--host-url`, mặc định `http://10.240.31.112:9172`) theo đúng
-thứ tự Update all và chờ từng job. `--install-only` chỉ cài bản mới nhất đã
-publish. Submission không rõ kết quả không bao giờ được gửi lại tự động.
-
-Quy trình thủ công tương đương:
+Từ 1.1.32, `publish_release.bat` dùng [App Update](SMB_RELEASES.md#app-update).
+Các bước sau chỉ để tham khảo cho host cũ:
 
 1. Bắt đầu từ `main` đã fetch; kiểm tra `git status` và đọc commit/revision của
    host active trước khi thay code. Giữ các thay đổi local chưa commit; không

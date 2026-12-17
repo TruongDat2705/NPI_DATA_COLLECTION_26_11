@@ -862,6 +862,11 @@ def process_template_availability(product_code, process_code):
         )
         if error_response is not None:
             return error_response
+        if current_user.approved_role == "OWNER":
+            with _active_database().connect() as connection:
+                authorized = request_routes.owner_owns_request_in_connection(connection, request_data)
+            if not authorized:
+                return request_routes.forbidden_other_owner_response()
     fixed_profile = (
         None
         if explicit_template_id

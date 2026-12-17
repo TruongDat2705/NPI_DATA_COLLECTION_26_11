@@ -41,20 +41,19 @@ class InstallLatestTests(unittest.TestCase):
     def run_install(self, host):
         return install_latest(host, log=lambda text: None, sleep=lambda seconds: None)
 
-    def test_installs_supervisor_then_pair_and_survives_restarts(self):
+    def test_installs_only_app_and_survives_restarts(self):
         host = FakeHost([
             (200, status()), (200, {"packages": [SUPERVISOR], "recommendation": PAIR}),
             (202, {"jobId": "j1"}), job("running"), Unavailable("restart"), job("succeeded"),
-            (200, status("1.0.2")), (200, {"packages": [SUPERVISOR], "recommendation": PAIR}),
-            (202, {"jobId": "j2"}), Unavailable("restart"), job("succeeded", "j2"),
-            (200, status("1.0.2", "1.1.6")), (200, {"packages": [SUPERVISOR], "recommendation": None}),
+            (200, status(ui="1.1.6")),
         ])
         final = self.run_install(host)
         applied = [body["type"] for method, path, body in host.calls if path.endswith("/apply")]
-        self.assertEqual(applied, ["supervisor", "pair"])
+        self.assertEqual(applied, ["pair"])
+        self.assertEqual(host.calls[1][2], {})
         self.assertEqual(final["active"]["ui"], "1.1.6")
         keys = {body["idempotencyKey"] for method, path, body in host.calls if path.endswith("/apply")}
-        self.assertEqual(len(keys), 2)
+        self.assertEqual(len(keys), 1)
 
     def test_stops_when_a_step_rolls_back(self):
         host = FakeHost([

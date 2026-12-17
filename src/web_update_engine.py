@@ -27,6 +27,7 @@ from src.supervisor_packages import (read_supervisor_directory, stage_supervisor
 PACKAGE_NAME = re.compile(r"NPI-(ui|backend)-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip")
 PAIR_NAME = re.compile(r"NPI-pair-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.json")
 SUPERVISOR_NAME = re.compile(r"NPI-supervisor-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip")
+APP_NAME = re.compile(r"NPI-App-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.zip", re.ASCII)
 STABLE_MODULES = ("host_control.py", "supervised_runtime.py", "update_maintenance.py")
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -256,7 +257,8 @@ def _read_pair(share, path, ui, backend, schema_id, installed):
         if not isinstance(item, dict) or set(item) != {"version", "checksum"}:
             raise ValueError("Invalid pair component.")
         version = item["version"]
-        if _version_key(version) < _version_key(active["version"]):
+        check_version(version)
+        if active is not None and _version_key(version) < _version_key(active["version"]):
             raise PairNotNewer("Pair would downgrade an active component.")
         checksum = item["checksum"]
         if not isinstance(checksum, str) or not HASH_PATTERN.fullmatch(checksum):
@@ -270,10 +272,33 @@ def _read_pair(share, path, ui, backend, schema_id, installed):
         if (manifest["type"], manifest["version"]) != (kind, version):
             raise ValueError("Pair package identity mismatch.")
         manifests.append(manifest)
-    if (pair["ui"]["version"], pair["backend"]["version"]) == (ui["version"], backend["version"]):
-        raise PairNotNewer("Pair is already active.")
-    validate_pair(*manifests, schema_id=schema_id, dependencies=installed)
+    if ui is not None and backend is not None:
+        if (pair["ui"]["version"], pair["backend"]["version"]) == (ui["version"], backend["version"]):
+            raise PairNotNewer("Pair is already active.")
+    if ui is None and backend is None:
+        validate_pair(*manifests, schema_id=schema_id, dependencies=manifests[0]["dependencies"],
+                      python_version=manifests[0]["python"])
+    else:
+        validate_pair(*manifests, schema_id=schema_id, dependencies=installed)
     return dict(pair, checksum=hashlib.sha256(raw).hexdigest())
+
+
+def _read_app(package, version, schema_id, installed):
+    if not package.is_file() or package.stat().st_size > MAX_BYTES:
+        raise ValueError('Invalid App package.')
+    checksum = _checksum(package)
+    if digest(package) != checksum:
+        raise ValueError('App checksum mismatch.')
+    manifest = verify_typed_archive(package)
+    if (manifest['type'], manifest['version']) != ('app', version):
+        raise ValueError('App identity mismatch.')
+    validate_pair(manifest, manifest, schema_id=schema_id, dependencies=installed)
+    return {'version': version, 'checksum': checksum}
+
+
+def _app_versions(share):
+    versions = [match.group(1) for path in share.iterdir() if (match := APP_NAME.fullmatch(path.name))]
+    return sorted(versions, key=_version_key, reverse=True)
 
 
 def _catalog(share, ui_directory, backend_directory, schema_id, include_supervisor=False):
@@ -282,6 +307,23 @@ def _catalog(share, ui_directory, backend_directory, schema_id, include_supervis
     backend = read_typed_directory(backend_directory)
     installed = _installed(ui)
     packages = []
+    versions = _app_versions(share)
+    if versions or ui['type'] == 'app':
+        recommendation = None
+        invalid = 0
+        active = max(_version_key(ui['version']), _version_key(backend['version']))
+        for version in versions:
+            if _version_key(version) <= active:
+                break
+            try:
+                app = _read_app(share / f'NPI-App-v{version}.zip', version, schema_id, installed)
+                recommendation = dict(app, format=1, ui=app, backend=app)
+                break
+            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+                invalid += 1
+        if include_supervisor:
+            packages = _catalog_supervisor(share, ui_directory, backend_directory, schema_id)['packages']
+        return {'packages': packages, 'recommendation': recommendation, 'invalidPairCount': invalid}
     for package in sorted(share.iterdir()):
         match = PACKAGE_NAME.fullmatch(package.name)
         if not match:
@@ -400,6 +442,17 @@ def _stage_pair(share, cache, version, checksum, ui_directory, backend_directory
     share = Path(share)
     ui = read_typed_directory(ui_directory)
     backend = read_typed_directory(backend_directory)
+    package = share / f'NPI-App-v{version}.zip'
+    if package.exists() or ui['type'] == 'app':
+        if _version_key(version) <= max(_version_key(ui['version']), _version_key(backend['version'])):
+            raise PairNotNewer('App version must be newer than the active release.')
+        if _checksum(package) != checksum:
+            raise ValueError('App checksum changed since catalog check.')
+        directory = stage_typed_release(package, cache, checksum)
+        manifest, _ = check_host_pair(directory, directory, schema_id)
+        if (manifest['type'], manifest['version']) != ('app', version):
+            raise ValueError('App identity mismatch.')
+        return {'uiDirectory': str(directory), 'backendDirectory': str(directory)}
     pair = _read_pair(share, share / f"NPI-pair-v{version}.json", ui, backend,
                       schema_id, _installed(ui))
     if pair["checksum"] != checksum:
@@ -410,8 +463,47 @@ def _stage_pair(share, cache, version, checksum, ui_directory, backend_directory
     return {"uiDirectory": directories[0], "backendDirectory": directories[1]}
 
 
+def _prune_apps(share, version, checksum, schema_id):
+    share = Path(share)
+    versions = _app_versions(share)
+    if not versions or versions[0] != version:
+        raise ValueError('Share changed; cleanup skipped.')
+    current = share / f'NPI-App-v{version}.zip'
+    if _checksum(current) != checksum or digest(current) != checksum:
+        raise ValueError('Active App checksum changed; cleanup skipped.')
+    installed = _installed(verify_typed_archive(current))
+    if len(versions) > 1:
+        previous = versions[1]
+        _read_app(share / f'NPI-App-v{previous}.zip', previous, schema_id, installed)
+        cutoff = _version_key(previous)
+    else:
+        legacy = [match.group(1) for path in share.iterdir() if (match := PAIR_NAME.fullmatch(path.name))
+                  and _version_key(match.group(1)) < _version_key(version)]
+        if not legacy:
+            return {'removed': 0}
+        previous = max(legacy, key=_version_key)
+        descriptor = share / f'NPI-pair-v{previous}.json'
+        pair = _read_pair(share, descriptor, None, None, schema_id, installed)
+        cutoff = min(_version_key(previous), _version_key(pair['ui']['version']),
+                     _version_key(pair['backend']['version']))
+    removed = 0
+    for path in share.iterdir():
+        name = path.name.removesuffix('.sha256')
+        match = APP_NAME.fullmatch(name) or PACKAGE_NAME.fullmatch(name) or PAIR_NAME.fullmatch(path.name)
+        if match and _version_key(match.groups()[-1]) < cutoff and path.is_file() and not path.is_symlink():
+            path.unlink()
+            removed += 1
+    return {'removed': removed}
+
+
+def prune_apps(share, version, checksum, schema_id):
+    return _worker('prune-apps', [str(share), version, checksum, schema_id], 30)
+
+
 def _worker(operation, arguments, timeout):
-    command = [sys.executable, "-m", "src.web_update_engine", operation,
+    bootstrap = ("import sys;sys.path.insert(0,sys.argv.pop(1));"
+                 "from src.web_update_engine import main;raise SystemExit(main())")
+    command = [sys.executable, "-c", bootstrap, str(PROJECT), operation,
                json.dumps(arguments, ensure_ascii=True)]
     try:
         process = subprocess.run(command, cwd=str(PROJECT), capture_output=True,
@@ -458,8 +550,7 @@ def compose(ui_directory, backend_directory, schema_id, deployments):
     target = deployments / (uuid.uuid4().hex)
     target.mkdir()
     try:
-        for directory, manifest in ((Path(ui_directory), ui),
-                                    (Path(backend_directory), backend)):
+        for directory, manifest in {Path(ui_directory): ui, Path(backend_directory): backend}.items():
             for name in manifest["files"]:
                 source = directory.joinpath(*name.split("/"))
                 destination = target.joinpath(*name.split("/"))
@@ -482,6 +573,8 @@ def main():
         arguments = json.loads(raw)
         if operation == "catalog":
             result = _catalog(*arguments)
+        elif operation == 'prune-apps':
+            result = _prune_apps(*arguments)
         elif operation == "stage":
             result = _stage(*arguments)
         elif operation == "stage-pair":

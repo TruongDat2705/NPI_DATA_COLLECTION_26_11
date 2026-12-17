@@ -19,11 +19,14 @@ from src.release_packages import build_typed_release
 
 
 def check_python(directory, source):
+    if sys.version_info[:2] != (3, 15):
+        raise ValueError("Build host bundles with Python 3.15.")
     executable = directory / "python.exe"
     subprocess.run([
         str(executable), "-c",
-        "import sys; assert sys.version_info[:2] == (3,11);"
-        "assert sys.platform == 'win32' and sys.maxsize > 2**32;"
+        "import sys\n"
+        "if sys.version_info[:2] != (3, 15) or sys.platform != 'win32' or sys.maxsize <= 2**32:\n"
+        "    sys.exit('Expected Python 3.15 for Windows x64.')\n"
         "sys.path.insert(0,sys.argv[1]);"
         "from scripts.release_app import check_dependencies;"
         "from pathlib import Path;check_dependencies(Path(sys.argv[1]));"

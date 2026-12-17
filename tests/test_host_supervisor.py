@@ -15,6 +15,7 @@ import unittest
 from urllib.request import urlopen
 import uuid
 from unittest.mock import patch
+import zipfile
 
 from scripts.host_supervisor import Supervisor, adopt, host_lock
 from src.host_control import request_at
@@ -124,6 +125,513 @@ class SupervisorProcessTests(unittest.TestCase):
         return build_typed_release(self.source, self.share, kind, version,
                                    "Fixture", "Fixture tests", "fixture", compatible,
                                    source_revision="fixture")
+
+    def test_shared_python_preflight_checks_old_and_new_without_changing_state(self):
+        from scripts.migrate_shared_python import preflight
+        from scripts.release_app import digest
+        project = Path(__file__).resolve().parents[1]
+        for name in ("host_control.py", "supervised_runtime.py", "update_maintenance.py"):
+            target = self.root / "src" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / "src" / name, target)
+        for directory in (self.ui, self.backend):
+            path = directory / "release.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["python"] = [3, 11]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+        package = self._build("app", "1.0.1", ["1.0.1"])
+        state = self.runtime / ".npi-supervisor" / "state.json"
+        original = state.read_bytes()
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            preflight(self.root, package, "0" * 64, "1.0.1")
+        self.assertEqual(state.read_bytes(), original)
+        result = preflight(self.root, package, digest(package), "1.0.1")
+        self.assertEqual(result["active"]["ui"], "1.0.0")
+        self.assertEqual(result["candidate"]["version"], "1.0.1")
+        self.assertEqual(state.read_bytes(), original)
+        deployed_index = Path(result["active"]["deployment"]) / "static" / "index.html"
+        old_index = deployed_index.read_bytes()
+        deployed_index.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "deployment differs"):
+            preflight(self.root, package, digest(package), "1.0.1")
+        deployed_index.write_bytes(old_index)
+        busy = json.loads(original)
+        busy["currentJob"] = "in-progress"
+        state.write_text(json.dumps(busy), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not eligible"):
+            preflight(self.root, package, digest(package), "1.0.1")
+
+    @unittest.skipUnless(os.name == "nt", "Windows named mutex required")
+    def test_shared_python_manager_mutex_refuses_an_existing_manager(self):
+        from scripts.migrate_shared_python import _exclusive_manager_mutex
+        name = r"Local\npi-migration-test-" + uuid.uuid4().hex
+        with _exclusive_manager_mutex(name):
+            with self.assertRaisesRegex(RuntimeError, "Manager is running"):
+                with _exclusive_manager_mutex(name):
+                    self.fail("A second manager mutex must not be acquired.")
+        with _exclusive_manager_mutex(name):
+            pass
+
+    @unittest.skipUnless(os.name == "nt", "Windows startup registry required")
+    def test_shared_python_checks_startup_registration_without_changing_it(self):
+        import winreg
+        from scripts.migrate_shared_python import _startup_manager_path, _validate_manager_settings
+        appdata = self.root / "appdata"
+        manager = appdata / "NPI Host Manager" / "NPI Host Manager.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ fixture")
+        settings = manager.parent / "settings.json"
+        settings.write_text(json.dumps({"hostRoot": str(self.root)}), encoding="utf-8")
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(appdata)}), \
+             patch("winreg.OpenKey"), \
+             patch("winreg.QueryValueEx", return_value=(f'"{manager}" --background', winreg.REG_SZ)) as query:
+            self.assertEqual(_startup_manager_path(), manager)
+            _validate_manager_settings(manager, self.root)
+            settings.write_text(json.dumps({"hostRoot": str(self.root / "other")}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "settings"):
+                _validate_manager_settings(manager, self.root)
+            query.return_value = ('"C:\\other.exe" --background', winreg.REG_SZ)
+            with self.assertRaisesRegex(ValueError, "startup registration"):
+                _startup_manager_path()
+
+    def test_shared_python_journal_size_is_checked_before_writing(self):
+        from scripts.migrate_shared_python import _write_journal
+        journal = self.runtime / ".npi-supervisor" / "large-migration.json"
+        with self.assertRaisesRegex(ValueError, "journal exceeds size limit"):
+            _write_journal(journal, {"data": "x" * (4 * 1024 * 1024)})
+        self.assertFalse(journal.exists())
+
+    def test_shared_python_waits_for_readiness_without_masking_identity_errors(self):
+        from urllib.error import URLError
+        from scripts import migrate_shared_python as migration
+        with patch.object(migration, "verify", side_effect=[URLError(ConnectionRefusedError("starting")), {"ui": "1.0.1"}]), \
+             patch.object(migration.time, "sleep"):
+            self.assertEqual(migration.wait_for_verification(self.root, 10), {"ui": "1.0.1"})
+        with patch.object(migration, "verify", side_effect=ValueError("identity mismatch")):
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                migration.wait_for_verification(self.root, 10)
+
+    def _shared_python_migration_fixture(self):
+        from scripts.migrate_shared_python import TOOLING_FILES, UNCHANGED_FILES
+        from scripts.release_app import digest
+        from src.release_packages import dependency_fingerprint
+        project = Path(__file__).resolve().parents[1]
+        for name in ("host_control.py", "supervised_runtime.py", "update_maintenance.py"):
+            target = self.root / "src" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / "src" / name, target)
+        for directory in (self.ui, self.backend):
+            path = directory / "release.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["python"] = [3, 11]
+            manifest["dependencies"]["flask"] = "3.1.2"
+            manifest["dependencyFingerprint"] = dependency_fingerprint(manifest["dependencies"])
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+        bundle = self.root / "bundle"
+        (self.root / "python_portable").mkdir()
+        (self.root / "python_portable" / "python.exe").write_bytes(b"old Python fixture")
+        plan = {}
+        for name in TOOLING_FILES:
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"old fixture tooling")
+            payload = bundle / "payload" / name
+            payload.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / name, payload)
+            plan[name] = {"before": digest(target), "after": digest(payload)}
+        host_files = {}
+        for name in UNCHANGED_FILES:
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                shutil.copyfile(project / name, target)
+            host_files[name] = digest(target)
+        package = self._build("app", "1.0.1", ["1.0.1"])
+        state = self.runtime / ".npi-supervisor" / "state.json"
+        old = json.loads(state.read_text(encoding="utf-8"))["active"]
+        return bundle, plan, package, state, old, host_files
+
+    def test_shared_python_migration_and_rollback_preserve_runtime_data(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.migrate_shared_python import cleanup, prepare, rollback, verify, TOOLING_FILES
+        from scripts.release_app import digest
+        from src.release_packages import dependency_fingerprint
+        from src.web_update_engine import build_pair_descriptor
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        (self.runtime / "config" / "settings.json").write_text('{"fixture":true}', encoding="utf-8")
+        old_secret = (self.runtime / "data" / "secret_key.txt").read_bytes()
+        build_pair_descriptor("1.0.0", self.share / "NPI-ui-v1.0.0.zip",
+                              self.share / "NPI-backend-v1.0.0.zip", self.share)
+        build_pair_descriptor("0.9.9", self._build("ui", "0.9.9", ["0.9.9"]),
+                              self._build("backend", "0.9.9", ["0.9.9"]), self.share)
+        descriptor_path = self.share / "NPI-pair-v1.0.0.json"
+        descriptor = json.loads(descriptor_path.read_text(encoding="utf-8"))
+        for kind in ("ui", "backend"):
+            legacy = self.share / f"NPI-{kind}-v1.0.0.zip"
+            with zipfile.ZipFile(legacy) as archive:
+                entries = {name: archive.read(name) for name in archive.namelist()}
+            manifest = json.loads(entries["release.json"])
+            manifest["python"] = [3, 11]
+            manifest["dependencies"]["flask"] = "3.1.2"
+            manifest["dependencyFingerprint"] = dependency_fingerprint(manifest["dependencies"])
+            entries["release.json"] = json.dumps(manifest).encode("utf-8")
+            with zipfile.ZipFile(legacy, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, content in entries.items():
+                    archive.writestr(name, content)
+            descriptor[kind]["checksum"] = digest(legacy)
+            legacy.with_suffix(".zip.sha256").write_text(f"{digest(legacy)}  {legacy.name}\n", encoding="ascii")
+        descriptor_path.write_text(json.dumps(descriptor), encoding="utf-8")
+        before = set(self.share.iterdir())
+        result = prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                 {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(result["candidate"]["ui"], "1.0.1")
+        self.assertEqual((self.root / "python-executable.txt").read_text().strip(), sys.executable)
+        candidate_manager = bundle / "NPI Host Manager.exe"
+        candidate_manager.write_bytes(b"MZ new manager fixture")
+        startup_manager = self.root / "manager" / "NPI Host Manager.exe"
+        startup_manager.parent.mkdir()
+        startup_manager.write_bytes(b"MZ old manager fixture")
+        (startup_manager.parent / "settings.json").write_text(json.dumps({"hostRoot": str(self.root)}), encoding="utf-8")
+        patcher = patch.object(migration, "_startup_manager_path", return_value=startup_manager)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with self.assertRaisesRegex(ValueError, "Startup Manager"):
+            verify(self.root)
+        migration.install_manager(self.root, bundle, digest(candidate_manager))
+        with self.assertRaises((OSError, ValueError)):
+            verify(self.root)
+        with self.assertRaises((OSError, ValueError)):
+            cleanup(self.root)
+        self.assertEqual(set(self.share.iterdir()), before)
+        supervisor, errors = self._start_supervisor()
+        self.assertTrue(supervisor.ready)
+        self.assertEqual(verify(self.root)["ui"], "1.0.1")
+        with patch("scripts.migrate_shared_python.build_opener") as factory:
+            response = factory.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b'{"ui":"wrong"}'
+            with self.assertRaisesRegex(ValueError, "identity"):
+                cleanup(self.root)
+        self.assertEqual(set(self.share.iterdir()), before)
+        candidate_index = Path(result["candidate"]["deployment"]) / "static" / "index.html"
+        original_index = candidate_index.read_bytes()
+        candidate_index.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "deployment differs"):
+            cleanup(self.root)
+        candidate_index.write_bytes(original_index)
+        self.assertEqual(set(self.share.iterdir()), before)
+        with patch("scripts.migrate_shared_python.prune_apps", side_effect=PermissionError("read only")):
+            with self.assertRaisesRegex(PermissionError, "read only"):
+                cleanup(self.root)
+        self.assertTrue(supervisor.ready)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], result["candidate"])
+        self.assertEqual(set(self.share.iterdir()), before)
+        self.assertGreater(cleanup(self.root)["removed"], 0)
+        self.assertFalse(any("v0.9.9" in path.name for path in self.share.iterdir()))
+        request_at(supervisor.control.address, supervisor.control.key, {"operation": "shutdown"})
+        wait_until(lambda: supervisor.process.poll() is not None, timeout=30)
+        self.assertEqual(errors, [])
+        with closing(sqlite3.connect(self.runtime / "data" / "npi_requests.db")) as connection:
+            connection.execute("INSERT INTO users VALUES (2, 'new data')")
+            connection.commit()
+        rollback(self.root)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        self.assertFalse((self.root / "python-executable.txt").exists())
+        self.assertTrue(all((self.root / name).read_bytes() == b"old fixture tooling" for name in TOOLING_FILES))
+        with closing(sqlite3.connect(self.runtime / "data" / "npi_requests.db")) as connection:
+            self.assertEqual(connection.execute("SELECT name FROM users ORDER BY user_id").fetchall(),
+                             [("preserved",), ("new data",)])
+        self.assertEqual((self.runtime / "storage" / "upload.txt").read_text(encoding="utf-8"), "upload")
+        self.assertEqual((self.runtime / "config" / "settings.json").read_text(encoding="utf-8"), '{"fixture":true}')
+        self.assertEqual((self.runtime / "data" / "secret_key.txt").read_bytes(), old_secret)
+
+    def test_shared_python_migration_refuses_busy_port_and_recovers_failed_write(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        controller = self.root / "scripts" / "host_controller.py"
+        controller_original = controller.read_bytes()
+        controller.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "Unchanged host tooling hash mismatch"):
+            migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                              {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        controller.write_bytes(controller_original)
+        with socket.socket() as listener:
+            if os.name == "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(("127.0.0.1", self.port))
+            listener.listen()
+            with self.assertRaises(OSError):
+                migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                                  {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        original_replace = migration._replace
+        failed = []
+
+        def fail_once(path, content):
+            if path == self.root / migration.TOOLING_FILES[1] and not failed:
+                failed.append(True)
+                raise OSError("fixture write failure")
+            return original_replace(path, content)
+
+        with patch.object(migration, "_replace", side_effect=fail_once):
+            with self.assertRaisesRegex(OSError, "fixture write failure"):
+                migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                                  {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        self.assertFalse((self.root / "python-executable.txt").exists())
+        self.assertTrue(all((self.root / name).read_bytes() == b"old fixture tooling"
+                            for name in migration.TOOLING_FILES))
+
+    def test_shared_python_migration_refuses_redirected_cache_and_backup(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        real_is_link = migration._is_link
+        for name in ("cache", "backups"):
+            redirected = self.runtime / ".npi-supervisor" / name
+            redirected.mkdir(exist_ok=True)
+            with self.subTest(directory=name):
+                with patch.object(migration, "_is_link",
+                                  side_effect=lambda path: Path(path) == redirected or real_is_link(path)):
+                    with self.assertRaisesRegex(ValueError, "links or junctions"):
+                        migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable,
+                                          host_files, {"ui": "1.0.0", "backend": "1.0.0"})
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        self.assertFalse((self.root / "python-executable.txt").exists())
+        self.assertTrue(all((self.root / name).read_bytes() == b"old fixture tooling"
+                            for name in migration.TOOLING_FILES))
+
+    def test_shared_python_interruption_retains_lock_and_supports_reviewed_recovery(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        original_replace = migration._replace
+
+        def interrupt(path, content):
+            if path == self.root / migration.TOOLING_FILES[1]:
+                raise KeyboardInterrupt()
+            return original_replace(path, content)
+
+        with patch.object(migration, "_replace", side_effect=interrupt):
+            with self.assertRaisesRegex(migration.UnsafeStopError, "interrupted"):
+                migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                                  {"ui": "1.0.0", "backend": "1.0.0"})
+        lock = self.runtime / ".npi-host.lock"
+        journal = self.runtime / ".npi-supervisor" / migration.JOURNAL
+        self.assertTrue(lock.is_file())
+        self.assertEqual(json.loads(journal.read_text(encoding="utf-8"))["phase"], "switching")
+        lock.unlink()
+        migration.rollback(self.root)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        self.assertFalse(journal.exists())
+        self.assertTrue(all((self.root / name).read_bytes() == b"old fixture tooling"
+                            for name in migration.TOOLING_FILES))
+
+    def test_shared_python_rollback_refuses_modified_old_runtime(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        result = migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                       {"ui": "1.0.0", "backend": "1.0.0"})
+        (self.root / "python_portable" / "python.exe").write_bytes(b"modified")
+        with self.assertRaises(migration.UnsafeStopError) as raised:
+            migration.rollback(self.root)
+        self.assertIn("Old Python runtime changed", str(raised.exception.__cause__))
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], result["candidate"])
+        self.assertTrue((self.root / "python-executable.txt").is_file())
+        self.assertTrue((self.runtime / ".npi-host.lock").exists())
+
+    def test_shared_python_rollback_refuses_modified_old_deployment(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        result = migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                       {"ui": "1.0.0", "backend": "1.0.0"})
+        (Path(old["deployment"]) / "static" / "index.html").write_bytes(b"corrupt")
+        with self.assertRaises(migration.UnsafeStopError) as raised:
+            migration.rollback(self.root)
+        self.assertIn("deployment differs", str(raised.exception.__cause__))
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], result["candidate"])
+        self.assertTrue((self.root / "python-executable.txt").is_file())
+
+    def test_shared_python_failed_start_keeps_smb_and_can_roll_back(self):
+        from scripts.migrate_shared_python import cleanup, prepare, rollback
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        (self.source / "static" / "index.html").write_bytes(b"broken")
+        package = self._build("app", "1.0.2", ["1.0.2"])
+        before = set(self.share.iterdir())
+        result = prepare(self.root, bundle, plan, package, digest(package), "1.0.2", sys.executable,
+                         host_files, {"ui": "1.0.0", "backend": "1.0.0"})
+        supervisor = Supervisor(self.runtime)
+        with self.assertRaisesRegex(RuntimeError, "failed readiness"):
+            supervisor._start(result["candidate"])
+        with self.assertRaises((OSError, ValueError)):
+            cleanup(self.root)
+        self.assertEqual(set(self.share.iterdir()), before)
+        rollback(self.root)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        self.assertFalse((self.root / "python-executable.txt").exists())
+
+    def test_shared_python_cli_requires_confirmation_and_can_rollback(self):
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        project = Path(__file__).resolve().parents[1]
+        modules = ("scripts/__init__.py", "scripts/migrate_shared_python.py", "scripts/host_supervisor.py",
+                   "scripts/install_supervisor_controller.py", "scripts/release_app.py", "src/__init__.py",
+                   "src/host_control.py", "src/release_packages.py", "src/web_update_engine.py",
+                   "src/supervisor_packages.py", "src/supervisor_state.py")
+        for name in modules:
+            target = bundle / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / name, target)
+        shutil.copyfile(package, bundle / "app.zip")
+        (bundle / "migration.json").write_text(json.dumps({
+            "format": 1, "version": "1.0.1", "appChecksum": digest(package), "tooling": plan,
+            "hostFiles": host_files, "expectedActive": {"ui": "9.9.9", "backend": "9.9.9"},
+        }), encoding="utf-8")
+        (bundle / "NPI Host Manager.exe").write_bytes(b"MZ fixture")
+        (bundle / "NPI_Migrate.bat").write_text("fixture", encoding="utf-8")
+        bundle_files = set(modules) | {"app.zip", "migration.json", "NPI Host Manager.exe", "NPI_Migrate.bat"}
+        bundle_files |= {"payload/" + name for name in plan}
+
+        def write_bundle_manifest():
+            hashes = {name: digest(bundle / name) for name in bundle_files}
+            (bundle / "bundle.json").write_text(json.dumps({
+                "format": 1, "type": "shared-python-migration", "version": "1.0.1", "files": hashes,
+            }), encoding="utf-8")
+
+        write_bundle_manifest()
+        command = [sys.executable, "-B", str(bundle / "scripts" / "migrate_shared_python.py"), "prepare",
+                   "--host-root", str(self.root), "--bundle", str(bundle)]
+        environment = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH="")
+        refused = subprocess.run(command, cwd=self.root, env=environment,
+                                 capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        bundle_manifest_path = bundle / "bundle.json"
+        metadata = json.loads(bundle_manifest_path.read_text(encoding="utf-8"))
+        metadata["notes"] = "PRELIMINARY: not for deployment"
+        bundle_manifest_path.write_text(json.dumps(metadata), encoding="utf-8")
+        draft = subprocess.run(command + ["--confirm-stopped"], cwd=self.root, env=environment,
+                       capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(draft.returncode, 0)
+        self.assertIn("Preliminary", draft.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        write_bundle_manifest()
+        mismatch = subprocess.run(command + ["--confirm-stopped"], cwd=self.root, env=environment,
+                      capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        manifest_path = bundle / "migration.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["expectedActive"] = {"ui": "1.0.0", "backend": "1.0.0"}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        write_bundle_manifest()
+        metadata = json.loads(bundle_manifest_path.read_text(encoding="utf-8"))
+        metadata["notes"] = "PRELIMINARY: not for deployment"
+        bundle_manifest_path.write_text(json.dumps(metadata), encoding="utf-8")
+        check_command = command.copy()
+        check_command[3] = "check"
+        check = subprocess.run(check_command, cwd=self.root, env=environment,
+                       capture_output=True, text=True, timeout=60)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        write_bundle_manifest()
+        bundled_module = bundle / "scripts" / "release_app.py"
+        original_module = bundled_module.read_bytes()
+        bundled_module.write_bytes(original_module + b"\n")
+        tampered = subprocess.run(command + ["--confirm-stopped"], cwd=self.root, env=environment,
+                      capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(tampered.returncode, 0)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+        bundled_module.write_bytes(original_module)
+        result = subprocess.run(command + ["--confirm-stopped"], cwd=self.root, env=environment,
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"]["ui"], "1.0.1")
+        command[3] = "rollback"
+        result = subprocess.run(command + ["--confirm-stopped"], cwd=self.root, env=environment,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("dotnet"), "Windows and .NET SDK required")
+    def test_shared_python_migration_with_host_manager_and_controller(self):
+        from scripts.migrate_shared_python import prepare, rollback
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable, host_files,
+                {"ui": "1.0.0", "backend": "1.0.0"})
+        project = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            ["dotnet", "run", "--project", str(project / "tests" / "HostManager.ProtocolTests"),
+             "--", "configured-controller-lifecycle", str(self.root)],
+            cwd=project, capture_output=True, text=True, timeout=100)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ready", result.stdout)
+        rollback(self.root)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+
+    def test_shared_python_updates_and_restores_startup_manager(self):
+        from scripts import migrate_shared_python as migration
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        candidate = bundle / "NPI Host Manager.exe"
+        candidate.write_bytes(b"MZ new manager fixture")
+        installed = self.root / "manager" / "NPI Host Manager.exe"
+        installed.parent.mkdir()
+        installed.write_bytes(b"MZ old manager fixture")
+        (installed.parent / "settings.json").write_text(json.dumps({"hostRoot": str(self.root)}), encoding="utf-8")
+        migration.prepare(self.root, bundle, plan, package, digest(package), "1.0.1", sys.executable,
+                          host_files, {"ui": "1.0.0", "backend": "1.0.0"})
+        with patch.object(migration, "_startup_manager_path", return_value=installed):
+            tooling = self.root / migration.TOOLING_FILES[0]
+            original_tooling = tooling.read_bytes()
+            tooling.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "Active tooling"):
+                migration.install_manager(self.root, bundle, digest(candidate))
+            self.assertEqual(installed.read_bytes(), b"MZ old manager fixture")
+            tooling.write_bytes(original_tooling)
+            migration.install_manager(self.root, bundle, digest(candidate))
+            self.assertEqual(installed.read_bytes(), candidate.read_bytes())
+            migration.rollback(self.root)
+        self.assertEqual(installed.read_bytes(), b"MZ old manager fixture")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
+
+    def test_shared_python_built_bundle_runs_without_workspace_imports(self):
+        from scripts.build_shared_python_migration import FRESH_FILES, build_bundle
+        from scripts.migrate_shared_python import TOOLING_FILES, UNCHANGED_FILES
+        from scripts.release_app import digest
+        bundle, plan, package, state, old, host_files = self._shared_python_migration_fixture()
+        fresh, controller = self.root / "fresh.zip", self.root / "controller.zip"
+        with zipfile.ZipFile(fresh, "x") as archive:
+            for name in FRESH_FILES:
+                archive.write(self.root / name, name)
+        with zipfile.ZipFile(controller, "x") as archive:
+            for name in set(TOOLING_FILES + UNCHANGED_FILES) - set(FRESH_FILES):
+                archive.write(self.root / name, "payload/" + name)
+        manager = self.root / "manager.exe"
+        manager.write_bytes(b"MZ fixture manager")
+        project = Path(__file__).resolve().parents[1]
+        built = build_bundle(project, fresh, controller, package, manager, self.root / "output",
+                             {"ui": "1.0.0", "backend": "1.0.0"}, "Fixture", "Fixture tests",
+                             baseline_hashes=(digest(fresh), digest(controller)), source_revision="fixture")
+        kit = self.root / "kit"
+        with zipfile.ZipFile(built) as archive:
+            archive.extractall(kit)
+        script = kit / "scripts" / "migrate_shared_python.py"
+        environment = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH="")
+        for action in ("check", "prepare", "rollback"):
+            command = [sys.executable, "-B", str(script), action, "--host-root", str(self.root)]
+            if action != "check":
+                command.append("--confirm-stopped")
+            result = subprocess.run(command, cwd=self.root, env=environment,
+                                    capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], old)
 
     def test_manager_can_supply_an_authenticated_private_control_channel(self):
         address = (r"\\.\pipe\npi-manager-test-" + uuid.uuid4().hex if os.name == "nt"
@@ -352,6 +860,78 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(result["recommendation"]["version"], "1.2.0")
         self.assertEqual(result["recommendation"]["ui"]["version"], "1.1.0")
         self.assertEqual(result["recommendation"]["backend"]["version"], "1.1.0")
+
+    def _install_app(self, content):
+        for version in ('1.1.2', '1.1.9'):
+            self._build('app', version, [version])
+        (self.source / 'static/index.html').write_text(content, encoding='utf-8')
+        self._build('app', '1.1.10', ['1.1.10'])
+        supervisor, errors = self._start_supervisor()
+        candidate = supervisor.handle({'operation': 'check'})['recommendation']
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate['version'], '1.1.10')
+        self.assertTrue((self.share / 'NPI-App-v1.1.2.zip').exists())
+        result = supervisor.handle({'operation': 'apply', 'type': 'pair', 'version': candidate['version'],
+                                    'checksum': candidate['checksum'], 'idempotencyKey': str(uuid.uuid4()),
+                                    'actor': {'id': 1, 'name': 'Tester'}})
+        def send(message, timeout):
+            return request_at(supervisor.control.address, supervisor.control.key, message, timeout)
+        job = wait_until(lambda: _terminal(send, result['jobId']))
+        self.assertEqual(errors, [])
+        return job, supervisor
+
+    def test_app_retention_only_after_healthy_start(self):
+        for name in ('NPI-supervisor-v1.0.0.zip', 'notes.txt', 'NPI-App-v1.0.0.zip.bak'):
+            (self.share / name).touch()
+        job, supervisor = self._install_app('updated')
+        self.assertEqual(job['state'], 'succeeded', job)
+        self.assertEqual(supervisor.data['active']['uiDirectory'], supervisor.data['active']['backendDirectory'])
+        self.assertEqual({path.name for path in self.share.iterdir()}, {
+            'NPI-supervisor-v1.0.0.zip', 'notes.txt', 'NPI-App-v1.0.0.zip.bak',
+            'NPI-App-v1.1.9.zip', 'NPI-App-v1.1.9.zip.sha256',
+            'NPI-App-v1.1.10.zip', 'NPI-App-v1.1.10.zip.sha256'})
+        self.assertIsNone(supervisor.handle({'operation': 'check'})['recommendation'])
+
+    def test_app_cleanup_error_does_not_roll_back_healthy_app(self):
+        with patch('scripts.host_supervisor.prune_apps', side_effect=PermissionError('read only')):
+            job, supervisor = self._install_app('updated')
+        self.assertEqual(job['state'], 'succeeded')
+        self.assertIn('cleanup incomplete', job['message'])
+        self.assertEqual(supervisor.data['active']['ui'], '1.1.10')
+        self.assertEqual(len(list(self.share.iterdir())), 10)
+
+    def test_app_first_transition_preserves_previous_legacy_pair(self):
+        from unittest.mock import patch
+        from scripts.release_app import digest
+        from src.web_update_engine import _prune_apps, _read_pair, build_pair_descriptor
+        for version in ('1.0.1', '1.0.2'):
+            build_pair_descriptor(version, self._build('ui', version, [version]),
+                                  self._build('backend', version, [version]), self.share)
+        package = self._build('app', '1.0.3', ['1.0.3'])
+        backup = self.share / 'NPI-backend-v1.0.2.zip'
+        original = backup.read_bytes()
+        backup.write_bytes(b'corrupt')
+        before = set(self.share.iterdir())
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            _prune_apps(self.share, '1.0.3', digest(package), 'fixture')
+        self.assertEqual(set(self.share.iterdir()), before)
+        backup.write_bytes(original)
+        descriptor = self.share / 'NPI-pair-v1.0.2.json'
+        with patch('src.release_packages.sys') as host:
+            host.version_info = (3, 99)
+            self.assertEqual(_read_pair(self.share, descriptor, None, None, 'fixture', {})['version'], '1.0.2')
+            active = {'version': '1.0.1'}
+            with self.assertRaisesRegex(ValueError, 'Python major/minor'):
+                _read_pair(self.share, descriptor, active, active, 'fixture', {})
+        _prune_apps(self.share, '1.0.3', digest(package), 'fixture')
+        self.assertEqual(len(list(self.share.iterdir())), 7)
+        self.assertEqual(len(list(self.share.glob('*-v1.0.2.*'))), 5)
+
+    def test_app_failed_start_does_not_prune(self):
+        job, supervisor = self._install_app('broken')
+        self.assertEqual(job['state'], 'rolled_back', job)
+        self.assertEqual(supervisor.data['active']['ui'], '1.0.0')
+        self.assertEqual(len(list(self.share.iterdir())), 10)
 
     def test_pair_update_stages_both_components_and_preserves_runtime(self):
         from scripts.release_app import digest

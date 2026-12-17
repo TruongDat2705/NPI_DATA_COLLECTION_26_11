@@ -1,5 +1,12 @@
 # Project Context
 
+## 2026-12-17: App 1.1.32 (source only)
+
+Use [App Update](SMB_RELEASES.md#app-update) instead of publishing pairs. One
+App ZIP, a separate explicit supervisor channel, and host-side retention after
+verified startup. Existing hosts need the one-time tooling transition first.
+The internal pair protocol remains for Host Manager, previous deployments and recovery.
+
 [Mục lục tài liệu](README.md). Các đường dẫn code và lệnh bên dưới tính từ
 project root, không phải từ thư mục `docs/`.
 

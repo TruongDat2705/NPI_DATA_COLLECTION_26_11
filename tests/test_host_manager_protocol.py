@@ -110,6 +110,66 @@ class HostManagerLifecycleTests(unittest.TestCase):
     def setUp(self):
         fixtures.SupervisorProcessTests.setUp(self)
 
+    def test_manager_uses_explicit_external_python_without_internal_runtime(self):
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "host_supervisor.py").write_text("fixture", encoding="utf-8")
+        (self.root / "python-executable.txt").write_text(sys.executable, encoding="utf-8")
+        result = subprocess.run(
+            ["dotnet", "run", "--project", str(PROJECT / "tests" / "HostManager.ProtocolTests"),
+             "--", "configured-lifecycle", str(self.root), str(PROJECT / "scripts" / "host_supervisor.py")],
+            cwd=PROJECT, capture_output=True, text=True, timeout=100)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ready", result.stdout)
+
+    def test_manager_refuses_invalid_explicit_external_python(self):
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "host_supervisor.py").write_text("fixture", encoding="utf-8")
+        (self.root / "python_portable").mkdir()
+        (self.root / "python_portable" / "python.exe").write_bytes(b"fixture")
+        config = self.root / "python-executable.txt"
+        command = ["dotnet", "run", "--project", str(PROJECT / "tests" / "HostManager.ProtocolTests"),
+                   "--", "configured-validate", str(self.root)]
+        for value in (r"..\python_portable\python.exe", r"\\server\share\python.exe",
+                      str(self.root / "missing" / "python.exe")):
+            with self.subTest(value=value):
+                config.write_text(value, encoding="utf-8")
+                result = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_manager_refuses_incomplete_shared_python_migration(self):
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "host_supervisor.py").write_text("fixture", encoding="utf-8")
+        (self.root / "python_portable").mkdir()
+        (self.root / "python_portable" / "python.exe").write_bytes(b"fixture")
+        journal = self.runtime / ".npi-supervisor" / "shared-python-migration.json"
+        command = ["dotnet", "run", "--project", str(PROJECT / "tests" / "HostManager.ProtocolTests"),
+                   "--", "configured-validate", str(self.root)]
+        for phase in ("switching", "rolling_back"):
+            journal.write_text(json.dumps({"format": 1, "phase": phase}), encoding="utf-8")
+            result = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        candidate = json.loads((self.runtime / ".npi-supervisor" / "state.json").read_text(encoding="utf-8"))["active"]
+        record = {"format": 1, "phase": "prepared", "python": sys.executable, "candidate": candidate}
+        journal.write_text(json.dumps(record), encoding="utf-8")
+        missing_config = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+        self.assertNotEqual(missing_config.returncode, 0, missing_config.stdout + missing_config.stderr)
+        (self.root / "python-executable.txt").write_text(sys.executable, encoding="utf-8")
+        record["candidate"]["ui"] = "9.9.9"
+        journal.write_text(json.dumps(record), encoding="utf-8")
+        stale_state = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+        self.assertNotEqual(stale_state.returncode, 0, stale_state.stdout + stale_state.stderr)
+        record["candidate"]["ui"] = candidate["backend"]
+        journal.write_text(json.dumps(record), encoding="utf-8")
+        result = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        state_path = self.runtime / ".npi-supervisor" / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["active"]["ui"] = "1.0.1"
+        state["active"]["backend"] = "1.0.1"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        newer = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True, timeout=100)
+        self.assertEqual(newer.returncode, 0, newer.stdout + newer.stderr)
+
     def test_csharp_manager_starts_and_stops_disposable_supervisor(self):
         import sys
         (self.root / "python_portable").mkdir()

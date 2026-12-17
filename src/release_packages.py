@@ -28,6 +28,7 @@ REQUIRED_FILES = {
     "ui": {"static/index.html", "static/admin.html", "static/login.html", "static/register.html"},
     "backend": {"server.py", "app/__init__.py", "src/database.py"},
 }
+REQUIRED_FILES["app"] = REQUIRED_FILES["ui"] | REQUIRED_FILES["backend"]
 FIELDS = {"format", "type", "version", "files", "sourceRevision", "workingTreeChanges",
           "createdAtUtc", "python", "dependencies", "dependencyFingerprint", "schemaId",
           "compatibleVersions", "notes", "tests"}
@@ -38,7 +39,7 @@ MANIFEST_LIMIT = 4 * 1024 * 1024
 
 def check_package_type(package_type):
     if not isinstance(package_type, str) or package_type not in REQUIRED_FILES:
-        raise ValueError("Release type must be ui or backend.")
+        raise ValueError("Release type must be app, ui or backend.")
 
 
 def allowed_typed_path(name, package_type=None):
@@ -93,6 +94,8 @@ def validate_manifest(manifest):
             or any(type(value) is not int or value < 0 for value in python)):
         raise ValueError("Invalid Python major/minor declaration.")
     versions = manifest["compatibleVersions"]
+    if manifest["type"] == "app" and versions != [manifest["version"]]:
+        raise ValueError("An App release must have a single version.")
     if (not isinstance(versions, list) or not 1 <= len(versions) <= 100
             or any(not isinstance(version, str) for version in versions)
             or len(set(versions)) != len(versions)):
@@ -192,7 +195,7 @@ def read_typed_directory(directory):
 
 def check_host_pair(ui_directory, backend_directory, schema_id):
     ui = read_typed_directory(ui_directory)
-    backend = read_typed_directory(backend_directory)
+    backend = ui if Path(ui_directory) == Path(backend_directory) else read_typed_directory(backend_directory)
     installed = {}
     for name in ui["dependencies"]:
         try:
@@ -206,7 +209,8 @@ def check_host_pair(ui_directory, backend_directory, schema_id):
 def validate_pair(ui, backend, *, schema_id, dependencies, python_version=None):
     validate_manifest(ui)
     validate_manifest(backend)
-    if ui["type"] != "ui" or backend["type"] != "backend":
+    unified = ui['type'] == 'app' and ui == backend
+    if not unified and (ui["type"] != "ui" or backend["type"] != "backend"):
         raise ValueError("Expected a UI manifest followed by a Backend manifest.")
     python_version = tuple(sys.version_info[:2]) if python_version is None else tuple(python_version)
     if ui["schemaId"] != schema_id or backend["schemaId"] != schema_id:
@@ -230,10 +234,10 @@ def build_typed_release(source, output, package_type, version, notes, tests,
     if output.is_relative_to(source / "static") or any(
             output.is_relative_to(source / root) for root in ("app", "src")):
         raise ValueError("Release output cannot be inside packaged source directories.")
-    roots = ("static",) if package_type == "ui" else ("app", "src")
+    roots = {"ui": ("static",), "backend": ("app", "src"), "app": ("static", "app", "src")}[package_type]
     paths = [path for root in roots for path in (source / root).rglob("*")
              if path.is_file() and allowed_typed_path(path.relative_to(source).as_posix(), package_type)]
-    if package_type == "backend":
+    if package_type != "ui":
         paths.append(source / "server.py")
     if not REQUIRED_FILES[package_type].issubset(
             {path.relative_to(source).as_posix() for path in paths}):
@@ -268,7 +272,8 @@ def build_typed_release(source, output, package_type, version, notes, tests,
     }
     validate_manifest(manifest)
     output.mkdir(parents=True, exist_ok=True)
-    package = output / f"NPI-{package_type}-v{version}.zip"
+    label = "App" if package_type == "app" else package_type
+    package = output / f"NPI-{label}-v{version}.zip"
     checksum_file = package.with_suffix(".zip.sha256")
     if package.exists() or checksum_file.exists():
         raise FileExistsError(f"Typed version already published: {package_type} {version}")

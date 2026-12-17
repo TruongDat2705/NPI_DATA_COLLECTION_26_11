@@ -47,6 +47,11 @@ test("shows loaded UI and host Backend versions without hardcoded release identi
   assert.equal(logs.length, 0);
 });
 
+test("one App version when page and host agree", async () => {
+  const { badge } = await render({ backend: "1.0.1" });
+  assert.equal(badge.textContent, "App v1.0.1");
+});
+
 test("does not relabel already loaded UI when host changes version", async () => {
   const { badge } = await render({ ui: "1.0.2" });
   assert.equal(badge.textContent, "UI v1.0.1 · Backend v1.0.0 · Reload for UI v1.0.2");

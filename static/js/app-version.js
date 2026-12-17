@@ -24,6 +24,10 @@
       return;
     }
     if (!isVersion(ui) || !isVersion(backend)) throw new Error("Invalid host version headers.");
+    if (ui === backend && (!loadedUI || loadedUI === ui)) {
+      badge.textContent = `App v${ui}`;
+      return;
+    }
     badge.textContent = `UI v${loadedUI || ui} · Backend v${backend}`;
     if (loadedUI && loadedUI !== ui) badge.textContent += ` · Reload for UI v${ui}`;
     badge.title = "UI loaded in this page and Backend reported by the host at page load.";

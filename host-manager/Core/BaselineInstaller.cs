@@ -100,7 +100,7 @@ public static class BaselineInstaller
                 using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 await input.CopyToAsync(output);
             }
-            var python = Path.Combine(host.Root, "python_portable", "python.exe");
+            var python = host.PythonExecutable;
             if (is111)
                 await RunStepAsync(python, host.Root, Path.Combine(temporary, "preflight_web_pair_111.py"), log);
             await RunStepAsync(python, host.Root, Path.Combine(temporary, "patch_host_pair_updates.py"), log);

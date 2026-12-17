@@ -1,4 +1,4 @@
-"""Install the latest published Supervisor and UI/Backend pair on the host through the Admin web API."""
+"""Install one App release through the Admin web API."""
 
 from http.cookiejar import CookieJar
 import json
@@ -57,13 +57,11 @@ class HostClient:
             raise RuntimeError("This account is not an Administrator.")
 
 
-def _key(version):
-    return tuple(int(part) for part in version.split("."))
-
-
 def describe_status(status):
     active = status.get("active") or {}
     text = f"UI {active.get('ui', '?')} · Backend {active.get('backend', '?')}"
+    if active.get('ui') and active['ui'] == active.get('backend'):
+        text = f"App {active['ui']}"
     return text + (f" · Supervisor {status['supervisorVersion']}" if status.get("supervisorVersion") else "")
 
 
@@ -78,42 +76,32 @@ def _retry(action, log, sleep, deadline, what):
             sleep(5)
 
 
-def next_step(status, catalog, done):
-    supervisor_version = status.get("supervisorVersion")
-    if status.get("supervisorUpdateAvailable") is True and supervisor_version:
-        candidates = [item for item in catalog.get("packages", [])
-                      if item.get("type") == "supervisor" and item.get("compatible") is True
-                      and _key(item["version"]) > _key(supervisor_version)
-                      and f"supervisor:{item['version']}" not in done]
-        if candidates:
-            return max(candidates, key=lambda item: _key(item["version"]))
-    pair = catalog.get("recommendation")
-    if pair and f"pair:{pair['version']}" not in done:
-        return dict(pair, type="pair")
-    return None
-
-
-def install_latest(client, log=print, sleep=time.sleep, timeout=1800):
+def install_latest(client, log=print, sleep=time.sleep, timeout=1800, expected_version=None):
     deadline = time.monotonic() + timeout
-    done = []
+    installed = None
     while True:
         status = _retry(lambda: client.call("GET", "/api/admin/updates/status")[1], log, sleep, deadline,
                         "reading status")
         if not status.get("available"):
             raise RuntimeError(status.get("message") or "Host supervisor is not running.")
-        body = {"includeSupervisor": True} if status.get("supervisorUpdateAvailable") is True else {}
-        code, catalog = _retry(lambda: client.call("POST", "/api/admin/updates/check", body), log, sleep,
+        if installed:
+            if any(status['active'][kind] != installed[kind]['version'] for kind in ('ui', 'backend')):
+                raise RuntimeError('Running App version differs from the confirmed update.')
+            return status
+        code, catalog = _retry(lambda: client.call("POST", "/api/admin/updates/check", {}), log, sleep,
                                deadline, "checking packages")
         if code != 200:
             raise RuntimeError(f"Check failed: {catalog.get('message', f'HTTP {code}')}")
-        step = next_step(status, catalog, done)
+        step = catalog.get('recommendation')
+        if expected_version and (not step or step['version'] != expected_version):
+            raise RuntimeError('Published App not recommended. Check the host updater and SMB share.')
         if not step:
+            if catalog.get('invalidPairCount'):
+                raise RuntimeError('Invalid or incompatible App release.')
             return status
-        label = (f"release {step['version']} (UI {step['ui']['version']}, Backend {step['backend']['version']})"
-                 if step["type"] == "pair" else f"Supervisor {step['version']}")
+        label = f"App {step['version']}"
         log(f"Installing {label}...")
-        done.append(f"{step['type']}:{step['version']}")
-        request = {"type": step["type"], "version": step["version"], "checksum": step["checksum"],
+        request = {"type": "pair", "version": step["version"], "checksum": step["checksum"],
                    "idempotencyKey": str(uuid.uuid4())}
         try:
             code, accepted = client.call("POST", "/api/admin/updates/apply", request)
@@ -137,4 +125,5 @@ def install_latest(client, log=print, sleep=time.sleep, timeout=1800):
             if time.monotonic() > deadline:
                 raise RuntimeError(f"Update {job_id} did not finish in time; check Admin > Updates.")
         if last != "succeeded":
-            raise RuntimeError(f"{label} ended as {last}; remaining steps were not started.")
+            raise RuntimeError(f"{label} ended as {last}.")
+        installed = step

@@ -5,6 +5,24 @@ Cập nhật gần nhất: **2026-12-17**. Tài liệu này theo dõi phiên b�
 
 ## Phiên bản mới nhất
 
+**App 1.1.33**: đã publish lên SMB để thử cập nhật qua web; chưa xác nhận
+cài lên host. File App và dependency giống 1.1.32; không chạy test mới trước
+khi publish theo yêu cầu. SHA-256:
+`5c3f0616553b47764bf356be904c752a50728a28d407468eed296537d6677429`.
+Operator đã xác nhận host chạy UI/Backend 1.1.32 và kiểm tra luồng thực tế.
+
+**App 1.1.32**: đã publish lên SMB và operator xác nhận cài lên host. Một ZIP cho
+toàn bộ App, Supervisor riêng, giữ hai bản sau khi cài thành công. Gói chuyển
+Python 3.15 và batch chạy một lần cũng đã publish trong `host-tools`.
+Xem [chuyển đổi host](SMB_RELEASES.md#app-update). Bảng dưới là lịch sử phát hành.
+
+- App ZIP SHA-256: `93602fb6333f69888af63d3704704429583709a2d41291dcbf49c1559e1d2553`.
+- Gói chuyển đổi SHA-256: `62c9af07f8ef1531406d509487568bf21226bbdce7f8ef2cb6854895063d43b8`.
+- Batch khởi chạy SHA-256: `312bddcb5f6a3630510b8a253b016e2705979b4e658002290527af9de38f6a64`.
+- Source revision `55086aec0a87d55a075e792cbd85cd9321290c02`, có thay đổi chưa commit; App manifest ghi chi tiết.
+- Python 3.15: 335 test và 130 subtest đạt trong lần hồi quy một phần; JavaScript 84 test đạt. Các test migration tập trung đạt; ba module test lịch sử bị loại, chưa diễn tập restart Python 3.11.
+- Health production do operator kiểm tra báo UI/Backend `1.1.32`; publish không đồng nghĩa deploy.
+
 | Nội dung | Trạng thái |
 |---|---|
 | UI mới nhất đã tạo & publish | **1.1.31**; pair descriptor và ZIP/checksum đã đọc lại từ SMB; tương thích UI/Backend `1.1.29`, `1.1.30`, `1.1.31`, schema `npi-fresh-baseline-1`, Python 3.11 |
@@ -94,6 +112,7 @@ Cập nhật gần nhất: **2026-12-17**. Tài liệu này theo dõi phiên b�
 | Supervisor smoke | `1.0.1` đã publish `releases/NPI-supervisor-v1.0.1.zip`; SHA-256 `dd8996ed25b5bc6cfbb431f5e651457904ceb77cf12d20b84429a6f6793e4288` |
 | Host Manager 1.0.4 EXE | SHA-256 `14ff5d11e77ce1de247f66a0ed68246c11752d44e430551bdfe1bca919c39a0a`; operator báo thao tác hoàn tất, version chưa kiểm tra độc lập |
 | Host Manager 1.0.5 | EXE thêm log bền vững đã build local; SHA-256 `ed0f8e642638935df27748d5d1419c16c230298f8b5553b0380e4205a30b539f`; chưa publish hoặc cài host |
+| Host Manager 1.0.6 | Hỗ trợ cấu hình Python local ngoài host và chặn journal chuyển đổi chưa hoàn tất; đã build candidate, chưa publish hoặc cài host |
 | Baseline nhúng trong Host Manager | UI/Backend `1.1.2`; SHA-256 `ee9bf740ef8ec716518f30b24d39c951e9032130ef7d1a2f34946242e9c9c238` |
 | Host Manager 1.0.3 EXE | SHA-256 `52534d4fb6deddea0623b0211c2cdc51684fc7efacf9e75177ba882f1fb7ee4c` |
 | Phát hành | Cặp `1.1.21`, `1.1.20`, `1.1.19`, `1.1.18`, `1.1.17`, `1.1.16` & `1.1.15` (UI/Backend, Python 3.11), `1.1.14` (superseded do đóng gói nhầm Python 3.14), cùng các bản trước `1.1.3`–`1.1.13`, controller `1.0.0`, supervisor `1.0.1` và Manager `1.0.4` đã publish trên SMB; ZIP/hash/catalog đọc lại thành công |

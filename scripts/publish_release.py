@@ -1,15 +1,16 @@
-"""Test, build and publish the next UI/Backend pair (and supervisor when changed) to SMB."""
+"""Publish one App release, or explicitly publish only the host supervisor."""
 
 import argparse
 import getpass
-import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,8 @@ if str(PROJECT) not in sys.path:
 from scripts.host_update_client import DEFAULT_HOST_URL, HostClient, Unavailable, describe_status, install_latest
 from scripts.release_app import check_version, digest, local_path
 from src.release_packages import build_typed_release, verify_typed_archive
-from src.supervisor_packages import build_supervisor_release, verify_supervisor_archive
-from src.web_update_engine import PAIR_NAME, SUPERVISOR_NAME, _checksum, build_pair_descriptor
+from src.supervisor_packages import build_supervisor_release
+from src.web_update_engine import APP_NAME, PAIR_NAME, SUPERVISOR_NAME, _checksum
 
 
 DEFAULT_SHARE = r"\\Saigon\osv\Operations\public_folder\TRINH_CAO\SharedApps\NPI_DATA_COLLECTION\releases"
@@ -49,15 +50,21 @@ def _verified(package):
 
 
 def read_share_state(share):
-    pair_path, _ = _latest(share, PAIR_NAME)
-    if pair_path is None:
-        raise ValueError("No published release pair found on the share.")
-    pair = json.loads(pair_path.read_text(encoding="utf-8"))
-    ui = verify_typed_archive(_verified(share / f"NPI-ui-v{pair['ui']['version']}.zip"))
-    supervisor_path, supervisor_version = _latest(share, SUPERVISOR_NAME)
-    supervisor = verify_supervisor_archive(_verified(supervisor_path)) if supervisor_path else None
-    return {"pair": pair, "schemaId": ui["schemaId"], "supervisorVersion": supervisor_version,
-            "supervisorHash": supervisor["files"]["scripts/host_supervisor.py"] if supervisor else None}
+    pair_path, previous = _latest(share, PAIR_NAME)
+    package, version = _latest(share, APP_NAME)
+    if package and (not previous or _key(version) >= _key(previous)):
+        manifest = verify_typed_archive(_verified(package))
+        if (manifest['type'], manifest['version']) != ('app', version):
+            raise ValueError('App identity mismatch.')
+        pair = {'version': version, 'ui': {'version': version}, 'backend': {'version': version}}
+    elif pair_path:
+        pair = json.loads(pair_path.read_text(encoding="utf-8"))
+        check_version(pair['ui']['version'])
+        check_version(pair['backend']['version'])
+        manifest = verify_typed_archive(_verified(share / f"NPI-ui-v{pair['ui']['version']}.zip"))
+    else:
+        raise ValueError('No App or legacy release found on the share.')
+    return {"pair": pair, "schemaId": manifest["schemaId"], "supervisorVersion": _latest(share, SUPERVISOR_NAME)[1]}
 
 
 PYTHON_TEST_RUNNER = """
@@ -108,50 +115,54 @@ def skipped_tests(source):
 
 
 def _copy_new(source, target):
-    # "xb" refuses to replace a version that already exists on the share.
-    with source.open("rb") as reader, target.open("xb") as writer:
-        shutil.copyfileobj(reader, writer, 1024 * 1024)
-    if hashlib.sha256(target.read_bytes()).hexdigest() != digest(source):
-        raise ValueError(f"Read-back verification failed: {target.name}")
+    temporary = target.with_name("." + target.name + "." + uuid.uuid4().hex + ".new")
+    try:
+        with source.open("rb") as reader, temporary.open("xb") as writer:
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+            writer.flush()
+            os.fsync(writer.fileno())
+        if digest(temporary) != digest(source):
+            raise ValueError(f"Read-back verification failed: {target.name}")
+        if os.name == "nt":
+            os.rename(temporary, target)
+        else:
+            os.link(temporary, target)
+            temporary.unlink()
+        if digest(target) != digest(source):
+            raise ValueError(f"Published file verification failed: {target.name}")
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
-def publish(source, share, output, version=None, notes="", test_runner=run_tests, upload=True):
+def publish(source, share, output, version=None, notes="", test_runner=run_tests, upload=True, host_only=False):
     source, share, output = Path(source).resolve(), Path(share), local_path(output)
     state = read_share_state(share)
     previous = state["pair"]
-    version = version or _bump(previous["version"])
-    if _key(version) <= _key(previous["version"]):
-        raise ValueError(f"Version {version} must be newer than published {previous['version']}.")
-    if any((share / name).exists() for name in (
-            f"NPI-ui-v{version}.zip", f"NPI-backend-v{version}.zip", f"NPI-pair-v{version}.json")):
+    current = state['supervisorVersion'] if host_only else previous['version']
+    version = version or (_bump(current) if current else '1.0.0')
+    check_version(version)
+    if current and _key(version) <= _key(current):
+        raise ValueError(f"Version {version} must be newer than published {current}.")
+    labels = ('supervisor',) if host_only else ('App', 'ui', 'backend')
+    if any((share / f'NPI-{label}-v{version}.zip{suffix}').exists() for label in labels for suffix in ('', '.sha256')):
         raise FileExistsError(f"Version {version} already exists on the share.")
     notes = notes.strip() or f"Release {version}."
-    print(f"Publishing {version} (current {previous['version']}).", flush=True)
+    print(f"Publishing {labels[0]} {version} (current {current}).", flush=True)
     tests = test_runner(source)
     print(tests, flush=True)
-    target = output / f"publish-v{version}"
+    target = output / (f"host-v{version}" if host_only else f"publish-v{version}")
     if target.exists():
         raise FileExistsError(f"Local build folder already exists: {target}")
     schema = state["schemaId"]
-    ui = build_typed_release(source, target, "ui", version, notes, tests, schema,
-                             list(dict.fromkeys([previous["backend"]["version"], version])))
-    backend = build_typed_release(source, target, "backend", version, notes, tests, schema,
-                                  list(dict.fromkeys([previous["ui"]["version"], version])))
-    pair = build_pair_descriptor(version, ui, backend, target)
-    files = [ui, ui.with_suffix(".zip.sha256"), backend, backend.with_suffix(".zip.sha256")]
-    supervisor_version = None
-    current = hashlib.sha256((source / "scripts" / "host_supervisor.py").read_bytes()).hexdigest()
-    if current != state["supervisorHash"]:
-        supervisor_version = _bump(state["supervisorVersion"]) if state["supervisorVersion"] else "1.0.0"
-        if (share / f"NPI-supervisor-v{supervisor_version}.zip").exists():
-            raise FileExistsError(f"Supervisor {supervisor_version} already exists on the share.")
+    supervisor_version = version if host_only else None
+    if host_only:
         pairs = [{"ui": previous["ui"]["version"], "backend": previous["backend"]["version"]}]
-        if pairs[0] != {"ui": version, "backend": version}:
-            pairs.append({"ui": version, "backend": version})
-        supervisor = build_supervisor_release(source, target, supervisor_version, notes, tests, schema, pairs)
-        files += [supervisor, supervisor.with_suffix(".zip.sha256")]
+        package = build_supervisor_release(source, target, version, notes, tests, schema, pairs)
+    else:
+        package = build_typed_release(source, target, 'app', version, notes, tests, schema, [version])
     if upload:
-        for path in [*files, pair]:
+        for path in (package, package.with_suffix('.zip.sha256')):
             _copy_new(path, share / path.name)
             print(f"Published {path.name}", flush=True)
     return {"version": version, "supervisorVersion": supervisor_version, "folder": target, "tests": tests}
@@ -159,7 +170,8 @@ def publish(source, share, output, version=None, notes="", test_runner=run_tests
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", help="Defaults to the next patch after the latest published pair.")
+    parser.add_argument("--version", help="Defaults to the next patch in the selected channel.")
+    parser.add_argument("--host-only", action="store_true", help="Publish only the host supervisor.")
     parser.add_argument("--notes", default="", help="Short release notes.")
     parser.add_argument("--share", type=Path, default=Path(DEFAULT_SHARE))
     parser.add_argument("--output", type=Path, default=PROJECT / "release")
@@ -172,6 +184,8 @@ def main():
     parser.add_argument("--host-url", default=DEFAULT_HOST_URL)
     arguments = parser.parse_args()
     install = arguments.install or arguments.install_only
+    if install and arguments.host_only:
+        parser.error('Install host updates separately in Admin > Updates.')
     if install and arguments.build_only:
         parser.error("--build-only cannot be combined with --install.")
     client = None
@@ -187,24 +201,25 @@ def main():
     if not arguments.install_only:
         try:
             result = publish(PROJECT, arguments.share, arguments.output, arguments.version,
-                             arguments.notes, upload=not arguments.build_only,
+                             arguments.notes, upload=not arguments.build_only, host_only=arguments.host_only,
                              test_runner=skipped_tests if arguments.skip_tests else run_tests)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"PUBLISH FAILED: {error}", file=sys.stderr)
             return 1
-        supervisor = f", Supervisor {result['supervisorVersion']}" if result["supervisorVersion"] else ""
+        label = 'Supervisor' if arguments.host_only else 'App'
         action = "Built (not published)" if arguments.build_only else "Published"
-        print(f"{action}: release {result['version']}{supervisor}. Files: {result['folder']}")
+        print(f"{action}: {label} {result['version']}. Files: {result['folder']}")
     if not install:
         if not arguments.build_only:
-            print("Next: open Admin > Updates and click Update all, or rerun with --install-only.")
+            print('Next: Admin > Updates > Check updates > select Supervisor.' if arguments.host_only
+                else 'Next: Admin > Updates > Update App, or rerun with --install-only.')
         return 0
     try:
-        status = install_latest(client)
+        status = install_latest(client, expected_version=None if arguments.install_only else result['version'])
     except (RuntimeError, Unavailable) as error:
         print(f"INSTALL FAILED: {error}", file=sys.stderr)
         return 1
-    print(f"Host up to date: {describe_status(status)}")
+    print(f"Active: {describe_status(status)}")
     return 0
 
 

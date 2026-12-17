@@ -27,7 +27,7 @@ from src.release_packages import check_host_pair, read_typed_directory
 from src.supervisor_packages import read_supervisor_directory, validate_supervisor_compatibility
 from src.supervisor_state import State, now
 from src.web_update_engine import (backup_runtime, catalog, compose,
-                                   database_schema_digest, protect_path, stage, stage_pair,
+                                   database_schema_digest, protect_path, prune_apps, stage, stage_pair,
                                    stage_supervisor)
 
 
@@ -491,7 +491,15 @@ class Supervisor:
             with self.state.lock:
                 self.data["previous"] = old
                 self.data["active"] = candidate
-                self._job(job_id, "succeeded", "Update completed.")
+                self.state.save()
+            message = 'Update completed.'
+            if job['type'] == 'pair' and ui == backend:
+                try:
+                    prune_apps(self.share, job['version'], job['intent']['checksum'], self.data['schemaId'])
+                except (OSError, RuntimeError, ValueError) as error:
+                    logger.warning('App installed; SMB cleanup incomplete: %s', error)
+                    message += ' SMB cleanup incomplete. Check host logs and share permissions.'
+            self._job(job_id, 'succeeded', message)
         except Exception as error:
             if not stopped:
                 if lifecycle_owned and self.process is not None and self.process.poll() is None:

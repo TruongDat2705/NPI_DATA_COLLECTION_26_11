@@ -50,6 +50,11 @@ The initial deployment steps below are not an update procedure.
 
 ### Developer handoff and release procedure
 
+**App 1.1.32 onward (source, not confirmation of deployment).** Follow the
+[App update runbook](SMB_RELEASES.md#app-update). The default publisher sends
+one complete App ZIP plus SHA-256. Host tooling is a separate operator action.
+Earlier paired instructions below are for legacy hosts only.
+
 Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for architecture and
 [deployment requirements](DEPLOYMENT_REQUIREMENTS.md)
 for the release contract. These instructions apply to human developers as

@@ -21,8 +21,9 @@ Xem [hướng dẫn chạy server](docs/PROJECT_GUIDE.md#server-deployment).
 ## Developer handoff and release procedure
 
 Xem [quy trình cập nhật](docs/PROJECT_GUIDE.md#developer-handoff-and-release-procedure).
-Có [workflow release qua SMB](docs/SMB_RELEASES.md): build ZIP, stage local,
-chọn version chạy với dữ liệu local cố định. Chưa tự migrate/rollback.
+Có [workflow App update qua SMB và web](docs/SMB_RELEASES.md#app-update):
+publish một ZIP, sau đó Admin kích hoạt trên web với dữ liệu local được giữ lại.
+Không tự nâng dependency, migrate schema hoặc khôi phục database cũ.
 
 Các lệnh trong tài liệu chạy từ project root. Không ghi đè dữ liệu và secret
 trên server bằng bản sao từ máy dev.

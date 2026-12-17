@@ -1,4 +1,5 @@
 from contextlib import contextmanager, closing
+import os
 from pathlib import Path
 import shutil
 import unittest
@@ -11,6 +12,12 @@ import sqlite3
 
 
 class UpdateEngineTests(unittest.TestCase):
+    def test_worker_loads_when_python_excludes_working_directory(self):
+        from src.web_update_engine import _worker
+        with patch.dict(os.environ, {"PYTHONSAFEPATH": "1", "PYTHONPATH": ""}):
+            with self.assertRaisesRegex(ValueError, "Unknown release worker operation"):
+                _worker("unknown", [], 10)
+
     def test_schema_digest_changes_only_for_schema_changes(self):
         connection = sqlite3.connect(":memory:")
         try:

@@ -22,6 +22,7 @@ public sealed class HostService : IDisposable
     private string? lastObservedVersions;
 
     public string Root { get; }
+    public string PythonExecutable => executable;
     public bool IsRunning => process is { HasExited: false };
     public bool HasPending => pending != null;
     public int InvalidPairCount { get; private set; }
@@ -32,7 +33,18 @@ public sealed class HostService : IDisposable
     {
         Root = ValidateRoot(root);
         runtime = Path.Combine(Root, "runtime");
-        var hostPython = Path.Combine(Root, "python_portable", "python.exe");
+        var migration = Path.Combine(runtime, ".npi-supervisor", "shared-python-migration.json");
+        if (File.Exists(migration))
+        {
+            var journal = new FileInfo(migration);
+            if ((journal.Attributes & FileAttributes.ReparsePoint) != 0 || journal.Length > 4 * 1024 * 1024)
+                throw new InvalidDataException("Invalid Python migration journal.");
+            using var record = JsonDocument.Parse(File.ReadAllBytes(migration));
+            if (record.RootElement.GetProperty("format").GetInt32() != 1 ||
+                record.RootElement.GetProperty("phase").GetString() != "prepared")
+                throw new InvalidDataException("Python migration is incomplete; recover before starting.");
+        }
+        var hostPython = ResolveHostPython(Root);
         var hostSupervisor = Path.Combine(Root, "scripts", "host_supervisor.py");
         var hostController = Path.Combine(Root, "scripts", "host_controller.py");
         var statePath = Path.Combine(runtime, ".npi-supervisor", "state.json");
@@ -54,11 +66,56 @@ public sealed class HostService : IDisposable
             !string.Equals(Path.GetFullPath(state.RootElement.GetProperty("runtime").GetString()!),
                            runtime, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Supervisor state does not match the host runtime.");
+        if (File.Exists(migration))
+        {
+            using var record = JsonDocument.Parse(File.ReadAllBytes(migration));
+            var candidate = record.RootElement.GetProperty("candidate");
+            var active = state.RootElement.GetProperty("active");
+            var candidateUi = candidate.GetProperty("ui").GetString();
+            var candidateBackend = candidate.GetProperty("backend").GetString();
+            var activeUi = active.GetProperty("ui").GetString();
+            var activeBackend = active.GetProperty("backend").GetString();
+            if (!File.Exists(Path.Combine(Root, "python-executable.txt")) ||
+                !string.Equals(hostPython, record.RootElement.GetProperty("python").GetString(), StringComparison.OrdinalIgnoreCase) ||
+                candidateUi != candidateBackend || activeUi != activeBackend)
+                throw new InvalidDataException("Prepared migration Python or App identity does not match.");
+            if (candidateUi == activeUi)
+            {
+                foreach (var name in new[] {"uiDirectory", "backendDirectory", "deployment"})
+                    if (!string.Equals(candidate.GetProperty(name).GetString(), active.GetProperty(name).GetString(),
+                                       StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Prepared migration deployment does not match.");
+            }
+            else if (!Version.TryParse(candidateUi, out var expectedVersion) ||
+                     !Version.TryParse(activeUi, out var activeVersion) || activeVersion <= expectedVersion)
+                throw new InvalidDataException("Active App does not match the prepared migration.");
+        }
         executable = executableOverride ?? hostPython;
         this.activityLog = activityLog;
         if (File.Exists(hostController) && (File.GetAttributes(hostController) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Host controller cannot be a link or junction.");
         supervisor = supervisorOverride ?? (File.Exists(hostController) ? hostController : hostSupervisor);
+    }
+
+    private static string ResolveHostPython(string root)
+    {
+        var config = Path.Combine(root, "python-executable.txt");
+        if (!File.Exists(config)) return Path.Combine(root, "python_portable", "python.exe");
+        var info = new FileInfo(config);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > 32768)
+            throw new InvalidDataException("Invalid Python configuration file.");
+        var executable = File.ReadAllText(config).Trim();
+        if (!Path.IsPathFullyQualified(executable) || executable.StartsWith(@"\\") ||
+            !string.Equals(Path.GetFileName(executable), "python.exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Python executable must be an absolute local python.exe path.");
+        executable = Path.GetFullPath(executable);
+        if (new DriveInfo(Path.GetPathRoot(executable)!).DriveType == DriveType.Network ||
+            !File.Exists(executable) || (File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Configured Python executable is unavailable or unsafe.");
+        for (var directory = new FileInfo(executable).Directory; directory != null; directory = directory.Parent)
+            if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Python folders cannot contain links or junctions.");
+        return executable;
     }
 
     private static string ValidateRoot(string root)

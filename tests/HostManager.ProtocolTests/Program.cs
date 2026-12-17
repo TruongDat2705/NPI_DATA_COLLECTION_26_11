@@ -51,6 +51,33 @@ if (args[0] == "install")
     return;
 }
 
+if (args[0] == "configured-lifecycle")
+{
+    using var manager = new HostService(args[1], supervisorOverride: args[2]);
+    await manager.StartAsync();
+    var status = await manager.StatusAsync();
+    Console.WriteLine(status.GetProperty("ready").GetBoolean() ? "ready" : "not-ready");
+    await manager.StopAsync();
+    return;
+}
+
+if (args[0] == "configured-controller-lifecycle")
+{
+    using var manager = new HostService(args[1]);
+    await manager.StartAsync();
+    var status = await manager.StatusAsync();
+    Console.WriteLine(status.GetProperty("ready").GetBoolean() ? "ready" : "not-ready");
+    await manager.StopAsync();
+    return;
+}
+
+if (args[0] == "configured-validate")
+{
+    using var manager = new HostService(args[1]);
+    Console.WriteLine(manager.PythonExecutable);
+    return;
+}
+
 if (args[0] is "lifecycle" or "update" or "controller-lifecycle" or "lifecycle-log" or "update-log")
 {
     var activity = args[0] is "lifecycle-log" or "update-log" ? new HostActivityLog(args[4]) : null;
