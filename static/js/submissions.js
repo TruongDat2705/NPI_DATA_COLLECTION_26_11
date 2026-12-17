@@ -75,6 +75,12 @@ function _applyUploadResult(result, requestId, resultId, isCombined, fileCount =
       <span class="tag upload-status-tag">${fileCount} file(s) uploaded.</span>
     `;
   }
+  if (Array.isArray(result.previousFileComments)) {
+    const prevEl = document.getElementById(`prevComments-${requestId}`);
+    if (prevEl) {
+      prevEl.innerHTML = previousFileCommentsMarkup(result.previousFileComments);
+    }
+  }
 }
 
 async function uploadExcel(
@@ -221,6 +227,53 @@ function submissionCommentItemsMarkup(comments) {
       </div>
     `;
   }).join("");
+}
+
+function previousFileCommentsMarkup(previousFiles) {
+  const entries = (Array.isArray(previousFiles) ? previousFiles : [])
+    .filter(item => Array.isArray(item?.comments) && item.comments.length > 0);
+  if (!entries.length) return "";
+  const totalComments = entries.reduce((sum, item) => sum + item.comments.length, 0);
+  return `
+    <details class="previous-file-comments-panel">
+      <summary>Previous File Comments (${totalComments})</summary>
+      <div class="previous-file-comments-list">
+        ${entries.map(item => {
+          const sid = item.submission_id || item.submissionId || "";
+          const fname = item.original_name || item.fileName || sid;
+          const uploadedAtRaw = item.uploaded_at || item.uploadedAt || "";
+          const uploadedAtText = uploadedAtRaw
+            ? (typeof formatSubmissionTimestamp === "function"
+              ? formatSubmissionTimestamp(uploadedAtRaw)
+              : typeof formatActivityDate === "function"
+              ? formatActivityDate(uploadedAtRaw)
+              : String(uploadedAtRaw))
+            : "";
+          return `
+            <div class="previous-file-comment-group" data-submission-id="${E(sid)}">
+              <div class="previous-file-comment-header">
+                <div class="submission-file-meta">
+                  <b>${E(fname)}</b>
+                  ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
+                  ${item.uploaded_by && uploadedAtText
+                    ? `<span class="muted">Uploaded by ${E(item.uploaded_by)} · ${E(uploadedAtText)}</span>`
+                    : item.uploaded_by
+                    ? `<span class="muted">Uploaded by ${E(item.uploaded_by)}</span>`
+                    : uploadedAtText
+                    ? `<span class="muted">${E(uploadedAtText)}</span>`
+                    : ""}
+                </div>
+                ${sid ? `<button type="button" onclick="openPreview(${J(sid)})">Preview</button>` : ""}
+              </div>
+              <div class="submission-comments">
+                ${submissionCommentItemsMarkup(item.comments)}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </details>
+  `;
 }
 
 function submissionFileListMarkup(
@@ -417,6 +470,12 @@ async function removePendingSubmission(
     if (resultContainer) {
       resultContainer.innerHTML = `<span class="tag upload-status-tag">File removed. ${activeList.length} file(s) active.</span>`;
     }
+    if (Array.isArray(result?.previousFileComments)) {
+      const prevEl = document.getElementById(`prevComments-${requestId}`);
+      if (prevEl) {
+        prevEl.innerHTML = previousFileCommentsMarkup(result.previousFileComments);
+      }
+    }
   } catch (error) {
     alert(error.message);
   }
@@ -578,6 +637,7 @@ async function openPreview(
     const previewType = preview.previewType || "excel";
     selection = null;
 
+    const readOnlyArchive = Boolean(preview.readOnlyArchive);
     if (previewType !== "excel") {
       const inlineUrl = preview.inlineUrl
         || `/api/submissions/${encodeURIComponent(submissionId)}/preview/file`;
@@ -631,9 +691,11 @@ async function openPreview(
         <button type="button" onclick="returnFromPreview()">Back</button>
         <h3>File Preview: ${E(preview.fileName)}</h3>
         <p class="muted">Data analysis is only available for Excel (.xlsx, .xlsm) files.</p>
-        <div class="controls">
-          <button type="button" id="previewDownloadButton">Download</button>
-        </div>
+        ${readOnlyArchive ? "" : `
+          <div class="controls">
+            <button type="button" id="previewDownloadButton">Download</button>
+          </div>
+        `}
         ${bodyMarkup}
       `;
       window.previewData = null;
@@ -666,10 +728,12 @@ async function openPreview(
         ${E(preview.fileName)}
       </h3>
 
-      <div class="preview-workbook-actions" role="group" aria-label="Workbook actions">
-        <button id="previewAnalysisButton" type="button" aria-expanded="false"
-          onclick="togglePreviewAnalysis(${J(submissionId)})">Show Data Analysis</button>
-      </div>
+      ${readOnlyArchive ? "" : `
+        <div class="preview-workbook-actions" role="group" aria-label="Workbook actions">
+          <button id="previewAnalysisButton" type="button" aria-expanded="false"
+            onclick="togglePreviewAnalysis(${J(submissionId)})">Show Data Analysis</button>
+        </div>
+      `}
 
       <div class="controls">
         <button onclick="copySelected()">
@@ -679,12 +743,14 @@ async function openPreview(
           Copy Entire Sheet
         </button>
 
-        <button
-          type="button"
-          id="previewDownloadButton"
-        >
-          Download
-        </button>
+        ${readOnlyArchive ? "" : `
+          <button
+            type="button"
+            id="previewDownloadButton"
+          >
+            Download
+          </button>
+        `}
       </div>
 
       <div class="spreadsheet">

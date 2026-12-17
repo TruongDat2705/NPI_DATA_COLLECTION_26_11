@@ -1,3 +1,4 @@
+import sqlite3
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 
@@ -43,6 +44,7 @@ from src.process_template_engine import (
 )
 from src.request_metadata_store import (
     add_submission_comment,
+    extract_commented_removed_submissions,
     load_request_metadata,
     update_group_operator_note,
     update_request_active_submissions,
@@ -102,6 +104,27 @@ def _active_submissions_for_request(connection, request_id, role="OPERATOR"):
     return all_rows
 
 
+def load_previous_commented_submissions(connection, request_id, submission_comments=None):
+    """Fetch previously submitted (now removed/replaced) files that still carry Owner comments."""
+    comments_map = submission_comments if isinstance(submission_comments, dict) else {}
+    if not comments_map:
+        return []
+    try:
+        rows = connection.execute(
+            """
+            SELECT submission_id, status, version, original_name,
+                   uploaded_by, uploaded_at, submitted_at
+            FROM submissions
+            WHERE request_id = ? AND status = 'REMOVED' AND submitted_at IS NOT NULL
+            ORDER BY version DESC
+            """,
+            (request_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return extract_commented_removed_submissions(rows, submission_comments=comments_map)
+
+
 PROJECT_ROOT = get_application_root()
 
 STORAGE_PATH = (
@@ -135,7 +158,7 @@ submission_blueprint = Blueprint(
 )
 
 
-def get_authorized_submission_request(submission):
+def get_authorized_submission_request(submission, *, allow_commented_removed=False):
     role = getattr(current_user, "approved_role", None)
     if role not in ("ADMIN", "OWNER", "OPERATOR"):
         return None, (jsonify({
@@ -143,14 +166,26 @@ def get_authorized_submission_request(submission):
             "message": "Permission denied.",
         }), 403)
 
+    is_commented_removed = False
     if submission.get("status") == "REMOVED":
-        return None, (jsonify({
-            "status": "NOT_FOUND",
-            "message": "Submission was not found.",
-        }), 404)
+        if not allow_commented_removed or not submission.get("submitted_at"):
+            return None, (jsonify({
+                "status": "NOT_FOUND",
+                "message": "Submission was not found.",
+            }), 404)
+        db_path = _db_path_or_none()
+        meta = load_request_metadata(submission["request_id"], database_path=db_path) if db_path else {}
+        thread = (meta.get("submissionComments") or {}).get(submission.get("submission_id"))
+        if not isinstance(thread, list) or not thread:
+            return None, (jsonify({
+                "status": "NOT_FOUND",
+                "message": "Submission was not found.",
+            }), 404)
+        is_commented_removed = True
 
     if (
         role == "OWNER"
+        and not is_commented_removed
         and submission.get("status") != "SUBMITTED"
     ):
         return None, (jsonify({
@@ -166,16 +201,33 @@ def get_authorized_submission_request(submission):
             "SELECT * FROM requests WHERE request_id = ?",
             (submission["request_id"],),
         ).fetchone()
+        owner_authorized = (
+            not is_commented_removed
+            or (
+                request_row is not None
+                and request_row["created_by_user_id"] is not None
+                and str(request_row["created_by_user_id"]) == str(current_user.user_id)
+            )
+        )
         authorized = (
             request_row is not None
             and (
-                role in ("ADMIN", "OWNER")
+                role == "ADMIN"
+                or (role == "OWNER" and owner_authorized)
                 or (
                     role == "OPERATOR"
-                    and operator_can_access_request_files(
-                        connection,
-                        dict(request_row),
-                        current_user.user_id,
+                    and (
+                        operator_assigned_to_request(
+                            connection,
+                            dict(request_row),
+                            current_user.user_id,
+                        )
+                        if is_commented_removed
+                        else operator_can_access_request_files(
+                            connection,
+                            dict(request_row),
+                            current_user.user_id,
+                        )
                     )
                 )
             )
@@ -741,6 +793,7 @@ def upload_submission(request_id):
     result.setdefault("fileName", prepared_uploads[-1][0])
     db_path = _db_path_or_none()
     active_submissions = []
+    previous_file_comments = []
     with database.connect() as connection:
         request_row = connection.execute(
             "SELECT * FROM requests WHERE request_id = ?",
@@ -828,6 +881,11 @@ def upload_submission(request_id):
                 request_id,
                 role=current_user.approved_role,
             )
+            previous_file_comments = load_previous_commented_submissions(
+                connection,
+                request_id,
+                submission_comments=meta.get("submissionComments"),
+            )
 
         record_audit(
             connection,
@@ -894,6 +952,7 @@ def upload_submission(request_id):
 
     result["uploaded"] = uploaded_results
     result["activeSubmissions"] = active_submissions
+    result["previousFileComments"] = previous_file_comments
     result["canRemove"] = can_replace if is_post_submit else authorized
     result["canReplace"] = can_replace
     return jsonify(result), 201
@@ -941,6 +1000,7 @@ def delete_uploaded_submission(submission_id):
     db_path = _db_path_or_none()
     now = utc_now_text()
     active_submissions = []
+    previous_file_comments = []
     with database.connect() as connection:
         if db_path is not None:
             meta = load_request_metadata(request_id, database_path=db_path)
@@ -961,6 +1021,11 @@ def delete_uploaded_submission(submission_id):
                 request_id,
                 role=current_user.approved_role,
             )
+            previous_file_comments = load_previous_commented_submissions(
+                connection,
+                request_id,
+                submission_comments=meta.get("submissionComments"),
+            )
         record_audit(
             connection,
             current_user.user_id,
@@ -975,6 +1040,7 @@ def delete_uploaded_submission(submission_id):
         "status": "COMPLETED",
         "removedSubmissionId": submission_id,
         "activeSubmissions": active_submissions,
+        "previousFileComments": previous_file_comments,
     }), 200
 
 
@@ -1864,7 +1930,9 @@ def preview_submission(
                 "Submission was not found."
             ),
         }), 404
-    _, access_error = get_authorized_submission_request(submission)
+    _, access_error = get_authorized_submission_request(
+        submission, allow_commented_removed=True
+    )
     if access_error:
         return access_error
 
@@ -1962,7 +2030,9 @@ def preview_submission_file(submission_id):
             "status": "NOT_FOUND",
             "message": "Submission was not found.",
         }), 404
-    _, access_error = get_authorized_submission_request(submission)
+    _, access_error = get_authorized_submission_request(
+        submission, allow_commented_removed=True
+    )
     if access_error:
         return access_error
 
@@ -2010,7 +2080,9 @@ def preview_submission_image(submission_id, image_index):
             "status": "NOT_FOUND",
             "message": "Submission was not found.",
         }), 404
-    _, access_error = get_authorized_submission_request(submission)
+    _, access_error = get_authorized_submission_request(
+        submission, allow_commented_removed=True
+    )
     if access_error:
         return access_error
 

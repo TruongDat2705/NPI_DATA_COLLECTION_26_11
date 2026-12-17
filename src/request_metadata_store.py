@@ -302,6 +302,64 @@ def normalize_operator_notes(raw_operator_notes):
     return entries
 
 
+def extract_commented_removed_submissions(rows, submission_comments=None):
+    """Filter REMOVED, previously submitted rows to those carrying Owner comments."""
+    comments_map = submission_comments if isinstance(submission_comments, dict) else {}
+    if not comments_map:
+        return []
+    result = []
+    for raw_row in rows:
+        row = dict(raw_row)
+        if row.get("status") != "REMOVED" or not row.get("submitted_at"):
+            continue
+        thread = comments_map.get(row.get("submission_id"))
+        if isinstance(thread, list) and thread:
+            row["comments"] = list(thread)
+            result.append(row)
+    return result
+
+
+def normalize_process_notes(
+    raw_process_notes,
+    legacy_process_note="",
+    fallback_author="",
+    fallback_created_at="",
+):
+    """Normalize stored processNotes list or legacy processNote string into ordered entries."""
+    entries = []
+    if isinstance(raw_process_notes, list):
+        for idx, val in enumerate(raw_process_notes[:100]):
+            if not isinstance(val, dict):
+                continue
+            text = _clean_note_text(val.get("text"))
+            if not text:
+                continue
+            updated_at = str(val.get("updatedAt") or "").strip()[:64]
+            created_at = str(val.get("createdAt") or updated_at).strip()[:64]
+            note_id = str(val.get("noteId") or "").strip()[:64] or f"legacy-pnote-{idx}"
+            entries.append({
+                "noteId": note_id,
+                "authorUserId": val.get("authorUserId"),
+                "author": str(val.get("author") or "").strip()[:120],
+                "text": text,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+            })
+    if not entries:
+        clean_legacy = _clean_note_text(legacy_process_note)
+        if clean_legacy:
+            ts = str(fallback_created_at or "").strip()[:64]
+            entries.append({
+                "noteId": "legacy-process-note",
+                "authorUserId": None,
+                "author": str(fallback_author or "").strip()[:120],
+                "text": clean_legacy,
+                "createdAt": ts,
+                "updatedAt": ts,
+            })
+    return entries
+
+
 def save_request_metadata(
     request_id,
     laserscribe="",
@@ -317,6 +375,7 @@ def save_request_metadata(
     assigned_operator_user_ids=None,
     database_path=None,
     operator_notes=None,
+    process_notes=None,
 ):
     """Persist request-level optional metadata atomically when non-empty."""
     target = _resolve_metadata_path("requests", request_id, database_path=database_path)
@@ -333,6 +392,11 @@ def save_request_metadata(
     clean_sub_comments = _clean_submission_comments(submission_comments)
     clean_labels = _clean_field_labels(field_labels)
     clean_proc_note = _clean_note_text(process_note)
+    clean_proc_notes = (
+        normalize_process_notes(process_notes)
+        if isinstance(process_notes, list)
+        else []
+    )
     clean_op_note = _clean_note_text(operator_note)
     clean_op_ids = _clean_int_id_list(assigned_operator_user_ids, max_len=50)
 
@@ -347,6 +411,7 @@ def save_request_metadata(
             and not clean_sub_comments
             and not clean_labels
             and not clean_proc_note
+            and not clean_proc_notes
             and not clean_op_note
             and not clean_op_ids
             and not operator_notes
@@ -364,6 +429,7 @@ def save_request_metadata(
             "submissionComments": clean_sub_comments,
             "fieldLabels": clean_labels,
             "processNote": clean_proc_note,
+            "processNotes": clean_proc_notes,
             "operatorNote": clean_op_note,
             "assignedOperatorUserIds": clean_op_ids,
             "operatorNotes": operator_notes if isinstance(operator_notes, (dict, list)) else {},
@@ -388,12 +454,15 @@ def load_request_metadata(request_id, database_path=None):
             "submissionComments": {},
             "fieldLabels": {},
             "processNote": "",
+            "processNotes": [],
             "operatorNote": "",
             "operatorNotes": {},
             "assignedOperatorUserIds": [],
         }
     raw_active = data.get("activeSubmissionIds")
     raw_operator_notes = data.get("operatorNotes")
+    raw_process_notes = data.get("processNotes")
+    clean_legacy_proc_note = _clean_note_text(data.get("processNote"))
     return {
         "laserscribe": str(data.get("laserscribe") or "").strip(),
         "extraFields": _clean_extra_fields(data.get("extraFields")),
@@ -407,7 +476,12 @@ def load_request_metadata(request_id, database_path=None):
         "submissionTemplates": _clean_submission_templates(data.get("submissionTemplates")),
         "submissionComments": _clean_submission_comments(data.get("submissionComments")),
         "fieldLabels": _clean_field_labels(data.get("fieldLabels")),
-        "processNote": _clean_note_text(data.get("processNote")),
+        "processNote": clean_legacy_proc_note,
+        "processNotes": (
+            normalize_process_notes(raw_process_notes)
+            if isinstance(raw_process_notes, list)
+            else []
+        ),
         "operatorNote": _clean_note_text(data.get("operatorNote")),
         "operatorNotes": raw_operator_notes if isinstance(raw_operator_notes, (dict, list)) else {},
         "assignedOperatorUserIds": _clean_int_id_list(
@@ -431,6 +505,7 @@ def _resave_request_metadata(request_id, database_path=None, **overrides):
             submission_comments=overrides.get("submission_comments", existing["submissionComments"]),
             field_labels=overrides.get("field_labels", existing["fieldLabels"]),
             process_note=overrides.get("process_note", existing["processNote"]),
+            process_notes=overrides.get("process_notes", existing["processNotes"]),
             operator_note=overrides.get("operator_note", existing["operatorNote"]),
             operator_notes=overrides.get("operator_notes", existing["operatorNotes"]),
             assigned_operator_user_ids=overrides.get(
@@ -490,13 +565,124 @@ def update_submission_template_matches(
         )
 
 
-def update_request_process_note(request_id, process_note, database_path=None):
-    """Atomically update processNote on a process request."""
-    return _resave_request_metadata(
-        request_id,
-        database_path=database_path,
-        process_note=process_note,
-    )
+def add_request_process_note(
+    request_id,
+    author_user_id,
+    author_name,
+    text,
+    now,
+    database_path=None,
+    legacy_author="",
+    legacy_created_at="",
+):
+    """Atomically append a new Owner Process Note below any existing process notes."""
+    clean_text = _clean_note_text(text)
+    if not clean_text:
+        raise ValueError("Process note cannot be empty.")
+    ts = str(now or "").strip()[:64]
+    new_entry = {
+        "noteId": f"PNOTE-{uuid.uuid4().hex[:10].upper()}",
+        "authorUserId": author_user_id,
+        "author": str(author_name or "").strip()[:120],
+        "text": clean_text,
+        "createdAt": ts,
+        "updatedAt": ts,
+    }
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        notes = normalize_process_notes(
+            existing.get("processNotes"),
+            legacy_process_note=existing.get("processNote") or "",
+            fallback_author=legacy_author,
+            fallback_created_at=legacy_created_at,
+        )
+        notes.append(new_entry)
+        _resave_request_metadata(
+            request_id,
+            database_path=database_path,
+            process_note=notes[0]["text"],
+            process_notes=notes,
+        )
+        return notes
+
+
+def update_request_process_note(
+    request_id,
+    process_note,
+    database_path=None,
+    *,
+    note_id=None,
+    author_user_id=None,
+    author_name="",
+    now="",
+    legacy_author="",
+    legacy_created_at="",
+):
+    """Atomically update or remove a specific Owner Process Note (or legacy primary note)."""
+    clean_text = _clean_note_text(process_note)
+    clean_note_id = str(note_id or "").strip()
+    clean_author = str(author_name or "").strip()[:120]
+    clean_now = str(now or "").strip()[:64]
+    _resolve_metadata_path("requests", request_id, database_path=database_path)
+    with _METADATA_LOCK:
+        existing = load_request_metadata(request_id, database_path=database_path)
+        notes = normalize_process_notes(
+            existing.get("processNotes"),
+            legacy_process_note=existing.get("processNote") or "",
+            fallback_author=legacy_author,
+            fallback_created_at=legacy_created_at,
+        )
+        if clean_note_id:
+            target_idx = next(
+                (idx for idx, item in enumerate(notes) if item.get("noteId") == clean_note_id),
+                None,
+            )
+            if target_idx is None:
+                return "NOT_FOUND"
+            if not clean_text:
+                notes.pop(target_idx)
+            else:
+                target = notes[target_idx]
+                if target.get("text") != clean_text:
+                    target["text"] = clean_text
+                    if clean_author:
+                        target["author"] = clean_author
+                    if author_user_id is not None and target.get("authorUserId") is None:
+                        target["authorUserId"] = author_user_id
+                    if clean_now:
+                        if not target.get("createdAt"):
+                            target["createdAt"] = clean_now
+                        target["updatedAt"] = clean_now
+        else:
+            if not clean_text:
+                notes = []
+            elif notes:
+                target = notes[0]
+                if target.get("text") != clean_text:
+                    target["text"] = clean_text
+                    if clean_author:
+                        target["author"] = clean_author
+                    if clean_now:
+                        if not target.get("createdAt"):
+                            target["createdAt"] = clean_now
+                        target["updatedAt"] = clean_now
+            else:
+                notes = [{
+                    "noteId": f"PNOTE-{uuid.uuid4().hex[:10].upper()}",
+                    "authorUserId": author_user_id,
+                    "author": clean_author,
+                    "text": clean_text,
+                    "createdAt": clean_now,
+                    "updatedAt": clean_now,
+                }]
+        _resave_request_metadata(
+            request_id,
+            database_path=database_path,
+            process_note=(notes[0]["text"] if notes else ""),
+            process_notes=notes,
+        )
+        return notes
 
 
 def update_request_operator_note(request_id, operator_note, database_path=None):

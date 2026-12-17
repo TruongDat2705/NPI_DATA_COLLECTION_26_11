@@ -1380,10 +1380,13 @@ async function openRequestGroup(groupId, targetId = null) {
     work.innerHTML = `
       ${splitView ? "" : `<button type="button" onclick="listRequestGroups(${J(navigationState.listStatus)})">Back</button>`}
       <h3>${E(group.group_id)} — ${E(group.group_name)}</h3>
-      <div class="workflow-next-step" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">
-        <b>Request status:</b> ${E(group.waiting_for_process_submissions
-          ? "Waiting for remaining processes"
-          : workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
+      <div class="request-status-banner">
+        <div class="workflow-next-step" data-workflow-status="${E(group.waiting_for_process_submissions ? "WAITING_FOR_PROCESSES" : group.status)}">
+          <b>Request status:</b> ${E(group.waiting_for_process_submissions
+            ? "Waiting for remaining processes"
+            : workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
+        </div>
+        ${renderRequestWorkflowStepper(group.status, Boolean(group.waiting_for_process_submissions))}
       </div>
       ${groupRejectionNotice(group)}
       <div class="request-meta">
@@ -1476,27 +1479,25 @@ async function openRequestGroup(groupId, targetId = null) {
             <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag" data-workflow-status="${E(process.status)}">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag" data-priority="${E(process.priority)}">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
           </summary>
           <div class="request-process-body">
-          ${process.process_note?.trim()
-            ? `<div class="process-note-box"><b>Process Note:</b> ${E(process.process_note.trim())}</div>`
-            : ""}
+          ${renderProcessNotes(group.group_id, process, canEditRequest && !["APPROVED", "CANCELLED"].includes(process.status))}
           ${
             canEditRequest
             && !["APPROVED", "CANCELLED"].includes(process.status)
-              ? `${renderProcessNoteEditor(group.group_id, process)}${renderProcessDueDateEditor(group.group_id, process)}${renderProcessPriorityEditor(group.group_id, process)}${renderProcessOperatorsEditor(group.group_id, process)}`
-              : ""
-          }
-          ${
-            canEditRequest
-            && isCombinedRequest
-            && !["APPROVED", "CANCELLED"].includes(process.status)
-              ? `<div class="owner-excel-toggle actions" style="align-items:center;gap:10px;margin:8px 0">
-                  <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500">
-                    <input type="checkbox" id="ownerExcelReq-${E(process.request_id)}"${process.requires_excel ? " checked" : ""}>
-                    Excel file required
-                  </label>
-                  <button type="button" onclick="updateProcessExcelRequired(${J(group.group_id)}, ${J(process.request_id)}, ${J(targetId)})">
-                    Update
-                  </button>
+              ? `<div class="process-settings-bar">
+                  ${renderProcessDueDateEditor(group.group_id, process)}${renderProcessPriorityEditor(group.group_id, process)}${renderProcessOperatorsEditor(group.group_id, process)}
+                  ${
+                    isCombinedRequest
+                      ? `<div class="owner-excel-toggle actions">
+                          <label class="process-excel-toggle-label">
+                            <input type="checkbox" id="ownerExcelReq-${E(process.request_id)}"${process.requires_excel ? " checked" : ""}>
+                            File required
+                          </label>
+                          <button type="button" onclick="updateProcessExcelRequired(${J(group.group_id)}, ${J(process.request_id)}, ${J(targetId)})">
+                            Update
+                          </button>
+                        </div>`
+                      : ""
+                  }
                 </div>`
               : ""
           }
@@ -1509,46 +1510,54 @@ async function openRequestGroup(groupId, targetId = null) {
               ? renderProcessSpecEditor(group.group_id, process)
               : ""
           }
-          ${!process.requires_excel ? '<div class="submission-trace">Excel file not required for this process.</div>' : ""}
-          ${
-            process.requires_excel
-            && group.product_code
-            && process.process_code
-            && (role !== "operator" || canOperatorAccessFiles)
-            && typeof processTemplateDownloadArea === "function"
-              ? processTemplateDownloadArea(
-                  process.request_id,
-                  group.product_code,
-                  process.process_code,
-                  process.template_profile || "",
-                  process.selected_templates || null,
-                  process.submissions || null
-                )
-              : ""
-          }
-          ${
-            canEditRequest
-            && process.requires_excel
-            && group.product_code
-            && process.process_code
-            && !["APPROVED", "CANCELLED"].includes(process.status)
-              ? renderProcessTemplateEditor(group, process)
-              : ""
-          }
-          ${
-            canImport
-              ? uploadArea(
-                  process.request_id,
-                  `group-${process.request_id}`,
-                  isCombinedRequest,
-                  Boolean(process.submission_id),
-                  process.submission_status === "UPLOADED"
-                    ? process.submission_id
-                    : "",
-                  submissionActions
-                )
-              : submissionActions
-          }
+          ${(() => {
+            const templateEditorParts = (
+              canEditRequest
+              && process.requires_excel
+              && group.product_code
+              && process.process_code
+              && !["APPROVED", "CANCELLED"].includes(process.status)
+            )
+              ? renderProcessTemplateEditorParts(group, process)
+              : {buttonHtml: "", panelHtml: ""};
+            return `
+          <div class="process-files-zone">
+            ${!process.requires_excel ? '<div class="submission-trace">Excel file not required for this process.</div>' : ""}
+            ${
+              process.requires_excel
+              && group.product_code
+              && process.process_code
+              && (role !== "operator" || canOperatorAccessFiles)
+              && typeof processTemplateDownloadArea === "function"
+                ? processTemplateDownloadArea(
+                    process.request_id,
+                    group.product_code,
+                    process.process_code,
+                    process.template_profile || "",
+                    process.selected_templates || null,
+                    process.submissions || null,
+                    templateEditorParts.buttonHtml,
+                    templateEditorParts.panelHtml
+                  )
+                : ""
+            }`;
+          })()}
+            ${
+              canImport
+                ? uploadArea(
+                    process.request_id,
+                    `group-${process.request_id}`,
+                    isCombinedRequest,
+                    Boolean(process.submission_id),
+                    process.submission_status === "UPLOADED"
+                      ? process.submission_id
+                      : "",
+                    submissionActions
+                  )
+                : submissionActions
+            }
+            <div id="prevComments-${E(process.request_id)}">${typeof previousFileCommentsMarkup === "function" ? previousFileCommentsMarkup(process.previous_file_comments) : ""}</div>
+          </div>
           ${process.operator_note?.trim()
             ? `<div class="process-operator-note-box request-note-content"><b>Operator Note:</b> ${E(process.operator_note.trim())}</div>`
             : ""}
@@ -1828,42 +1837,147 @@ async function saveProcessOperatorNote(form) {
   }
 }
 
-function renderProcessNoteEditor(groupId, process) {
-  const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
-  const panelId = `processNoteEditor-${safeId}`;
-  const inputId = `processNoteInput-${safeId}`;
+function renderRequestWorkflowStepper(status, waitingForProcesses = false) {
+  const code = String(status || "").trim().toUpperCase();
+  const isCancelled = code === "CANCELLED";
+  const isRejected = code === "REJECTED";
+  const isReview = code === "PENDING_REVIEW" && !waitingForProcesses;
+  const isApproved = code === "APPROVED";
+  const steps = [
+    {label: "Created", state: "done"},
+    {
+      label: isRejected ? "Returned for Changes" : "Operator Upload",
+      state: isCancelled ? "cancelled" : (isReview || isApproved ? "done" : (isRejected ? "rejected" : "active")),
+    },
+    {
+      label: "Owner Review",
+      state: isCancelled ? "cancelled" : (isApproved ? "done" : (isReview ? "active" : "pending")),
+    },
+    {
+      label: isCancelled ? "Cancelled" : "Approved",
+      state: isCancelled ? "cancelled" : (isApproved ? "done" : "pending"),
+    },
+  ];
   return `
-    <div class="actions" style="margin-top:8px">
-      <button type="button" onclick="toggleProcessSpecEditor(${J(panelId)})">${process.process_note?.trim() ? "Edit Process Note" : "Add Process Note"}</button>
-    </div>
-    <div id="${E(panelId)}" class="process-note-editor-panel hide">
-      <label class="request-note-label" for="${E(inputId)}">
-        Process Note — ${E(process.process_name)}
-        <textarea id="${E(inputId)}" maxlength="1000" rows="2"
-          placeholder="Add or update note for this process">${E(process.process_note || "")}</textarea>
-      </label>
-      <div class="actions">
-        <button type="button" onclick="toggleProcessSpecEditor(${J(panelId)}, false)">Cancel</button>
-        <button type="button" class="primary" onclick="saveProcessNote(${J(groupId)}, ${J(process.request_id)}, ${J(inputId)})">Save Note</button>
+    <ol class="workflow-stepper" aria-label="Request workflow progress">
+      ${steps.map((step, index) => `
+        <li class="workflow-step" data-step-state="${E(step.state)}">
+          <span class="workflow-step-index" aria-hidden="true">${step.state === "done" ? "✓" : index + 1}</span>
+          <span class="workflow-step-label">${E(step.label)}</span>
+        </li>
+      `).join("")}
+    </ol>
+  `;
+}
+
+function normalizeProcessNoteList(process) {
+  const list = Array.isArray(process?.process_notes)
+    ? process.process_notes.filter(item => item && String(item.text || "").trim())
+    : [];
+  if (list.length) return list;
+  const legacyText = String(process?.process_note || "").trim();
+  return legacyText
+    ? [{noteId: "legacy-process-note", author: "", text: legacyText, createdAt: "", updatedAt: ""}]
+    : [];
+}
+
+function renderProcessNotes(groupId, process, canEdit = false) {
+  const notes = normalizeProcessNoteList(process);
+  if (!notes.length && !canEdit) return "";
+  const safeReqId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
+  const formatTs = value => {
+    if (!value) return "";
+    return typeof formatSubmissionTimestamp === "function"
+      ? formatSubmissionTimestamp(value)
+      : String(value);
+  };
+  const notesHtml = notes.map((note, idx) => {
+    const noteId = note.noteId || `legacy-pnote-${idx}`;
+    const safeNoteKey = String(noteId).replaceAll(/[^A-Za-z0-9_-]/g, "_");
+    const editInputId = `processNoteEdit-${safeReqId}-${safeNoteKey}`;
+    const createdText = formatTs(note.createdAt || note.updatedAt);
+    const editedLater = Boolean(note.updatedAt && note.createdAt && note.updatedAt !== note.createdAt);
+    const editedText = editedLater ? formatTs(note.updatedAt) : "";
+    const metaParts = [
+      note.author ? E(note.author) : "",
+      createdText ? `<time datetime="${E(note.createdAt || note.updatedAt || "")}">${E(createdText)}</time>` : "",
+      editedText ? `Edited <time datetime="${E(note.updatedAt)}">${E(editedText)}</time>` : "",
+    ].filter(Boolean);
+    return `
+      <div class="process-note-box" data-note-id="${E(noteId)}">
+        <div class="process-note-header">
+          <b>Process Note${notes.length > 1 ? ` #${idx + 1}` : ""}</b>
+          ${metaParts.length ? `<span class="process-note-meta muted">${metaParts.join(" · ")}</span>` : ""}
+        </div>
+        <div class="request-note-content">${E(note.text)}</div>
+        ${canEdit ? `
+          <details class="process-note-inline-editor">
+            <summary>Edit</summary>
+            <div class="process-note-inline-form">
+              <label class="request-note-label" for="${E(editInputId)}">
+                Edit Process Note — ${E(process.process_name)}
+                <textarea id="${E(editInputId)}" maxlength="1000" rows="2"
+                  placeholder="Update note or leave blank to remove">${E(note.text || "")}</textarea>
+              </label>
+              <div class="actions">
+                <button type="button" class="primary"
+                  onclick="saveProcessNote(${J(groupId)}, ${J(process.request_id)}, ${J(editInputId)}, {mode: 'edit', noteId: ${J(noteId)}})">
+                  Save Note
+                </button>
+              </div>
+            </div>
+          </details>
+        ` : ""}
       </div>
+    `;
+  }).join("");
+  const addInputId = `processNoteAdd-${safeReqId}`;
+  return `
+    <div class="process-notes-section">
+      ${notesHtml}
+      ${canEdit ? `
+        <details class="process-note-inline-editor process-note-add-editor">
+          <summary>Add Process Note</summary>
+          <div class="process-note-inline-form">
+            <label class="request-note-label" for="${E(addInputId)}">
+              Add Process Note — ${E(process.process_name)}
+              <textarea id="${E(addInputId)}" maxlength="1000" rows="2"
+                placeholder="Write a new note for this process"></textarea>
+            </label>
+            <div class="actions">
+              <button type="button" class="primary"
+                onclick="saveProcessNote(${J(groupId)}, ${J(process.request_id)}, ${J(addInputId)}, {mode: 'add'})">
+                Add Note
+              </button>
+            </div>
+          </div>
+        </details>
+      ` : ""}
     </div>
   `;
 }
 
-async function saveProcessNote(groupId, requestId, inputId) {
+async function saveProcessNote(groupId, requestId, inputId, options = {}) {
   if (role !== "owner") return;
   const input = document.getElementById(inputId);
   const note = input?.value?.trim() || "";
+  const mode = options?.mode === "add" ? "add" : "edit";
+  const noteId = options?.noteId || "";
+  if (mode === "add" && !note) {
+    alert("Enter a process note before adding.");
+    input?.focus();
+    return;
+  }
   try {
     await fetchJson(
       `/api/request-groups/${encodeURIComponent(groupId)}/processes/${encodeURIComponent(requestId)}/note`,
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({note}),
+        body: JSON.stringify(noteId ? {note, mode, noteId} : {note, mode}),
       }
     );
-    alert("Process note updated.");
+    alert(mode === "add" ? "Process note added." : "Process note updated.");
     await refreshRequestAfterManage(groupId);
   } catch (error) {
     alert(error.message);
@@ -2106,7 +2220,7 @@ async function saveProcessSpecs(groupId, requestId, panelId, noteId) {
   }
 }
 
-function renderProcessTemplateEditor(group, process) {
+function renderProcessTemplateEditorParts(group, process) {
   const safeId = String(process.request_id || "").replaceAll(/[^A-Za-z0-9_-]/g, "_");
   const panelId = `templateEditor-${safeId}`;
   const listId = `templateEditorList-${safeId}`;
@@ -2116,10 +2230,8 @@ function renderProcessTemplateEditor(group, process) {
   const selectedIds = Array.isArray(process.selected_templates)
     ? process.selected_templates.map(item => String(item.id || "").trim()).filter(Boolean)
     : (process.template_profile ? [String(process.template_profile).trim().toUpperCase()] : []);
-  return `
-    <div class="actions" style="margin-top:8px">
-      <button type="button" onclick="toggleProcessTemplateEditor(${J(group.group_id)}, ${J(process.request_id)}, ${J(group.product_code)}, ${J(process.process_code)}, ${J(selectedIds)})">Manage Templates</button>
-    </div>
+  const buttonHtml = `<button type="button" onclick="toggleProcessTemplateEditor(${J(group.group_id)}, ${J(process.request_id)}, ${J(group.product_code)}, ${J(process.process_code)}, ${J(selectedIds)})">Manage Templates</button>`;
+  const panelHtml = `
     <div id="${E(panelId)}" class="template-editor-panel hide"
       data-product-code="${E(group.product_code)}"
       data-process-code="${E(process.process_code)}"
@@ -2142,6 +2254,17 @@ function renderProcessTemplateEditor(group, process) {
         <button type="button" class="primary" onclick="saveProcessTemplates(${J(group.group_id)}, ${J(process.request_id)})">Save Templates</button>
       </div>
     </div>
+  `;
+  return {buttonHtml, panelHtml};
+}
+
+function renderProcessTemplateEditor(group, process) {
+  const {buttonHtml, panelHtml} = renderProcessTemplateEditorParts(group, process);
+  return `
+    <div class="actions" style="margin-top:8px">
+      ${buttonHtml}
+    </div>
+    ${panelHtml}
   `;
 }
 

@@ -5,8 +5,10 @@ import uuid
 import json
 
 from src.request_metadata_store import (
+    extract_commented_removed_submissions,
     load_group_metadata,
     load_request_metadata,
+    normalize_process_notes,
     save_request_metadata,
 )
 
@@ -282,7 +284,17 @@ class RequestEngine:
             o["extra_field_labels"] = meta["fieldLabels"]
             o["template_profile"] = meta["templateProfile"]
             o["process_note"] = meta["processNote"]
+            o["process_notes"] = normalize_process_notes(
+                meta.get("processNotes"),
+                legacy_process_note=meta.get("processNote") or "",
+                fallback_author=o.get("created_by") or "",
+                fallback_created_at=o.get("created_at") or "",
+            )
             o["operator_note"] = meta["operatorNote"]
+            o["previous_file_comments"] = extract_commented_removed_submissions(
+                o["submissions"],
+                submission_comments=meta.get("submissionComments"),
+            )
             group_id = o.get("request_group_id")
             o["request_group"] = None
             if group_id:

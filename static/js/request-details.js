@@ -524,9 +524,20 @@ async function openRequest(
       </div>
 
       ${requestNoteSection(requestData.note, requestData.timeline, requestNoteForm(requestData.request_id))}
-      ${requestData.process_note?.trim()
-        ? `<div class="process-note-box"><b>Process Note:</b> ${E(requestData.process_note.trim())}</div>`
-        : ""}
+      ${typeof renderProcessNotes === "function"
+        ? renderProcessNotes(
+            requestData.request_group?.group_id || requestData.request_id,
+            {
+              request_id: requestData.request_id,
+              process_name: requestData.process_name,
+              process_note: requestData.process_note,
+              process_notes: requestData.process_notes,
+            },
+            false,
+          )
+        : (requestData.process_note?.trim()
+          ? `<div class="process-note-box"><b>Process Note:</b> ${E(requestData.process_note.trim())}</div>`
+          : "")}
 
       <div class="request-meta">
         <div>Created at: <b>${escapeHtml(formatSubmissionTimestamp(requestData.created_at))}</b></div>
@@ -566,6 +577,7 @@ async function openRequest(
 
       ${processTemplateArea}
       ${operatorUploadArea || submissionActions}
+      <div id="prevComments-${E(requestData.request_id)}">${typeof previousFileCommentsMarkup === "function" ? previousFileCommentsMarkup(requestData.previous_file_comments) : ""}</div>
       ${requestData.operator_note?.trim()
         ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(requestData.operator_note.trim())}</div></section>`
         : ""}
@@ -670,36 +682,30 @@ function processTemplateDownloadArea(
   processCode,
   templateProfile = "",
   selectedTemplates = null,
-  submissions = null
+  submissions = null,
+  extraHeaderAction = "",
+  extraBodyHtml = ""
 ) {
   if (Array.isArray(selectedTemplates) && selectedTemplates.length) {
-    const subs = Array.isArray(submissions) ? submissions : [];
-    const matchedIds = new Set(
-      subs
-        .map(sub => sub?.matched_template)
-        .filter(match => match?.matched && match.templateId)
-        .map(match => String(match.templateId))
-    );
     return `
       <section class="process-template-download panel">
         <div>
-          <h3>Process Templates (${selectedTemplates.length})</h3>
+          <div class="process-template-header">
+            <h3>Process Templates (${selectedTemplates.length})</h3>
+            ${extraHeaderAction}
+          </div>
           <div class="process-template-multi-list">
-            ${selectedTemplates.map(tpl => {
-              const statusTag = subs.length && !matchedIds.has(String(tpl.id || ""))
-                ? ' <span class="tag template-pending-tag">Pending</span>'
-                : "";
-              return `
+            ${selectedTemplates.map(tpl => `
               <div class="process-template-multi-item">
-                <span><b>${E(tpl.label || tpl.fileName || tpl.id)}</b>${tpl.fileName && tpl.fileName !== tpl.label ? ` <small class="muted">(${E(tpl.fileName)})</small>` : ""}${statusTag}</span>
+                <span><b>${E(tpl.label || tpl.fileName || tpl.id)}</b>${tpl.fileName && tpl.fileName !== tpl.label ? ` <small class="muted">(${E(tpl.fileName)})</small>` : ""}</span>
                 <div class="process-template-download-actions">
                   <button type="button" onclick="openProcessTemplatePreview({productCode: ${J(productCode)}, processCode: ${J(processCode)}, requestId: ${J(requestId)}, templateProfile: ${J(tpl.kind === "fixed" ? tpl.id : "")}, templateId: ${J(tpl.kind === "uploaded" ? tpl.id : "")}, downloadUrl: ${J(tpl.downloadUrl)}})">Preview</button>
                   <button type="button" onclick="return downloadProcessTemplate(${J(tpl.downloadUrl)}, event)">Download</button>
                 </div>
               </div>
-            `;
-            }).join("")}
+            `).join("")}
           </div>
+          ${extraBodyHtml}
         </div>
       </section>
     `;
@@ -732,7 +738,9 @@ function processTemplateDownloadArea(
           onclick="return downloadProcessTemplate(this.dataset.downloadUrl, event)">
           Download Process Template
         </button>
+        ${extraHeaderAction}
       </div>
+      ${extraBodyHtml}
     </section>
   `;
 }

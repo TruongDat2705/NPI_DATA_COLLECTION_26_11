@@ -488,6 +488,7 @@ class SubmissionEngine:
         submission = self.get(sid)
         if not submission:
             return None
+        read_only_archive = submission.get("status") == "REMOVED"
         stored_path = self._resolve_stored_path(submission["stored_path"])
         if not stored_path.is_file():
             raise FileNotFoundError("Submission file was not found.")
@@ -499,6 +500,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "image",
                 "analysisSupported": False,
+                "readOnlyArchive": read_only_archive,
                 "mimeType": IMAGE_SUBMISSION_MIME_TYPES[ext],
                 "fileSize": file_size,
                 "inlineUrl": f"/api/submissions/{sid}/preview/file",
@@ -509,6 +511,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "pdf",
                 "analysisSupported": False,
+                "readOnlyArchive": read_only_archive,
                 "mimeType": "application/pdf",
                 "fileSize": file_size,
                 "inlineUrl": f"/api/submissions/{sid}/preview/file",
@@ -530,6 +533,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "csv",
                 "analysisSupported": False,
+                "readOnlyArchive": read_only_archive,
                 "fileSize": file_size,
                 "rows": parsed_rows,
                 "truncated": truncated,
@@ -543,6 +547,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "text",
                 "analysisSupported": False,
+                "readOnlyArchive": read_only_archive,
                 "fileSize": file_size,
                 "text": "\n".join(lines[:MAX_TEXT_PREVIEW_LINES]),
                 "truncated": truncated,
@@ -553,6 +558,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "download_only",
                 "analysisSupported": False,
+                "readOnlyArchive": read_only_archive,
                 "fileSize": file_size,
                 "message": "Preview is not supported for this file format. Download the original file to view it.",
             }
@@ -611,6 +617,7 @@ class SubmissionEngine:
                 "fileName": submission["original_name"],
                 "previewType": "excel",
                 "analysisSupported": True,
+                "readOnlyArchive": read_only_archive,
                 "sheets": names,
                 "sheetName": ws.title,
                 "startRow": start,

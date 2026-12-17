@@ -17,9 +17,11 @@ from src.process_group_engine import (
 from src.process_template_engine import load_template_metadata
 from src.request_metadata_store import (
     add_process_operator_note,
+    add_request_process_note,
     load_group_metadata,
     load_request_metadata,
     normalize_operator_notes,
+    normalize_process_notes,
     save_group_metadata,
     save_process_operator_note,
     save_request_metadata,
@@ -27,6 +29,7 @@ from src.request_metadata_store import (
     update_request_process_note,
     update_request_templates,
 )
+from app.routes.submissions import load_previous_commented_submissions
 from src.activity import (
     notify_request_participants,
     notify_user,
@@ -758,7 +761,18 @@ def get_request_group(group_id):
                     ),
                     "selected_templates": selected_templates,
                     "process_note": req_meta.get("processNote") or "",
+                    "process_notes": normalize_process_notes(
+                        req_meta.get("processNotes"),
+                        legacy_process_note=req_meta.get("processNote") or "",
+                        fallback_author=request_data.get("created_by") or "",
+                        fallback_created_at=request_data.get("created_at") or "",
+                    ),
                     "operator_note": req_meta.get("operatorNote") or "",
+                    "previous_file_comments": load_previous_commented_submissions(
+                        connection,
+                        group_id,
+                        submission_comments=req_meta.get("submissionComments"),
+                    ),
                     "status": request_data["status"],
                     "submissions": active_subs,
                     "submission_id": (
@@ -867,6 +881,12 @@ def get_request_group(group_id):
             process["template_profile"] = profile_meta["code"] if profile_meta else raw_profile
             process["template_profile_label"] = profile_meta["label"] if profile_meta else ""
             process["process_note"] = proc_meta.get("processNote") or ""
+            process["process_notes"] = normalize_process_notes(
+                proc_meta.get("processNotes"),
+                legacy_process_note=proc_meta.get("processNote") or "",
+                fallback_author=result.get("created_by") or "",
+                fallback_created_at=result.get("created_at") or "",
+            )
             process["operator_note"] = proc_meta.get("operatorNote") or ""
             if not is_operator or result["can_edit_operator_note"]:
                 process["operator_notes"] = normalize_operator_notes(proc_meta.get("operatorNotes"))
@@ -943,6 +963,11 @@ def get_request_group(group_id):
                 fallback_profile=process["template_profile"],
             )
             process["submissions"] = active_subs
+            process["previous_file_comments"] = load_previous_commented_submissions(
+                connection,
+                process.get("request_id"),
+                submission_comments=proc_meta.get("submissionComments"),
+            )
             process["submission_id"] = (
                 submission_row["submission_id"]
                 if submission_row else None
@@ -1545,6 +1570,19 @@ def create_request_group():
         database_path=database.database_path,
     )
     for process, child_request in zip(clean_processes, child_requests):
+        initial_proc_note = str(process.get("process_note") or "").strip()
+        initial_proc_notes = (
+            [{
+                "noteId": f"PNOTE-{uuid.uuid4().hex[:10].upper()}",
+                "authorUserId": current_user.user_id,
+                "author": owner_name,
+                "text": initial_proc_note,
+                "createdAt": now,
+                "updatedAt": now,
+            }]
+            if initial_proc_note
+            else []
+        )
         save_request_metadata(
             child_request["request_id"],
             laserscribe=laserscribe,
@@ -1552,7 +1590,8 @@ def create_request_group():
             template_profile=process.get("template_profile") or "",
             template_ids=process.get("template_ids") or [],
             field_labels=field_labels,
-            process_note=process.get("process_note") or "",
+            process_note=initial_proc_note,
+            process_notes=initial_proc_notes,
             assigned_operator_user_ids=process.get("operator_ids") or [],
             database_path=database.database_path,
         )
@@ -3704,6 +3743,18 @@ def update_request_process_note_route(group_id, request_id):
             "status": "INVALID_REQUEST",
             "message": "Process note cannot exceed 1000 characters.",
         }), 400
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in ("", "add", "edit"):
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Process note mode must be add or edit.",
+        }), 400
+    note_id = str(payload.get("noteId") or "").strip()
+    if mode == "add" and not note:
+        return jsonify({
+            "status": "INVALID_REQUEST",
+            "message": "Process note cannot be empty.",
+        }), 400
 
     now = utc_now_text()
     owner_name = current_user_display_name()
@@ -3739,11 +3790,57 @@ def update_request_process_note_route(group_id, request_id):
                 "message": "Process note cannot be changed after a Request is approved or cancelled.",
             }), 409
 
-        history_note = (
-            f"Process note updated: {note}"
-            if note
-            else "Process note cleared."
-        )
+        legacy_author = (
+            group["created_by"]
+            if group is not None
+            else target_row["created_by"]
+        ) or ""
+        legacy_created_at = (
+            group["created_at"]
+            if group is not None
+            else target_row["created_at"]
+        ) or ""
+        if mode == "add":
+            notes = add_request_process_note(
+                request_id,
+                current_user.user_id,
+                owner_name,
+                note,
+                now,
+                database_path=database.database_path,
+                legacy_author=legacy_author,
+                legacy_created_at=legacy_created_at,
+            )
+            history_note = f"Process note added: {note}"
+            event_type = "REQUEST_PROCESS_NOTE_ADDED"
+            notify_title = "Process note added"
+            notify_msg = f"Process note added for {target_row['process_name']} in {group_id}."
+        else:
+            notes = update_request_process_note(
+                request_id,
+                note,
+                database_path=database.database_path,
+                note_id=note_id or None,
+                author_user_id=current_user.user_id,
+                author_name=owner_name,
+                now=now,
+                legacy_author=legacy_author,
+                legacy_created_at=legacy_created_at,
+            )
+            if notes == "NOT_FOUND":
+                connection.rollback()
+                return jsonify({
+                    "status": "NOT_FOUND",
+                    "message": "Process note was not found.",
+                }), 404
+            history_note = (
+                f"Process note updated: {note}"
+                if note
+                else "Process note cleared."
+            )
+            event_type = "REQUEST_PROCESS_NOTE_UPDATED"
+            notify_title = "Process note updated"
+            notify_msg = f"Process note updated for {target_row['process_name']} in {group_id}."
         connection.execute(
             """
             INSERT INTO history
@@ -3772,34 +3869,29 @@ def update_request_process_note_route(group_id, request_id):
         notify_request_participants(
             connection,
             notify_target,
-            "REQUEST_PROCESS_NOTE_UPDATED",
-            "Process note updated",
-            f"Process note updated for {target_row['process_name']} in {group_id}.",
+            event_type,
+            notify_title,
+            notify_msg,
             exclude_user_id=current_user.user_id,
             created_at=now,
         )
         record_audit(
             connection,
             current_user.user_id,
-            "REQUEST_PROCESS_NOTE_UPDATED",
+            event_type,
             "REQUEST",
             request_id,
-            {"groupId": group_id, "processNote": note},
+            {"groupId": group_id, "processNote": note, "mode": mode or "edit", "noteId": note_id or None},
             now,
         )
         connection.commit()
-
-    update_request_process_note(
-        request_id,
-        note,
-        database_path=database.database_path,
-    )
 
     return jsonify({
         "status": "COMPLETED",
         "groupId": group_id,
         "requestId": request_id,
-        "processNote": note,
+        "processNote": notes[0]["text"] if notes else "",
+        "processNotes": notes,
     }), 200
 
 

@@ -785,12 +785,33 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             {s["submission_id"] for s in rep.get_json()["activeSubmissions"]},
             {sub2, sub3},
         )
-        self.assertEqual(op1.get(f"/api/submissions/{sub1}/preview").status_code, 404)
+        prev_comments = rep.get_json().get("previousFileComments") or []
+        self.assertEqual([item["submission_id"] for item in prev_comments], [sub1])
+        self.assertEqual(prev_comments[0]["comments"][0]["text"], "Please replace row 5 values")
+        # Commented replaced file allows preview (but not download/analysis) for Owner and assigned Operator only
+        other_owner = self._client_as(3)
+        prev_preview = owner.get(f"/api/submissions/{sub1}/preview")
+        self.assertEqual(prev_preview.status_code, 200)
+        self.assertTrue(prev_preview.get_json().get("readOnlyArchive"))
+        self.assertEqual(op1.get(f"/api/submissions/{sub1}/preview").status_code, 200)
+        self.assertEqual(op2.get(f"/api/submissions/{sub1}/preview").status_code, 403)
+        self.assertEqual(other_owner.get(f"/api/submissions/{sub1}/preview").status_code, 403)
+        self.assertEqual(owner.get(f"/api/submissions/{sub1}/download").status_code, 404)
+        self.assertEqual(owner.get(f"/api/submissions/{sub1}/analysis").status_code, 404)
 
-        # Delete sub2 while PENDING_REVIEW
+        # Delete sub2 (without comments) while PENDING_REVIEW -> stays excluded from previousFileComments & 404 preview
         del_post = op1.delete(f"/api/submissions/{sub2}")
         self.assertEqual(del_post.status_code, 200, del_post.get_json())
         self.assertEqual([s["submission_id"] for s in del_post.get_json()["activeSubmissions"]], [sub3])
+        self.assertEqual([item["submission_id"] for item in del_post.get_json().get("previousFileComments") or []], [sub1])
+        self.assertEqual(owner.get(f"/api/submissions/{sub2}/preview").status_code, 404)
+        self.assertEqual(op1.get(f"/api/submissions/{sub2}/preview").status_code, 404)
+
+        group_after_edit = owner.get(f"/api/request-groups/{gid}").get_json()
+        self.assertEqual(
+            [item["submission_id"] for item in group_after_edit["processes"][0]["previous_file_comments"]],
+            [sub1],
+        )
 
         # Owner approves -> closed request blocks any further add / replace / delete (409)
         self.assertEqual(op2.post(f"/api/request-groups/{gid}/processes/{created.get_json()['requestIds'][1]}/submit", json={}).status_code, 200)
@@ -807,6 +828,98 @@ class ProcessAndOperatorNotesTests(unittest.TestCase):
             409,
         )
         self.assertEqual(op1.delete(f"/api/submissions/{sub3}").status_code, 409)
+
+    def test_multi_note_owner_process_notes_add_edit_and_timestamps(self):
+        owner = self._client_as(2)
+        other_owner = self._client_as(3)
+        created = owner.post(
+            "/api/request-groups",
+            json={
+                "packageCode": "PKG-1",
+                "productCode": "PROD-1",
+                "lotId": "LOT-PN-1",
+                "build": "Qual",
+                "priority": "Medium",
+                "processes": [
+                    {
+                        "processCode": "SAW",
+                        "processName": "Wafer Saw",
+                        "requiresExcel": True,
+                        "processNote": "Initial instruction",
+                        "assignedOperatorUserIds": [4],
+                        "items": [],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.get_json())
+        gid = created.get_json()["groupId"]
+        rid = created.get_json()["requestIds"][0]
+
+        detail = owner.get(f"/api/request-groups/{gid}").get_json()
+        notes = detail["processes"][0]["process_notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["text"], "Initial instruction")
+        self.assertEqual(notes[0]["author"], "Owner One")
+        self.assertTrue(notes[0]["createdAt"])
+        first_id = notes[0]["noteId"]
+        first_created = notes[0]["createdAt"]
+
+        # Reject empty add or bad noteId without mutating
+        self.assertEqual(
+            owner.post(f"/api/request-groups/{gid}/processes/{rid}/note", json={"note": "   ", "mode": "add"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            owner.post(
+                f"/api/request-groups/{gid}/processes/{rid}/note",
+                json={"note": "Edit", "mode": "edit", "noteId": "PNOTE-MISSING"},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            other_owner.post(
+                f"/api/request-groups/{gid}/processes/{rid}/note",
+                json={"note": "Hijack", "mode": "add"},
+            ).status_code,
+            403,
+        )
+
+        # Add 2nd process note below the first
+        added = owner.post(
+            f"/api/request-groups/{gid}/processes/{rid}/note",
+            json={"note": "Measure center wafer too", "mode": "add"},
+        )
+        self.assertEqual(added.status_code, 200, added.get_json())
+        notes_after_add = added.get_json()["processNotes"]
+        self.assertEqual(len(notes_after_add), 2)
+        self.assertEqual(notes_after_add[0]["noteId"], first_id)
+        self.assertEqual(notes_after_add[1]["text"], "Measure center wafer too")
+        self.assertTrue(notes_after_add[1]["createdAt"])
+        second_id = notes_after_add[1]["noteId"]
+        second_created = notes_after_add[1]["createdAt"]
+
+        # Edit 1st note by noteId; 2nd note remains untouched and 1st keeps original createdAt
+        edited = owner.post(
+            f"/api/request-groups/{gid}/processes/{rid}/note",
+            json={"note": "Initial instruction revised", "mode": "edit", "noteId": first_id},
+        )
+        self.assertEqual(edited.status_code, 200, edited.get_json())
+        notes_after_edit = edited.get_json()["processNotes"]
+        self.assertEqual(len(notes_after_edit), 2)
+        self.assertEqual(notes_after_edit[0]["text"], "Initial instruction revised")
+        self.assertEqual(notes_after_edit[0]["createdAt"], first_created)
+        self.assertEqual(notes_after_edit[1]["noteId"], second_id)
+        self.assertEqual(notes_after_edit[1]["createdAt"], second_created)
+
+        # Re-saving identical text does not bump updatedAt
+        first_updated_after = notes_after_edit[0]["updatedAt"]
+        noop_edit = owner.post(
+            f"/api/request-groups/{gid}/processes/{rid}/note",
+            json={"note": "Initial instruction revised", "mode": "edit", "noteId": first_id},
+        )
+        self.assertEqual(noop_edit.status_code, 200)
+        self.assertEqual(noop_edit.get_json()["processNotes"][0]["updatedAt"], first_updated_after)
 
 
 if __name__ == "__main__":

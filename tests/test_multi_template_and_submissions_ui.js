@@ -213,6 +213,71 @@ function escapeHtml(value) {
   assert.match(notesHtml, /<summary>Add Note<\/summary>/);
   assert.match(notesHtml, /data-mode="add"/);
 
+  // 5. Previous file comments block renders removed commented files + Preview button with XSS escaping
+  const prevCommentsHtml = subCtx.previousFileCommentsMarkup([
+    {
+      submission_id: "SUB-OLD-1",
+      original_name: "old_<script>bad</script>.xlsx",
+      version: 1,
+      uploaded_by: "Operator One",
+      uploaded_at: "2026-12-16T08:30:00Z",
+      comments: [{
+        commentId: "CMT-OLD",
+        author: "Owner One",
+        text: "Fix row 2 & upload again",
+        createdAt: "2026-12-16T09:00:00Z",
+      }],
+    },
+    {
+      submission_id: "SUB-OLD-2",
+      original_name: "no_comments.xlsx",
+      version: 2,
+      comments: [],
+    },
+  ]);
+  assert.match(prevCommentsHtml, /Previous File Comments \(1\)/);
+  assert.match(prevCommentsHtml, /old_&lt;script&gt;bad&lt;\/script&gt;\.xlsx/);
+  assert.doesNotMatch(prevCommentsHtml, /no_comments\.xlsx/);
+  assert.match(prevCommentsHtml, /openPreview\(&quot;SUB-OLD-1&quot;\)/);
+  assert.match(prevCommentsHtml, /Fix row 2 &amp; upload again/);
+
+  // 6. Owner multi-note Process Notes render timestamps, per-note Edit, and Add Process Note below
+  const procNotesHtml = combCtx.renderProcessNotes(
+    "GRP-1",
+    {
+      request_id: "REQ-1",
+      process_name: "Wafer Saw",
+      process_notes: [
+        {
+          noteId: "PNOTE-1",
+          author: "Owner One",
+          text: "First note <check>",
+          createdAt: "2026-12-17T01:00:00Z",
+          updatedAt: "2026-12-17T02:00:00Z",
+        },
+      ],
+    },
+    true,
+  );
+  assert.match(procNotesHtml, /First note &lt;check&gt;/);
+  assert.match(procNotesHtml, /Owner One/);
+  assert.match(procNotesHtml, /2026-12-17T01:00:00Z/);
+  assert.match(procNotesHtml, /Edited .*2026-12-17T02:00:00Z/);
+  assert.match(procNotesHtml, /<summary>Edit<\/summary>/);
+  assert.match(procNotesHtml, /<summary>Add Process Note<\/summary>/);
+  assert.match(procNotesHtml, /mode: 'add'/);
+
+  // 7. Workflow stepper renders crisp 4-stage states
+  const stepperPending = combCtx.renderRequestWorkflowStepper("PENDING_REVIEW", false);
+  assert.match(stepperPending, /data-step-state="done"[^>]*>[\s\S]*Operator Upload/);
+  assert.match(stepperPending, /data-step-state="active"[^>]*>[\s\S]*Owner Review/);
+  const stepperWaiting = combCtx.renderRequestWorkflowStepper("PENDING_REVIEW", true);
+  assert.match(stepperWaiting, /data-step-state="active"[^>]*>[\s\S]*Operator Upload/);
+  const stepperRejected = combCtx.renderRequestWorkflowStepper("REJECTED", false);
+  assert.match(stepperRejected, /data-step-state="rejected"[^>]*>[\s\S]*Returned for Changes/);
+  const stepperApproved = combCtx.renderRequestWorkflowStepper("APPROVED", false);
+  assert.match(stepperApproved, /data-step-state="done"[^>]*>[\s\S]*Approved/);
+
   console.log("Multi-template and multi-file UI tests passed.");
 })().catch(error => {
   console.error(error);
