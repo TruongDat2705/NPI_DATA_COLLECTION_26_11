@@ -559,6 +559,15 @@ async function openRequest(
           Assigned Operator:
           <b>${E(requestData.assigned_operator_name)}</b>
         </div>
+        ${(typeof workspaceExtraFieldEntries === "function"
+          ? workspaceExtraFieldEntries(requestData)
+          : [
+              ...(requestData.laserscribe ? [["Laserscribe", String(requestData.laserscribe).trim()]] : []),
+              ...Object.entries(requestData.extra_fields || {})
+                .filter(([code, val]) => code !== "laserscribe" && String(val || "").trim())
+                .map(([code, val]) => [requestData.extra_field_labels?.[code] || code.replace(/_/g, " "), String(val).trim()]),
+            ].filter(([, val]) => val)
+        ).map(([label, val]) => `<div>${escapeHtml(label)}: <b>${escapeHtml(val)}</b></div>`).join("")}
       </div>
 
       ${rejectNoteSection}

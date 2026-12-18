@@ -78,10 +78,31 @@ function openWorkspaceRequestRow(event, groupId) {
   openRequestGroup(groupId, "requestHistoryDetail");
 }
 
+function workspaceExtraFieldEntries(record) {
+  if (!record || typeof record !== "object") return [];
+  const entries = [];
+  const seen = new Set();
+  const labels = record.extra_field_labels && typeof record.extra_field_labels === "object"
+    ? record.extra_field_labels
+    : {};
+  const addEntry = (code, rawValue, fallbackLabel) => {
+    const value = String(rawValue ?? "").trim();
+    if (!value || seen.has(code)) return;
+    seen.add(code);
+    const label = String(labels[code] || fallbackLabel || code.replace(/_/g, " ")).trim() || code;
+    entries.push([label, value]);
+  };
+  if (record.laserscribe) addEntry("laserscribe", record.laserscribe, "Laserscribe");
+  for (const [code, val] of Object.entries(record.extra_fields || {})) {
+    addEntry(code, val, code === "laserscribe" ? "Laserscribe" : code.replace(/_/g, " "));
+  }
+  return entries;
+}
+
 function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false, userId = null) {
   if (!groups.length) return '<div class="empty" role="status">No requests match these filters.</div>';
   return `<div class="request-history-table-wrap" tabindex="0" aria-label="Scrollable request table"><table class="request-history-table" aria-label="Collection requests">
-    <thead><tr><th scope="col">Request / product</th><th scope="col">Status</th><th scope="col">Due date</th>
+    <thead><tr><th scope="col">Request / product</th><th scope="col">Status</th><th scope="col">Create date</th><th scope="col">Due date</th>
       ${showOwner ? '<th scope="col">Owner</th>' : ""}<th scope="col">Operators${viewRole === "admin" ? " / Owner" : ""}</th></tr></thead>
     <tbody>${groups.map(group => {
       const overdue = requestOverdueDays(group.due_date, group.status);
@@ -121,13 +142,20 @@ function workspaceRequestTable(groups, selectedId, viewRole, showOwner = false, 
             return `<div class="operator-process-line"><span class="operator-process-name">${E(pName)}:</span> <span>${E(pDue || "No due date")}</span>${pOverdue > 0 ? `<small class="dashboard-overdue">Overdue ${pOverdue}d</small>` : ""}</div>`;
           }).join("")}</div>`
         : `${E(group.due_date || "No due date")}${overdue > 0 ? `<small class="dashboard-overdue">${E(overdueText)}</small>` : ""}`;
+      const extraFieldsMarkup = workspaceExtraFieldEntries(group)
+        .map(([label, value]) => `<small class="request-extra-field">${E(label)}: ${E(value)}</small>`)
+        .join("");
+      const createDateCellMarkup = group.created_at
+        ? `<time datetime="${E(group.created_at)}">${E(formatSubmissionTimestamp(group.created_at))}</time>`
+        : "-";
       return `<tr class="request-history-tr" onclick="openWorkspaceRequestRow(event, ${J(group.group_id)})"><td><button type="button" class="request-history-row" data-group-id="${E(group.group_id)}"
         aria-pressed="${String(selectedId) === String(group.group_id)}"
         onclick="openRequestGroup(${J(group.group_id)}, 'requestHistoryDetail')">
         <strong>${E(group.group_name || group.group_id)}</strong><small>${E(group.group_id)}</small></button>
         <small>${E(group.product_name || group.product_code || "-")} · Lot ${E(group.lot_id || "-")}</small>
-        ${group.created_at ? `<small>Created: <time datetime="${E(group.created_at)}">${E(formatSubmissionTimestamp(group.created_at))}</time></small>` : ""}</td>
+        ${extraFieldsMarkup}</td>
         <td>${statusCellMarkup}</td>
+        <td class="request-create-date-cell">${createDateCellMarkup}</td>
         <td>${dueCellMarkup}</td>
         ${showOwner ? `<td>${E(group.created_by || "-")}</td>` : ""}
         <td>${E(group.assigned_operators || group.assigned_operator_name || "-")}${viewRole === "admin" ? `<small>Owner ${E(group.created_by || "-")}</small>` : ""}</td></tr>`;

@@ -81,10 +81,12 @@ test("request tables keep status without an approval progress column", () => {
   for (const role of ["admin", "owner", "operator"]) {
     const html = context.workspaceRequestTable(groups, "A", role);
     assert.match(html, /<table class="request-history-table" aria-label="Collection requests">/);
+    assert.match(html, /<th scope="col">Create date<\/th><th scope="col">Due date<\/th>/);
     assert.match(html, /&lt;script&gt;/);
     assert.doesNotMatch(html, /<script>|<th scope="col">Approved<\/th>|<progress/);
     assert.match(html, /data-workflow-status="APPROVED"/);
-    assert.match(html, /Created: <time datetime="2026-12-09T08:30:00\+00:00">2026-12-09T08:30:00\.000Z<\/time>/);
+    assert.match(html, /<td class="request-create-date-cell"><time datetime="2026-12-09T08:30:00\+00:00">2026-12-09T08:30:00\.000Z<\/time><\/td>/);
+    assert.doesNotMatch(html, /Created:/);
     assert.match(html, /aria-pressed="true"/);
     assert.match(html, /requestHistoryDetail/);
   }
@@ -349,4 +351,48 @@ test("workspaceRequestTable shows per-process status and due date only when oper
 
   const adminHtml = ctx.workspaceRequestTable([multiGroup], null, "admin", false, 1);
   assert.doesNotMatch(adminHtml, /operator-process-lines/);
+});
+
+test("request tables display Laserscribe and future process extra fields safely without duplicates", () => {
+  const html = context.workspaceRequestTable([
+    {
+      group_id: "REQ-LS",
+      group_name: "Wafer Saw Lot",
+      status: "PENDING_REQUEST",
+      created_at: "2026-12-10T05:00:00+00:00",
+      laserscribe: "LS-01",
+      extra_fields: {laserscribe: "LS-01", mold_id: "M-22", empty_one: "   "},
+      extra_field_labels: {laserscribe: "Laserscribe", mold_id: "Mold ID"},
+    },
+    {
+      group_id: "REQ-UNLABELLED",
+      group_name: "Custom Only",
+      status: "PENDING_REQUEST",
+      extra_fields: {wafer_notch: "N-9"},
+    },
+    {
+      group_id: "REQ-PLAIN",
+      group_name: "Plain",
+      status: "PENDING_REQUEST",
+    },
+    {
+      group_id: "REQ-XSS",
+      group_name: "XSS",
+      status: "PENDING_REQUEST",
+      extra_fields: {bad_field: "<img src=x onerror=alert(1)>"},
+      extra_field_labels: {bad_field: "<img src=x onerror=alert(1)>"},
+    },
+  ], null, "owner");
+
+  const lsMatches = html.match(/<small class="request-extra-field">Laserscribe: LS-01<\/small>/g) || [];
+  assert.equal(lsMatches.length, 1);
+  assert.match(html, /<small class="request-extra-field">Mold ID: M-22<\/small>/);
+  assert.doesNotMatch(html, /empty_one/);
+  assert.match(html, /<small class="request-extra-field">wafer notch: N-9<\/small>/);
+  assert.doesNotMatch(html, /<img\b|<script>/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;: &lt;img src=x onerror=alert\(1\)&gt;/);
+
+  const plainHtml = context.workspaceRequestTable([{group_id: "P1", status: "PENDING_REQUEST"}], null, "owner");
+  assert.doesNotMatch(plainHtml, /request-extra-field/);
+  assert.match(plainHtml, /<td class="request-create-date-cell">-<\/td>/);
 });
