@@ -22,16 +22,19 @@ project root, không phải từ thư mục `docs/`.
 ## Bàn giao ngày 2026-12-18
 
 - **Mã nguồn:** repository chính thức `TruongDat2705/NPI_DATA_COLLECTION_26_11`,
-  nhánh `main`, đã đồng bộ qua commit `2df864a` (`feat: unify app updates and
-  document deployment`), `bfc5a29` (Review/Timeline UI) và `4885d9c`
-  ([VERSION](../VERSION) `1.1.34`, chuyển quy trình phát hành sang **App
-  Update** một ZIP và `requirements.txt` với `pillow==13.0.0`).
-- **Thay đổi trong đợt này (UI Review & Timeline):** đảo **Review Request**
-  lên trên **Request Timeline** (luôn đặt **Request Timeline** ở dưới cùng)
-  trong `static/js/combined-requests.js` và `static/js/request-details.js`,
-  thêm khung cuộn `.request-timeline-list` (`max-height: 288px`, ~6 hoạt động)
-  trong `static/css/product-refresh.css`, cập nhật cache-bust trong
-  `static/index.html`.
+  nhánh `main`, đã đồng bộ qua `2df864a` (`App Update` một ZIP, Python `3.15`
+  & `pillow==13.0.0`), `bfc5a29` (Review/Timeline UI), `4885d9c`/`2a01192`
+  (`v1.1.34`) và `2cc87e8` ([VERSION](../VERSION) `1.1.35`).
+- **Thay đổi trong đợt này (`v1.1.34`–`v1.1.35`):**
+  - Đảo **Review Request** lên trên **Request Timeline** kèm khung cuộn
+    `.request-timeline-list` (`max-height: 288px`, ~6 hoạt động) trong
+    `static/js/combined-requests.js`, `static/js/request-details.js` và
+    `static/css/product-refresh.css`.
+  - Tách cột **Create date** sang bên trái **Due date** trong bảng Requests và
+    hiển thị thêm dòng `Laserscribe` / các trường mở rộng theo công đoạn
+    (`extra_fields` + `extra_field_labels` qua `workspaceExtraFieldEntries`)
+    ở ô **Request / product** (`static/js/workspace-requests.js`) và chi tiết
+    standalone request (`static/js/request-details.js`).
 - **Các thay đổi nghiệp vụ trước đó (`v1.1.25` → `v1.1.31`):**
   - Nộp từng process riêng lẻ trong request; Owner xem và duyệt/trả lại được
     ngay từng process đã nộp.
@@ -63,20 +66,21 @@ project root, không phải từ thư mục `docs/`.
   - `.venv` local đã nâng cấp lên **Python 3.15.3** (`requirements.txt`:
     `argon2-cffi==25.1.0`, `Flask==3.1.3`, `Flask-Login==0.6.3`,
     `openpyxl==3.1.5`, `pillow==13.0.0`, `waitress==3.0.2`).
-  - Kết quả kiểm thử sau pull `2df864a` trên `.venv` Python `3.15.3`:
-    `python -m unittest tests.test_publish_release tests.test_web_update_engine tests.test_request_group_creation tests.test_request_group_progress tests.test_submission_workflow tests.test_role_access`
-    đạt **53/53 PASS**; `node --check` sạch và `node --test tests\*.js` đạt
-    **84/84 PASS**. Full Python unittest discovery, `bandit` và kiểm tra
-    trình duyệt trên `9173` chưa chạy lại trong phiên này.
+  - Kết quả kiểm thử trước publish `1.1.35` trên `.venv` Python `3.15.3`:
+    `tests.test_typed_releases`, `tests.test_release_app`,
+    `tests.test_owner_catalog_and_groups`, `tests.test_request_group_creation`,
+    `tests.test_request_group_progress`, `tests.test_submission_workflow`,
+    `tests.test_role_access` đạt **81** tests `OK` (`skipped=1`);
+    `node --check` sạch và `node --test tests\*.js` đạt **85/85 PASS**. Full
+    Python unittest discovery và `bandit` chưa chạy trong phiên này.
 - **Local runtime & phát hành:**
   - Local test server `127.0.0.1:9173` đã dừng. Giữ nguyên hai file chưa
     track `Data Collection Workflow.pptx`, `Workflow of Data Collection APP.pptx`
     và file local-only `PROJECT_CONTEXT.md`.
-  - Theo [Version Tracking](VERSION_TRACKING.md), `App 1.1.32` (Python 3.15)
-    đã publish và được operator xác nhận chạy trên production host; `App 1.1.33`
-    và `App 1.1.34` (SHA-256
-    `e87802a7859c4163505cec81f6d714f17f8d0d51c9b21b83f57d5be4b325d298`) đã
-    publish lên SMB và đọc lại khớp checksum + catalog (`recommendation: 1.1.34`),
+  - Theo [Version Tracking](VERSION_TRACKING.md), `App 1.1.34` được quan sát
+    hiển thị trên ảnh chụp host của operator; `App 1.1.35` (SHA-256
+    `e7d5ca1142e8f80a81ece174905d13fc5f6f1114234b5255fc0e90cc49cdb3e4`) đã
+    publish lên SMB và đọc lại khớp checksum + catalog (`recommendation: 1.1.35`),
     **chưa xác nhận cài lên production host**. Chỉ đóng gói/publish khi người
     dùng yêu cầu rõ `"publish"`.
 - **Hướng dẫn trước khi phát hành/cập nhật host:** đọc

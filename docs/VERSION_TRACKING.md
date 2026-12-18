@@ -5,6 +5,19 @@ Cập nhật gần nhất: **2026-12-18**. Tài liệu này theo dõi phiên b�
 
 ## Phiên bản mới nhất
 
+**App 1.1.35**: đã build, xác minh đọc lại từ SMB và publish atomic lên SMB
+(`NPI-App-v1.1.35.zip` + `.sha256`), **chưa xác nhận cài lên production host**.
+Thay đổi chính: thêm cột **Create date** sang bên trái **Due date** trong bảng
+Requests (`static/js/workspace-requests.js`) và hiển thị dòng `Laserscribe` cùng
+các trường mở rộng theo công đoạn (`extra_fields` / `extra_field_labels`) trong
+ô **Request / product** và chi tiết standalone request (`static/js/request-details.js`).
+
+- App ZIP SHA-256: `e7d5ca1142e8f80a81ece174905d13fc5f6f1114234b5255fc0e90cc49cdb3e4` (`484,525` bytes, 81 files).
+- Source revision: `2cc87e89c2e8ca080fe0b38eb95e5590ad4e3f1f` (2 file `.pptx` untracked không nằm trong ZIP).
+- Môi trường & tương thích: Python `3.15`, `schemaId: npi-fresh-baseline-1`, `pillow==13.0.0`.
+- Kiểm thử trước publish (Python `3.15.3`): `tests.test_typed_releases`, `tests.test_release_app`, `tests.test_owner_catalog_and_groups`, `tests.test_request_group_creation`, `tests.test_request_group_progress`, `tests.test_submission_workflow`, `tests.test_role_access` đạt **81** tests `OK` (`skipped=1`); `node --check` sạch và `node --test tests\*.js` đạt **85/85** PASS; đọc lại từ SMB khớp SHA-256, `check_host_pair` và `catalog()` từ bản giả lập `1.1.34` đề xuất `1.1.35` (`invalid: 0`). Full `unittest discover` chưa chạy do máy dev không có `.NET SDK`.
+- Ảnh chụp từ operator trước đợt publish `1.1.35` cho thấy host đã hiển thị `App v1.1.34`; bản `1.1.35` mới chỉ publish lên SMB, chưa cài lên host.
+
 **App 1.1.34**: đã build, xác minh đọc lại từ SMB và publish atomic lên SMB
 (`NPI-App-v1.1.34.zip` + `.sha256`), **chưa xác nhận cài lên production host**.
 Thay đổi chính: đảo **Review Request** lên trên **Request Timeline** và thêm
