@@ -1300,6 +1300,18 @@ async function listRequestGroups(
   }
 }
 
+function jumpToRequestProcess(processIndex) {
+  const detail = document.getElementById("requestHistoryDetail");
+  const drawer = detail?.closest?.("dialog");
+  const scope = drawer?.open ? detail : (document.getElementById("work") || detail || document);
+  const el = scope?.querySelectorAll?.(".request-process-panel")[Number(processIndex)];
+  if (!el) return;
+  if ("open" in el) el.open = true;
+  if (typeof el.scrollIntoView === "function") {
+    el.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+}
+
 async function openRequestGroup(groupId, targetId = null) {
   if (typeof resetPreviewState === "function") resetPreviewState();
   const splitLayout = document.getElementById("requestHistoryLayout");
@@ -1386,7 +1398,6 @@ async function openRequestGroup(groupId, targetId = null) {
             ? "Waiting for remaining processes"
             : workflowStatusLabel(group.status, isCombinedRequest ? true : group.processes[0]?.requires_excel))}
         </div>
-        ${renderRequestWorkflowStepper(group.status, Boolean(group.waiting_for_process_submissions))}
       </div>
       ${groupRejectionNotice(group)}
       <div class="request-meta">
@@ -1437,6 +1448,14 @@ async function openRequestGroup(groupId, targetId = null) {
           ? adminGroupStatusEditor(group)
           : ""
       }
+      ${
+        Array.isArray(group.processes) && group.processes.length > 1
+          ? `<nav class="request-process-jump" aria-label="Processes in this request"><span class="request-process-jump-label">Processes (${group.processes.length})</span>${group.processes.map((process, processIdx) => {
+              const operatorLabel = String(process.assigned_operators || process.assigned_operator_name || "").trim();
+              return `<button type="button" class="process-jump-pill" onclick="jumpToRequestProcess(${processIdx})">${E(process.process_order)}. ${E(process.process_name)}${operatorLabel ? ` <span class="tag">${E(operatorLabel)}</span>` : ""}</button>`;
+            }).join("")}</nav>`
+          : ""
+      }
       ${group.processes.map(process => {
         const procOverdueDays = requestOverdueDays(process.due_date, process.status);
         const canOperatorActOnProcess = isAssignedOperatorForProcess(process);
@@ -1476,7 +1495,7 @@ async function openRequestGroup(groupId, targetId = null) {
         return `
         <details class="panel request-process-panel" open>
           <summary class="request-process-summary">
-            <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag" data-workflow-status="${E(process.status)}">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag" data-priority="${E(process.priority)}">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}${process.template_profile_label ? ` <span class="tag">${E(process.template_profile_label)}</span>` : ""}</span>
+            <span class="request-process-title">${E(process.process_order)}. ${E(process.process_name)} <span class="tag" data-workflow-status="${E(process.status)}">${E(workflowStatusLabel(process.status, process.requires_excel))}</span>${process.priority ? ` <span class="tag" data-priority="${E(process.priority)}">${E(process.priority)} priority</span>` : ""}${process.assigned_operators || process.assigned_operator_name ? ` <span class="tag">Assigned: ${E(process.assigned_operators || process.assigned_operator_name)}</span>` : ""}${process.due_date ? ` <span class="tag ${procOverdueDays > 0 ? "dashboard-overdue" : ""}">Due: ${E(process.due_date)}${procOverdueDays > 0 ? ` · Overdue ${procOverdueDays}d` : ""}</span>` : ""}</span>
           </summary>
           <div class="request-process-body">
           ${renderProcessNotes(group.group_id, process, canEditRequest && !["APPROVED", "CANCELLED"].includes(process.status))}
@@ -1835,39 +1854,6 @@ async function saveProcessOperatorNote(form) {
     input.readOnly = false;
     button.disabled = false;
   }
-}
-
-function renderRequestWorkflowStepper(status, waitingForProcesses = false) {
-  const code = String(status || "").trim().toUpperCase();
-  const isCancelled = code === "CANCELLED";
-  const isRejected = code === "REJECTED";
-  const isReview = code === "PENDING_REVIEW" && !waitingForProcesses;
-  const isApproved = code === "APPROVED";
-  const steps = [
-    {label: "Created", state: "done"},
-    {
-      label: isRejected ? "Returned for Changes" : "Operator Upload",
-      state: isCancelled ? "cancelled" : (isReview || isApproved ? "done" : (isRejected ? "rejected" : "active")),
-    },
-    {
-      label: "Owner Review",
-      state: isCancelled ? "cancelled" : (isApproved ? "done" : (isReview ? "active" : "pending")),
-    },
-    {
-      label: isCancelled ? "Cancelled" : "Approved",
-      state: isCancelled ? "cancelled" : (isApproved ? "done" : "pending"),
-    },
-  ];
-  return `
-    <ol class="workflow-stepper" aria-label="Request workflow progress">
-      ${steps.map((step, index) => `
-        <li class="workflow-step" data-step-state="${E(step.state)}">
-          <span class="workflow-step-index" aria-hidden="true">${step.state === "done" ? "✓" : index + 1}</span>
-          <span class="workflow-step-label">${E(step.label)}</span>
-        </li>
-      `).join("")}
-    </ol>
-  `;
 }
 
 function normalizeProcessNoteList(process) {

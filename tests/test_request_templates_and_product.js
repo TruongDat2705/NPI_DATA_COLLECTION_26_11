@@ -231,6 +231,9 @@ test("openRequestGroup displays product name and Owner template management contr
     /<\/details>\s*<details class="panel request-process-panel" open>\s*<summary class="request-process-summary">[\s\S]*2\. AOI Post/,
     "Process 1 panel must close cleanly before Process 2 panel opens",
   );
+  assert.match(workEl.innerHTML, /class="request-process-jump"/);
+  assert.doesNotMatch(workEl.innerHTML, /class="process-jump-pill"[^>]*data-workflow-status/);
+  assert.doesNotMatch(workEl.innerHTML, /workflow-stepper/);
   // Operator view renders per-process Operator Note textareas instead of request-level textarea
   context.role = "operator";
   context.currentUser = {userId: 22};
@@ -242,7 +245,7 @@ test("openRequestGroup displays product name and Owner template management contr
   assert.equal((workEl.innerHTML.match(/<summary>Add Note<\/summary>/g) || []).length, 2);
 });
 
-test("submissionFileListMarkup renders template match badges and escapes XSS", () => {
+test("submissionFileListMarkup hides template match badges while escaping XSS", () => {
   const context = {
     document: {addEventListener() {}},
     window: {},
@@ -260,10 +263,10 @@ test("submissionFileListMarkup renders template match badges and escapes XSS", (
     [
       {
         submission_id: "SUB-1",
-        original_name: "a.xlsx",
+        original_name: "<img onerror=alert(1)>.xlsx",
         version: 1,
         status: "UPLOADED",
-        matched_template: {matched: true, templateId: "T1", templateName: "<img onerror=alert(1)>", method: "stamp", confidence: 1.0},
+        matched_template: {matched: true, templateId: "T1", templateName: "Chipping Extended", method: "stamp", confidence: 1.0},
       },
       {
         submission_id: "SUB-2",
@@ -285,15 +288,13 @@ test("submissionFileListMarkup renders template match badges and escapes XSS", (
     false,
     false,
   );
-  assert.match(html, /template-match-exact/);
-  assert.match(html, /&lt;img onerror=alert\(1\)&gt;/);
+  assert.match(html, /&lt;img onerror=alert\(1\)&gt;\.xlsx/);
   assert.doesNotMatch(html, /<img/);
-  assert.match(html, /template-match-auto/);
-  assert.match(html, /Template: Peeling Form/);
-  assert.doesNotMatch(html, /\(Flag\)/);
-  assert.doesNotMatch(html, /87%/);
-  assert.match(html, /template-match-unmatched/);
-  assert.match(html, /Template: Unmatched/);
+  assert.doesNotMatch(html, /template-match-tag/);
+  assert.doesNotMatch(html, /Template:\s/);
+  assert.doesNotMatch(html, /Chipping Extended/);
+  assert.doesNotMatch(html, /Peeling Form/);
+  assert.doesNotMatch(html, /Template: Unmatched/);
 });
 
 test("sequential uploads (#1 -> #2 -> #3) and delete keep submission actions list outside uploadResult", async () => {

@@ -267,17 +267,6 @@ function escapeHtml(value) {
   assert.match(procNotesHtml, /<summary>Add Process Note<\/summary>/);
   assert.match(procNotesHtml, /mode: 'add'/);
 
-  // 7. Workflow stepper renders crisp 4-stage states
-  const stepperPending = combCtx.renderRequestWorkflowStepper("PENDING_REVIEW", false);
-  assert.match(stepperPending, /data-step-state="done"[^>]*>[\s\S]*Operator Upload/);
-  assert.match(stepperPending, /data-step-state="active"[^>]*>[\s\S]*Owner Review/);
-  const stepperWaiting = combCtx.renderRequestWorkflowStepper("PENDING_REVIEW", true);
-  assert.match(stepperWaiting, /data-step-state="active"[^>]*>[\s\S]*Operator Upload/);
-  const stepperRejected = combCtx.renderRequestWorkflowStepper("REJECTED", false);
-  assert.match(stepperRejected, /data-step-state="rejected"[^>]*>[\s\S]*Returned for Changes/);
-  const stepperApproved = combCtx.renderRequestWorkflowStepper("APPROVED", false);
-  assert.match(stepperApproved, /data-step-state="done"[^>]*>[\s\S]*Approved/);
-
   console.log("Multi-template and multi-file UI tests passed.");
 })().catch(error => {
   console.error(error);

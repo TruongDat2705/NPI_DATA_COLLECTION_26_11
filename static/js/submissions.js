@@ -313,7 +313,6 @@ function submissionFileListMarkup(
         const canSwap = Boolean(allowReplace) && editableState;
         const canComment = canCommentSubmitted && statusCode === "SUBMITTED";
         const comments = Array.isArray(item.comments) ? item.comments : [];
-        const matchBadge = submissionTemplateBadge(item.matched_template, fname);
         const uploadedAtRaw = item.uploaded_at || item.uploadedAt || "";
         const uploadedAtText = uploadedAtRaw
           ? (typeof formatSubmissionTimestamp === "function"
@@ -334,7 +333,6 @@ function submissionFileListMarkup(
             <div class="submission-file-meta">
               <b>${E(fname)}</b>
               ${item.version ? `<span class="tag">v${E(item.version)}</span>` : ""}
-              ${matchBadge}
               ${uploaderMeta}
             </div>
             <div class="submission-file-actions">
