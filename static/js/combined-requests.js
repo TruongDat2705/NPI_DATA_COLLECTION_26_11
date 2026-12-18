@@ -1582,8 +1582,8 @@ async function openRequestGroup(groupId, targetId = null) {
         ? `<section class="panel request-note-panel operator-note-panel"><h3>Operator Note</h3><div class="request-note-content">${E(group.operator_note.trim())}</div></section>`
         : ""}
       ${canEditRequest ? ownerRequestCancelForm(group) : ""}
-      ${groupTimelineSection(group.timeline)}
       ${canEditRequest ? ownerRequestReviewActions(group) : ""}
+      ${groupTimelineSection(group.timeline)}
     `;
     checkProcessTemplateAvailability();
     updateCombinedSubmitButton();
@@ -1634,9 +1634,9 @@ function groupTimelineSection(events) {
         : String(value || "-")
   );
   return `
-    <section class="panel">
+    <section class="panel request-timeline-panel">
       <h3>Request Timeline</h3>
-      <ol>
+      <ol class="request-timeline-list">
         ${events.map(event => {
           const statusChanged = event.old_status !== event.new_status;
           const notePrefix = "Owner note: ";
@@ -1650,7 +1650,7 @@ function groupTimelineSection(events) {
             ? String(event.note).slice(notePrefix.length)
             : event.note;
           return `
-            <li style="margin:10px 0">
+            <li>
               <b>${E(title.replaceAll("_", " "))}</b>
               <small class="muted">${E(event.changed_by || "System")} · ${E(formatDate(event.changed_at))}</small>
               ${note ? `<div class="request-timeline-note">${E(note)}</div>` : ""}

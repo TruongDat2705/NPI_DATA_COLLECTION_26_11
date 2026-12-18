@@ -19,42 +19,69 @@ project root, không phải từ thư mục `docs/`.
 > Ghi ngắn gọn phần đã thay đổi, kết quả kiểm tra và việc còn vướng nếu có.
 > Với phiên bản phát hành, ghi trạng thái và checksum trong VERSION_TRACKING.md.
 
-## Bàn giao ngày 2026-12-10
+## Bàn giao ngày 2026-12-18
 
-- **Mã nguồn để tiếp tục:** checkout `NPI_Data_Collection_Request_System`,
-  nhánh `main`. Commit `28cdc1d` cập nhật quyền upload và nộp theo phân công
-  từng process; `bc8e785` cập nhật màu trạng thái, Sort và giao diện Requests.
-  Đọc `git status --short --branch` và diff trước khi sửa. `.vscode/settings.json`
-  có bật `git.ignoreLimitWarning` theo yêu cầu và được quản lý trong repo.
-- **Local test:** `http://127.0.0.1:9173/login` trả HTTP 200 tại thời điểm
-  bàn giao. Server chạy mã nguồn trong workspace bằng Python 3.11.9. Môi
-  trường `venv311` và runtime `runtime-9j25c756` nằm dưới
-  `%TEMP%\npi-workflow-check-177ea3f1dc73499cb70146a9cde94288`. Runtime này có
-  SQLite, thư viện và workbook thử riêng. Tài khoản mẫu gồm Owner `qa_owner`
-  và Operator `qa_alex`, `qa_linh`. Request `REQ-20261209-77221B8EFF` đã
-  được dùng để kiểm tra hàng chờ theo phân công và xem đủ process trong drawer.
-- **Luồng cần giữ:** hàng chờ Operator chỉ hiện process được giao. Operator
-  tham gia Request có thể xem template, xem file và upload cho các process
-  cùng Request. Tên ở **Assigned** lấy từ phân công, tên ở **Uploaded by**
-  lấy từ tài khoản upload. Một Operator tham gia có thể gửi cả Request
-  cho Owner duyệt. Owner có
-  thể hủy Request còn công việc mở sau khi nhập lý do và xác nhận.
-- **Phát hành:** gói local `release/candidate-1.1.22-collaboration` được dựng
-  trước các sửa đổi mới hơn về hàng chờ và UI, nên source trong worktree là
-  bản để phát triển tiếp. Cặp `1.1.22` đã publish lên SMB, chưa cài lên host;
-  phiên bản host được xác nhận gần nhất là `1.1.13`. Cặp UI/Backend `1.1.23`
-  và `1.1.24` đã publish lên SMB ngày 2026-12-11 từ revision
-  `1bc2f100f7e58e06c0151c18dbc4480cceb3fe93`; `1.1.24` gồm sửa lỗi hiển thị
-  Priority theo các process Operator được giao. Schema không đổi; artifact/
-  checksum đã đọc lại từ SMB. Chưa cài lên host. Xem
-  [Version Tracking](VERSION_TRACKING.md).
-- **Kiểm tra trước commit/push:** 79 test JavaScript, 64 test Python nghiệp vụ
-  và 42 test build/runtime/backup pass (1 skip có điều kiện). `git diff --check`
-  sạch. `test_backend_security` chưa xanh: fixture `/api/operators` đọc nhầm
-  database và test launcher cần `NPI Data Collection.exe` không có trong
-  checkout. Bandit chưa có trong môi trường. Cho release 1.1.24, test API
-  `test_per_process_operator_priority_dashboard` và 10 test
-  `test_workspace_requests.js` pass; local server thử đã tắt.
+- **Mã nguồn:** repository chính thức `TruongDat2705/NPI_DATA_COLLECTION_26_11`,
+  nhánh `main`, đã đồng bộ qua commit `2df864a` (`feat: unify app updates and
+  document deployment`, [VERSION](../VERSION) `1.1.33`, chuyển quy trình phát
+  hành sang **App Update** một ZIP và `requirements.txt` với `pillow==13.0.0`).
+- **Thay đổi trong đợt này (UI Review & Timeline):** đảo **Review Request**
+  lên trên **Request Timeline** (luôn đặt **Request Timeline** ở dưới cùng)
+  trong `static/js/combined-requests.js` và `static/js/request-details.js`,
+  thêm khung cuộn `.request-timeline-list` (`max-height: 288px`, ~6 hoạt động)
+  trong `static/css/product-refresh.css`, cập nhật cache-bust trong
+  `static/index.html`.
+- **Các thay đổi nghiệp vụ trước đó (`v1.1.25` → `v1.1.31`):**
+  - Nộp từng process riêng lẻ trong request; Owner xem và duyệt/trả lại được
+    ngay từng process đã nộp.
+  - **Show Data Analysis** tự nhận diện bảng dữ liệu và vẽ biểu đồ X-Y cho
+    các template Excel (kể cả template trống data chỉ có metadata).
+  - Bảng **Requests** của Operator lọc theo trạng thái process được giao cho
+    chính tài khoản đó và hiển thị tên process kèm **Status**, **Priority** và
+    **Due Date** cho tất cả các process được giao.
+  - Owner bình luận trực tiếp trên file đã nộp
+    (`POST /api/submissions/<sid>/comments`) kèm thông báo tới Operator; giữ
+    khối gập **`Previous File Comments (N)`** với nút **Preview** chỉ đọc cho
+    file cũ đã gỡ có bình luận (RBAC chặt cho Admin, Owner sở hữu request,
+    Operator được giao đúng process; chặn download/analysis/comment trên file
+    `REMOVED`).
+  - Operator được giao và Admin có thể chỉnh sửa file sau khi nộp
+    (Add / Replace / Delete) khi process còn ở `PENDING_REVIEW`, hiển thị
+    thời gian cập nhật gần nhất bên cạnh tên người upload.
+  - **Operator Notes** và **Process Notes** (Owner) hỗ trợ nhiều ghi chú nối
+    tiếp (Edit từng ghi chú + Add Note bên dưới kèm timestamp, không đổi schema
+    SQLite).
+  - Admin **User Management → All Accounts** có bộ lọc theo **Role**; khung
+    **Assigned Operators** gọn có thanh cuộn dọc; tinh chỉnh giao diện theo
+    luồng công việc (stepper 4 bước, thu gọn khoảng trống giữa các khung, tăng
+    cỡ chữ Process Note và Owner file comment, ẩn nhãn `Pending` trên UI cạnh
+    tên template nhưng giữ matching backend, đưa nút **Manage Templates** vào
+    khung `Process Templates`, chuyển nhãn `File required` + nút `Update` sang
+    bên phải).
+- **Môi trường dev & kiểm thử:**
+  - `.venv` local đã nâng cấp lên **Python 3.15.3** (`requirements.txt`:
+    `argon2-cffi==25.1.0`, `Flask==3.1.3`, `Flask-Login==0.6.3`,
+    `openpyxl==3.1.5`, `pillow==13.0.0`, `waitress==3.0.2`).
+  - Kết quả kiểm thử sau pull `2df864a` trên `.venv` Python `3.15.3`:
+    `python -m unittest tests.test_publish_release tests.test_web_update_engine tests.test_request_group_creation tests.test_request_group_progress tests.test_submission_workflow tests.test_role_access`
+    đạt **53/53 PASS**; `node --check` sạch và `node --test tests\*.js` đạt
+    **84/84 PASS**. Full Python unittest discovery, `bandit` và kiểm tra
+    trình duyệt trên `9173` chưa chạy lại trong phiên này.
+- **Local runtime & phát hành:**
+  - Local test server `127.0.0.1:9173` không chạy. Giữ nguyên hai file chưa
+    track `Data Collection Workflow.pptx`, `Workflow of Data Collection APP.pptx`
+    và file local-only `PROJECT_CONTEXT.md`.
+  - Theo [Version Tracking](VERSION_TRACKING.md), `App 1.1.32` (Python 3.15)
+    đã publish và được operator xác nhận chạy trên production host; `App 1.1.33`
+    đã publish lên SMB để thử web update (chưa xác nhận cài). Thay đổi
+    Review/Timeline mới này chỉ lưu trên Git, **chưa publish** lên SMB (chỉ
+    đóng gói/publish khi người dùng yêu cầu rõ `"publish"`).
+- **Hướng dẫn trước khi phát hành/cập nhật host:** đọc
+  [App Update](SMB_RELEASES.md#app-update),
+  [Deployment Requirements](DEPLOYMENT_REQUIREMENTS.md),
+  [Developer release runbook](PROJECT_GUIDE.md#developer-handoff-and-release-procedure)
+  và [Supervised Updates](SUPERVISED_UPDATES.md). Publish không tự cài lên
+  host; giữ nguyên runtime data, secret và schema migration safeguards.
 
 Khi sửa **Requests** hoặc **Request details**, bắt đầu từ
 [`combined-requests.js`](../static/js/combined-requests.js),

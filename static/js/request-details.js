@@ -108,12 +108,12 @@ async function addRequestNote(form, isGroup, targetId) {
 
 function requestTimelineSection(events) {
   if (!Array.isArray(events) || !events.length) {
-    return '<section class="panel"><h3>Request Timeline</h3><div class="empty">No timeline events.</div></section>';
+    return '<section class="panel request-timeline-panel"><h3>Request Timeline</h3><div class="empty">No timeline events.</div></section>';
   }
   return `
-    <section class="panel">
+    <section class="panel request-timeline-panel">
       <h3>Request Timeline</h3>
-      <ol>
+      <ol class="request-timeline-list">
         ${events.map(event => {
           const statusChanged = event.old_status !== event.new_status;
           const isOwnerNote = String(event.note || "").startsWith(OWNER_REQUEST_NOTE_PREFIX);
@@ -126,7 +126,7 @@ function requestTimelineSection(events) {
             ? event.note.slice(OWNER_REQUEST_NOTE_PREFIX.length)
             : event.note;
           return `
-            <li style="margin:10px 0">
+            <li>
               <b>${escapeHtml(title.replaceAll("_", " "))}</b>
               <small class="muted">${escapeHtml(event.changed_by || "System")} · ${escapeHtml(formatActivityDate(event.changed_at))}</small>
               ${note ? `<div class="request-timeline-note">${escapeHtml(note)}</div>` : ""}
@@ -584,8 +584,8 @@ async function openRequest(
       ${completeWithoutExcelArea}
       ${submissionRequiredNotice}
       ${adminStatusSection}
-      ${requestTimelineSection(requestData.timeline)}
       ${ownerReviewActions}
+      ${requestTimelineSection(requestData.timeline)}
     `;
     checkProcessTemplateAvailability();
     await loadRequestOperators(requestData);

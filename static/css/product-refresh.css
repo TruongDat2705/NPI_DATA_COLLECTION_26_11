@@ -2615,6 +2615,21 @@ body.workspace-app:has(#mainNavigation) .submission-comment-item .request-note-c
   color: var(--npi-ink);
 }
 
+.request-timeline-list {
+  max-height: 288px;
+  margin: 8px 0 0;
+  padding-right: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.request-timeline-list > li {
+  margin: 6px 0;
+}
+
 .process-files-zone > :empty,
 .process-files-zone:empty {
   display: none;
