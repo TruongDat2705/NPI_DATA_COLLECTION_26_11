@@ -23,8 +23,9 @@ project root, không phải từ thư mục `docs/`.
 
 - **Mã nguồn:** repository chính thức `TruongDat2705/NPI_DATA_COLLECTION_26_11`,
   nhánh `main`, đã đồng bộ qua commit `2df864a` (`feat: unify app updates and
-  document deployment`, [VERSION](../VERSION) `1.1.33`, chuyển quy trình phát
-  hành sang **App Update** một ZIP và `requirements.txt` với `pillow==13.0.0`).
+  document deployment`), `bfc5a29` (Review/Timeline UI) và `4885d9c`
+  ([VERSION](../VERSION) `1.1.34`, chuyển quy trình phát hành sang **App
+  Update** một ZIP và `requirements.txt` với `pillow==13.0.0`).
 - **Thay đổi trong đợt này (UI Review & Timeline):** đảo **Review Request**
   lên trên **Request Timeline** (luôn đặt **Request Timeline** ở dưới cùng)
   trong `static/js/combined-requests.js` và `static/js/request-details.js`,
@@ -68,14 +69,16 @@ project root, không phải từ thư mục `docs/`.
     **84/84 PASS**. Full Python unittest discovery, `bandit` và kiểm tra
     trình duyệt trên `9173` chưa chạy lại trong phiên này.
 - **Local runtime & phát hành:**
-  - Local test server `127.0.0.1:9173` không chạy. Giữ nguyên hai file chưa
+  - Local test server `127.0.0.1:9173` đã dừng. Giữ nguyên hai file chưa
     track `Data Collection Workflow.pptx`, `Workflow of Data Collection APP.pptx`
     và file local-only `PROJECT_CONTEXT.md`.
   - Theo [Version Tracking](VERSION_TRACKING.md), `App 1.1.32` (Python 3.15)
     đã publish và được operator xác nhận chạy trên production host; `App 1.1.33`
-    đã publish lên SMB để thử web update (chưa xác nhận cài). Thay đổi
-    Review/Timeline mới này chỉ lưu trên Git, **chưa publish** lên SMB (chỉ
-    đóng gói/publish khi người dùng yêu cầu rõ `"publish"`).
+    và `App 1.1.34` (SHA-256
+    `e87802a7859c4163505cec81f6d714f17f8d0d51c9b21b83f57d5be4b325d298`) đã
+    publish lên SMB và đọc lại khớp checksum + catalog (`recommendation: 1.1.34`),
+    **chưa xác nhận cài lên production host**. Chỉ đóng gói/publish khi người
+    dùng yêu cầu rõ `"publish"`.
 - **Hướng dẫn trước khi phát hành/cập nhật host:** đọc
   [App Update](SMB_RELEASES.md#app-update),
   [Deployment Requirements](DEPLOYMENT_REQUIREMENTS.md),

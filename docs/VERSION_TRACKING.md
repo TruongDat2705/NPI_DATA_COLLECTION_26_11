@@ -1,9 +1,21 @@
 # Quản lý phiên bản NPI Data Collection
 
-Cập nhật gần nhất: **2026-12-17**. Tài liệu này theo dõi phiên bản đã tạo,
+Cập nhật gần nhất: **2026-12-18**. Tài liệu này theo dõi phiên bản đã tạo,
 đã publish và đã cài; ba trạng thái này không đồng nghĩa với nhau.
 
 ## Phiên bản mới nhất
+
+**App 1.1.34**: đã build, xác minh đọc lại từ SMB và publish atomic lên SMB
+(`NPI-App-v1.1.34.zip` + `.sha256`), **chưa xác nhận cài lên production host**.
+Thay đổi chính: đảo **Review Request** lên trên **Request Timeline** và thêm
+khung cuộn `.request-timeline-list` (`max-height: 288px`, ~6 hoạt động) trong
+chi tiết Request.
+
+- App ZIP SHA-256: `e87802a7859c4163505cec81f6d714f17f8d0d51c9b21b83f57d5be4b325d298` (`483,928` bytes, 81 files).
+- Source revision: `4885d9c1ce721636e5088c7aaa6bcdfc86f69d53` (2 file `.pptx` untracked không nằm trong ZIP).
+- Môi trường & tương thích: Python `3.15`, `schemaId: npi-fresh-baseline-1`, `pillow==13.0.0`.
+- Kiểm thử trước publish (Python `3.15.3`): `tests.test_typed_releases`, `tests.test_release_app`, `tests.test_request_group_creation`, `tests.test_request_group_progress`, `tests.test_submission_workflow`, `tests.test_role_access` đạt **77** tests OK (`skipped=1`); `node --check` sạch và `node --test tests\*.js` đạt **84/84** PASS; đọc lại từ SMB khớp SHA-256, `check_host_pair` và `catalog()` từ bản giả lập `1.1.32` đề xuất `1.1.34` (`invalid: 0`). Full `unittest discover` chưa chạy do máy dev không có `.NET SDK`; kiểm tra tự động qua Chrome bị chặn do thiếu profile Google Chrome mặc định.
+- Host production hiện vẫn ghi nhận **1.1.32** theo xác nhận gần nhất của operator; publish không tự cài lên host.
 
 **App 1.1.33**: đã publish lên SMB để thử cập nhật qua web; chưa xác nhận
 cài lên host. File App và dependency giống 1.1.32; không chạy test mới trước
