@@ -24,8 +24,9 @@ project root, không phải từ thư mục `docs/`.
 - **Mã nguồn:** repository chính thức `TruongDat2705/NPI_DATA_COLLECTION_26_11`,
   nhánh `main`, đã đồng bộ qua `2df864a` (`App Update` một ZIP, Python `3.15`
   & `pillow==13.0.0`), `bfc5a29` (Review/Timeline UI), `4885d9c`/`2a01192`
-  (`v1.1.34`) và `2cc87e8` ([VERSION](../VERSION) `1.1.35`).
-- **Thay đổi trong đợt này (`v1.1.34`–`v1.1.35`):**
+  (`v1.1.34`), `2cc87e8`/`597d0d8` (`v1.1.35`) và `fc4afa5`
+  ([VERSION](../VERSION) `1.1.36`).
+- **Thay đổi trong đợt này (`v1.1.34`–`v1.1.36`):**
   - Đảo **Review Request** lên trên **Request Timeline** kèm khung cuộn
     `.request-timeline-list` (`max-height: 288px`, ~6 hoạt động) trong
     `static/js/combined-requests.js`, `static/js/request-details.js` và
@@ -35,6 +36,14 @@ project root, không phải từ thư mục `docs/`.
     (`extra_fields` + `extra_field_labels` qua `workspaceExtraFieldEntries`)
     ở ô **Request / product** (`static/js/workspace-requests.js`) và chi tiết
     standalone request (`static/js/request-details.js`).
+  - Sắp xếp lại bố cục gọn và đồng bộ giữa Main App và **Admin Console**
+    (`static/css/product-refresh.css`, góc bo nhẹ `5px`–`10px`, topbar
+    `54px`, thẻ KPI dạng ngang, `thead` sticky cho bảng Requests, lưới 2 cột
+    cho 4 khối Data Requirement Management); thêm thanh nhảy nhanh theo công
+    đoạn hiển thị tên Operator (`static/js/combined-requests.js`), bỏ thanh
+    tiến trình 4 bước và ẩn badge tên template cạnh file upload
+    (`static/js/submissions.js`) cũng như cạnh tiêu đề công đoạn, giữ nguyên
+    toàn bộ tính năng và luồng nghiệp vụ.
 - **Các thay đổi nghiệp vụ trước đó (`v1.1.25` → `v1.1.31`):**
   - Nộp từng process riêng lẻ trong request; Owner xem và duyệt/trả lại được
     ngay từng process đã nộp.
@@ -66,7 +75,7 @@ project root, không phải từ thư mục `docs/`.
   - `.venv` local đã nâng cấp lên **Python 3.15.3** (`requirements.txt`:
     `argon2-cffi==25.1.0`, `Flask==3.1.3`, `Flask-Login==0.6.3`,
     `openpyxl==3.1.5`, `pillow==13.0.0`, `waitress==3.0.2`).
-  - Kết quả kiểm thử trước publish `1.1.35` trên `.venv` Python `3.15.3`:
+  - Kết quả kiểm thử trước publish `1.1.36` trên `.venv` Python `3.15.3`:
     `tests.test_typed_releases`, `tests.test_release_app`,
     `tests.test_owner_catalog_and_groups`, `tests.test_request_group_creation`,
     `tests.test_request_group_progress`, `tests.test_submission_workflow`,
@@ -74,13 +83,16 @@ project root, không phải từ thư mục `docs/`.
     `node --check` sạch và `node --test tests\*.js` đạt **85/85 PASS**. Full
     Python unittest discovery và `bandit` chưa chạy trong phiên này.
 - **Local runtime & phát hành:**
-  - Local test server `127.0.0.1:9173` đã dừng. Giữ nguyên hai file chưa
-    track `Data Collection Workflow.pptx`, `Workflow of Data Collection APP.pptx`
-    và file local-only `PROJECT_CONTEXT.md`.
+  - Local test server `127.0.0.1:9173` và prototype `9174` đã dừng, thư mục
+    test tạm đã dọn. Giữ nguyên hai file chưa track `Data Collection
+    Workflow.pptx`, `Workflow of Data Collection APP.pptx`, prototype
+    `docs/demos/npi-redesign-prototype.html` và file local-only
+    `PROJECT_CONTEXT.md`.
   - Theo [Version Tracking](VERSION_TRACKING.md), `App 1.1.34` được quan sát
-    hiển thị trên ảnh chụp host của operator; `App 1.1.35` (SHA-256
-    `e7d5ca1142e8f80a81ece174905d13fc5f6f1114234b5255fc0e90cc49cdb3e4`) đã
-    publish lên SMB và đọc lại khớp checksum + catalog (`recommendation: 1.1.35`),
+    hiển thị trên ảnh chụp host của operator; `App 1.1.35` và `App 1.1.36`
+    (SHA-256
+    `26809e50966a4a4d2a4fec016c4694f831ace838862ddec42697fead9038cf9f`) đã
+    publish lên SMB và đọc lại khớp checksum + catalog (`recommendation: 1.1.36`),
     **chưa xác nhận cài lên production host**. Chỉ đóng gói/publish khi người
     dùng yêu cầu rõ `"publish"`.
 - **Hướng dẫn trước khi phát hành/cập nhật host:** đọc

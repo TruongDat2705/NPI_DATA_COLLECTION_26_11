@@ -5,6 +5,22 @@ Cập nhật gần nhất: **2026-12-18**. Tài liệu này theo dõi phiên b�
 
 ## Phiên bản mới nhất
 
+**App 1.1.36**: đã build, xác minh đọc lại từ SMB và publish atomic lên SMB
+(`NPI-App-v1.1.36.zip` + `.sha256`), **chưa xác nhận cài lên production host**.
+Thay đổi chính: chuẩn hóa lại bố cục giao diện Main App và **Admin Console**
+theo hướng gọn và đồng bộ (topbar `54px`, badge `#appVersion` đặt ngang hàng,
+thẻ KPI dạng ngang, bảng Requests có `thead` sticky, chân wizard Create Request
+sticky, lưới 2 cột cho 4 khối trong **Data Requirement Management**, góc bo nhẹ
+`5px`–`10px`), thêm thanh nhảy nhanh theo công đoạn kèm tên Operator phụ trách
+(`static/js/combined-requests.js`), bỏ thanh tiến trình 4 bước và ẩn badge tên
+template thừa cạnh tên file upload (`static/js/submissions.js`) lẫn cạnh tiêu đề
+công đoạn.
+
+- App ZIP SHA-256: `26809e50966a4a4d2a4fec016c4694f831ace838862ddec42697fead9038cf9f` (`485,989` bytes, 81 files).
+- Source revision: `fc4afa53c73acd028f83cbd472b365cba25eb8b4` (`Data Collection Workflow.pptx`, `Workflow of Data Collection APP.pptx` và `docs/demos/npi-redesign-prototype.html` chưa track không nằm trong ZIP).
+- Môi trường & tương thích: Python `3.15`, `schemaId: npi-fresh-baseline-1`, `pillow==13.0.0`.
+- Kiểm thử trước publish (Python `3.15.3`): `tests.test_typed_releases`, `tests.test_release_app`, `tests.test_owner_catalog_and_groups`, `tests.test_request_group_creation`, `tests.test_request_group_progress`, `tests.test_submission_workflow`, `tests.test_role_access` đạt **81** tests `OK` (`skipped=1`); `node --check` sạch cho `combined-requests.js`/`submissions.js` và `node --test tests\*.js` đạt **85/85** PASS; đọc lại từ SMB khớp SHA-256, `check_host_pair` đạt `1.1.36` và `catalog()` từ bản giả lập `1.1.35` đề xuất `1.1.36` (`invalidPairCount: 0`). Full `unittest discover` chưa chạy do máy dev không có `.NET SDK`.
+
 **App 1.1.35**: đã build, xác minh đọc lại từ SMB và publish atomic lên SMB
 (`NPI-App-v1.1.35.zip` + `.sha256`), **chưa xác nhận cài lên production host**.
 Thay đổi chính: thêm cột **Create date** sang bên trái **Due date** trong bảng
